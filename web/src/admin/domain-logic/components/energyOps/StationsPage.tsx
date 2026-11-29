@@ -185,9 +185,9 @@ const StationsPage: React.FC = () => {
 
   return (
     <EnergyPageFrame orgId={orgId} denied={denied} loading={loading}>
-      <Stack direction="row" alignItems="center" justifyContent="space-between" mb={2}>
+      <Stack direction="row" alignItems="center" justifyContent="space-between" mb={2} flexWrap="wrap" rowGap={1}>
         <Typography variant="h6">{translate('energy.stations.listTitle')}</Typography>
-        <Stack direction="row" gap={1} alignItems="center">
+        <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap" rowGap={1} justifyContent="flex-end">
           <FormControl size="small" sx={{ minWidth: 140 }} data-testid="station-sitetype-filter">
             <InputLabel>{translate('energy.stations.siteType')}</InputLabel>
             <Select
@@ -204,16 +204,16 @@ const StationsPage: React.FC = () => {
           <Tooltip title={translate('ra.action.refresh')}>
             <IconButton onClick={load} disabled={loading}><RefreshIcon /></IconButton>
           </Tooltip>
-          <Button variant="outlined" startIcon={<UploadFileIcon />} onClick={openImport} data-testid="station-import-open">
+          <Button variant="outlined" startIcon={<UploadFileIcon />} onClick={openImport} data-testid="station-import-open" sx={{ whiteSpace: 'nowrap' }}>
             {translate('energy.stations.importExcel')}
           </Button>
-          <Button variant="outlined" startIcon={<UploadFileIcon />} onClick={() => setCoreTableImportOpen(true)} data-testid="core-table-import-open">
+          <Button variant="outlined" startIcon={<UploadFileIcon />} onClick={() => setCoreTableImportOpen(true)} data-testid="core-table-import-open" sx={{ whiteSpace: 'nowrap' }}>
             {translate('energy.coreTableImport.title')}
           </Button>
-          <Button variant="outlined" startIcon={<AddIcon />} onClick={() => setOnboardOpen(true)} data-testid="station-onboard-open">
+          <Button variant="outlined" startIcon={<AddIcon />} onClick={() => setOnboardOpen(true)} data-testid="station-onboard-open" sx={{ whiteSpace: 'nowrap' }}>
             {translate('energy.stations.onboard')}
           </Button>
-          <Button variant="contained" startIcon={<AddIcon />} onClick={openCreate} data-testid="station-new">
+          <Button variant="contained" startIcon={<AddIcon />} onClick={openCreate} data-testid="station-new" sx={{ whiteSpace: 'nowrap' }}>
             {translate('energy.stations.newStation')}
           </Button>
         </Stack>
