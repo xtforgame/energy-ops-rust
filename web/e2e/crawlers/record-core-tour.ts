@@ -92,6 +92,19 @@ async function findButtonByText(page: Page, text: string) {
   return el as import('puppeteer').ElementHandle<Element>;
 }
 
+/** 案場清單裡那一列（照案場名找），回那一列可以點來換頁的那個 cell（station-project-code，
+ * StationsPage.tsx:246 onClick navigate）。 */
+async function findStationRowCell(page: Page, name: string) {
+  const h = await page.evaluateHandle((t: string) => {
+    const rows = Array.from(document.querySelectorAll('[data-testid="station-row"]'));
+    const row = rows.find((r) => (r as HTMLElement).innerText.includes(t));
+    return row ? row.querySelector('[data-testid="station-project-code"]') : null;
+  }, name);
+  const el = h.asElement();
+  if (!el) throw new Error(`段：案場清單找不到「${name}」這一列（可能不在目前頁面/分頁）`);
+  return el as import('puppeteer').ElementHandle<Element>;
+}
+
 async function apiGet(page: Page, p: string) {
   return page.evaluate(async (url: string) => {
     const r = await fetch(url, { credentials: 'include' });
@@ -133,10 +146,24 @@ export async function run(cfg: CoreTourConfig, opts: { stopAfterSeg?: string } =
     await loginAsSuperUser(page);
     const orgId = await selectOrg(page, ORG_ID);
     if (!orgId) throw new Error(`選不到組織 ${ORG_ID}`);
+    // 使用者看完第4版：「你點擊左邊menu全都沒提示，使用者又不可能是記下每個網址用網址跳轉的」。
+    // 登入與選組織（上面兩行）本來就會呼叫好幾次 page.goto，從這裡開始才不准再用——
+    // 換頁一律像真人一樣點左邊選單或清單列。
+    const realGoto = page.goto.bind(page);
+    (page as any).goto = async () => {
+      throw new Error('登入後不准用網址換頁，要點左邊選單或清單列');
+    };
+    void realGoto; // 保留原始 goto 的參照，不直接呼叫，只是避免 lint 噴未使用
     const { body: stations } = await apiGet(page, '/station-list?limit=200');
     const noMeterCount = (stations.items || []).filter((s: any) => !s.customerNumber).length;
+    const candidateName = (stations.items || []).find((s: any) => s.id === cfg.candidate.stationId)?.name;
+    const negativeName = (stations.items || []).find((s: any) => s.id === cfg.negativeExample.stationId)?.name;
+    if (!candidateName || !negativeName) throw new Error('段A1：API抓不到候選/對照案場的名稱，config的id可能不對');
+    let bn1 = 1;
+    const v1 = (t: string) => checkBanned(t, 'pointAndClick label');
     await titleCard(page, 'A1', '案場清單：看筆數與沒有電號的案場', `要先知道一共有多少案場、哪些缺電號，才知道後面能不能走流程（共 ${stations.items.length} 個案場，API /station-list）`);
-    await goto(page, 'energyStationConsole', '[data-testid="station-list-table"]');
+    await pointAndClick(page, '[data-testid="menu-energyStationConsole"]', bn1++, '點左邊選單『案場』：看所有案場的筆數與電號狀態', { validate: v1, caption: (t) => caption(page, t) });
+    await waitFor(page, '[data-testid="station-list-table"]');
     await hideImportButtons();
     // 第4版：量工具列剩下的 4 顆按鈕（station-onboard-open／station-new，另兩顆匯入按鈕已藏起來，
     // 高度量不到是正常的）的 getBoundingClientRect().height，要等於單行高度（沒有自己換行）。
@@ -170,7 +197,10 @@ export async function run(cfg: CoreTourConfig, opts: { stopAfterSeg?: string } =
     hr('段 A2：地主清單');
     const { body: landowners } = await apiGet(page, '/landowners?limit=200');
     await titleCard(page, 'A2', '地主清單：看筆數', `地主是合約的另一方，先確認地主資料也進來了（共 ${landowners.items.length} 位地主，API /landowners）`);
-    await goto(page, 'energyLandownerConsole', '[data-testid="landowner-new"]');
+    let bn2 = 1;
+    const v2 = (t: string) => checkBanned(t, 'pointAndClick label');
+    await pointAndClick(page, '[data-testid="menu-energyLandownerConsole"]', bn2++, '點左邊選單『地主』：看所有地主的筆數', { validate: v2, caption: (t) => caption(page, t) });
+    await waitFor(page, '[data-testid="landowner-new"]');
     await caption(page, `地主清單共 ${landowners.items.length} 筆`);
     await sleep(1800);
     await shot('S6-frameA2-地主清單.png');
@@ -186,7 +216,10 @@ export async function run(cfg: CoreTourConfig, opts: { stopAfterSeg?: string } =
     const noE = items.filter((c: any) => !(c.billCodes && c.billCodes.length)).length;
     const noRP = items.filter((c: any) => !c.rentPayCode).length;
     await titleCard(page, 'A3', '合約清單：代號分布', `代號（E／R／RP）決定後面哪些流程能開跑，先看有幾張合約代號齊、幾張還空著（共 ${items.length} 張合約，API /contracts）`);
-    await goto(page, 'energyContractConsole', '[data-testid="contract-list-table"]');
+    let bn3 = 1;
+    const v3 = (t: string) => checkBanned(t, 'pointAndClick label');
+    await pointAndClick(page, '[data-testid="menu-energyContractConsole"]', bn3++, '點左邊選單『合約』：看所有合約和綁了哪些代號', { validate: v3, caption: (t) => caption(page, t) });
+    await waitFor(page, '[data-testid="contract-list-table"]');
     await caption(page, `合約共 ${items.length} 張：有R代號 ${hasR} 張、R代號空著 ${noR} 張、E代號空著 ${noE} 張、RP代號空著 ${noRP} 張`);
     await sleep(2000);
     await shot('S6-frameA3-合約清單代號欄.png');
@@ -196,15 +229,21 @@ export async function run(cfg: CoreTourConfig, opts: { stopAfterSeg?: string } =
     currentSeg = 'A4';
     hr('段 A4：兩個案場詳情（足夠完整／缺電費單收入）');
     await titleCard(page, 'A4', '看兩個案場詳情：一個夠完整、一個還缺電費單收入無法試算', '用兩個真實對照組讓你看出「資料夠不夠完整」實際上會影響什麼（地主分配、合約時間軸、流程綁定、區域與容量）');
-    await goto(page, `energyStationConsole/${cfg.candidate.stationId}/show`, '[data-testid="station-name"]');
-    await waitIdle(page);
-    await sleep(1200);
-    await caption(page, '這個案場的合約已經有E代號，主電號齊，流程綁定已經綁上');
+    let bn4 = 1;
+    const v4 = (t: string) => checkBanned(t, 'pointAndClick label');
+    await pointAndClick(page, '[data-testid="menu-energyStationConsole"]', bn4++, '點左邊選單『案場』：回案場清單找這兩個案場', { validate: v4, caption: (t) => caption(page, t) });
+    await waitFor(page, '[data-testid="station-list-table"]');
+    await pointAndClick(page, await findStationRowCell(page, candidateName), bn4++, `點『${candidateName}』這一列：看這個案場的詳情（E代號已補，比較完整）`, { validate: v4, caption: (t) => caption(page, t) });
+    await waitFor(page, '[data-testid="station-name"]');
+    await sleep(800);
+    await caption(page, '這個案場的合約已經有E代號、主電號在逐段電表表裡有記錄，但流程綁定要在B段才查證真的綁了沒有');
     await shot('S6-frameA4a-案場詳情-夠完整.png');
     await sleep(1200);
-    await goto(page, `energyStationConsole/${cfg.negativeExample.stationId}/show`, '[data-testid="station-name"]');
-    await waitIdle(page);
-    await sleep(1200);
+    await pointAndClick(page, '[data-testid="menu-energyStationConsole"]', bn4++, '點左邊選單『案場』：再回案場清單找對照組', { validate: v4, caption: (t) => caption(page, t) });
+    await waitFor(page, '[data-testid="station-list-table"]');
+    await pointAndClick(page, await findStationRowCell(page, negativeName), bn4++, `點『${negativeName}』這一列：看這個案場的詳情（收入比例，對照組）`, { validate: v4, caption: (t) => caption(page, t) });
+    await waitFor(page, '[data-testid="station-name"]');
+    await sleep(800);
     await caption(page, '這個案場是收入比例（R-B），要有電費單收入才能試算，這一輪還沒有單，不能試算');
     await shot('S6-frameA4b-案場詳情-缺電費單收入.png');
     mark('A4 完成（兩個案場詳情都拍了）');
@@ -213,9 +252,11 @@ export async function run(cfg: CoreTourConfig, opts: { stopAfterSeg?: string } =
     currentSeg = 'A5';
     hr('段 A5：待補類在畫面上怎麼呈現');
     await titleCard(page, 'A5', '待補類在畫面上怎麼呈現', '讓你知道「資料不齊」在畫面上長什麼樣子，不是抽象的數字（共用電號、電號缺漏、代號空著、沒有出租方、沒有起日、多位地主沒有比例，各挑一筆示範）');
-    await goto(page, 'energyContractConsole', '[data-testid="contract-list-table"]');
-    await waitIdle(page);
-    await sleep(1500);
+    let bn5 = 1;
+    const v5 = (t: string) => checkBanned(t, 'pointAndClick label');
+    await pointAndClick(page, '[data-testid="menu-energyContractConsole"]', bn5++, '點左邊選單『合約』：回合約清單看代號空著的那幾列', { validate: v5, caption: (t) => caption(page, t) });
+    await waitFor(page, '[data-testid="contract-list-table"]');
+    await sleep(1000);
     await caption(page, '合約清單裡代號空著的那幾列（E/R/RP欄位是空的），就是待補類在畫面上看到的樣子');
     await shot('S6-frameA5-待補類呈現.png');
     mark('A5 完成');
@@ -224,9 +265,13 @@ export async function run(cfg: CoreTourConfig, opts: { stopAfterSeg?: string } =
     currentSeg = 'B';
     hr('段 B：可開跑流程——流程綁定、租金三步到草稿、EasyFlow 說明');
     await titleCard(page, 'B', '哪些流程可以開跑：先查流程綁定，再把租金三步走到付款申請；EasyFlow 說明缺電費單', '這是整段導覽最重要的結論：代號補齊了不代表流程就能動，接下來一步一步驗證真的能走到哪裡');
-    await goto(page, `energyStationConsole/${cfg.candidate.stationId}/show`, '[data-testid="station-name"]');
-    await waitIdle(page);
-    await sleep(1000);
+    let bn = 1;
+    const v = (t: string) => checkBanned(t, 'pointAndClick label');
+    await pointAndClick(page, '[data-testid="menu-energyStationConsole"]', bn++, '點左邊選單『案場』：回案場清單找候選案場', { validate: v, caption: (t) => caption(page, t) });
+    await waitFor(page, '[data-testid="station-list-table"]');
+    await pointAndClick(page, await findStationRowCell(page, candidateName), bn++, `點『${candidateName}』這一列：進去查流程綁定、跑租金三步`, { validate: v, caption: (t) => caption(page, t) });
+    await waitFor(page, '[data-testid="station-name"]');
+    await sleep(800);
     const workflowAxisText = await page.evaluate(() => {
       const bound = document.querySelector('[data-testid="workflow-axis"]');
       if (bound) { bound.scrollIntoView({ block: 'center' }); return (bound as HTMLElement).innerText; }
@@ -246,8 +291,6 @@ export async function run(cfg: CoreTourConfig, opts: { stopAfterSeg?: string } =
     await shot('S6-frameB1-流程綁定仍未綁上-缺主電號.png');
     mark(`B1 流程綁定確認完成（確認E代號補上後仍是${hasInvoiceIssue}，疑似缺陷成立）`);
 
-    let bn = 1;
-    const v = (t: string) => checkBanned(t, 'pointAndClick label');
     await pointAndClick(page, await findButtonByText(page, '租金週期試算'), bn++, '點「租金週期試算」：打開這張合約的租金試算對話框', { validate: v, caption: (t) => caption(page, t) });
     await waitFor(page, '[data-testid="rent-cycle-anchor-date"]');
     await sleep(600);
