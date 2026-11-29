@@ -254,6 +254,20 @@ export async function run(cfg: CoreTourConfig, opts: { stopAfterSeg?: string } =
     await page.keyboard.press('Escape').catch(() => undefined);
     await sleep(500);
 
+    const raBtn = await page.$('[data-testid="rent-application-open"]');
+    if (!raBtn) throw new Error('段B：找不到 rent-application-open 按鈕');
+    const [raResp] = await Promise.all([
+      page.waitForResponse((r) => /\/stations\/\d+\/rent-application$/.test(r.url()) && r.request().method() === 'GET', { timeout: 10000 }),
+      raBtn.click(),
+    ]);
+    const raBody = await raResp.json();
+    const apps = raBody.applications ?? [];
+    log(`  >> 租金付款申請：applications.length=${apps.length}，total=${apps[0]?.total}`);
+    await caption(page, `租金付款申請：共 ${apps.length} 筆，合計 ${apps[0]?.total ?? '無'} 元`);
+    await sleep(1500);
+    await shot('S6-frameB5-租金付款申請.png');
+    mark(`B3 租金付款申請已拍（applications.length=${apps.length}，total=${apps[0]?.total}）`);
+
     await caption(page, 'EasyFlow 草稿：這個案場還沒有電費單，不能開跑，只拍說明');
     await shot('S6-frameB4-easyflow缺電費單說明.png');
     mark('完成：submissionAllowed／paymentAllowed 兩個終點常數仍是 false，EasyFlow 缺電費單不能開跑');
