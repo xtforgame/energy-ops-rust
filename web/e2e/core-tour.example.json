@@ -1,0 +1,13 @@
+{
+  "candidate": {
+    "contractId": 1,
+    "stationId": 1,
+    "annualAmount": "200000",
+    "anchorDate": "2024-01-01",
+    "startDate": "2024-01-01"
+  },
+  "negativeExample": {
+    "contractId": 2,
+    "stationId": 2
+  }
+}
