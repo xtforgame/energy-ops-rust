@@ -14,7 +14,7 @@ import {
   loginAsSuperUser, selectOrg,
 } from '../lib/energyOpsHarness.ts';
 import { openSelect, clickByText, setDateInputByTestId, setDateInputByLabel } from './record-real-run.ts';
-import { pointAndClick, slowType, narrateEvents } from './lib/narrate.ts';
+import { pointAndClick, slowType, narrateEvents, setNarrateSink } from './lib/narrate.ts';
 import type { Page } from 'puppeteer';
 import path from 'node:path';
 import fs from 'node:fs';
@@ -49,15 +49,35 @@ function checkBanned(text: string, where: string) {
 async function titleCard(page: Page, seg: string, what: string, why: string, ms = 3000) {
   checkBanned(what, `titleCard(${seg}).what`);
   checkBanned(why, `titleCard(${seg}).why`);
-  await page.evaluate((s: string, w: string, y: string) => {
+  // 第6版新根因（段A4曾撞到 detached Frame）：上一段換頁（SPA pushState）剛結束，CDP對舊frame的
+  // 清理有時候會晚一點點才完成，緊接著就evaluate可能拿到正在被收掉的frame物件。先讓畫面穩定
+  // （網路閒置或至少sleep一下），evaluate失敗再重試一次，兩邊都做，不只靠其中一個。
+  await waitIdle(page).catch(() => undefined);
+  await sleep(300);
+  const evalRetry = async <T>(fn: () => T | Promise<T>): Promise<void> => {
+    try {
+      await page.evaluate(fn as any);
+    } catch (e: any) {
+      if (String(e?.message || e).includes('detached Frame')) {
+        await sleep(500);
+        await page.evaluate(fn as any);
+      } else {
+        throw e;
+      }
+    }
+  };
+  await evalRetry(() => {
     const d = document.createElement('div');
     d.id = '__title_card__';
     d.style.cssText = 'position:fixed;inset:0;z-index:99999;background:rgba(20,10,40,.96);color:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;font-family:sans-serif;text-align:center;padding:40px;';
-    d.innerHTML = `<div style="font-size:14px;opacity:.7;margin-bottom:12px;">段 ${s}</div><div style="font-size:26px;font-weight:700;margin-bottom:16px;">這段要做什麼：${w}</div><div style="font-size:16px;opacity:.9;">為什麼要看這個：${y}</div>`;
     document.body.appendChild(d);
-  }, seg, what, why);
+  });
+  await page.evaluate((s: string, w: string, y: string) => {
+    const d = document.getElementById('__title_card__');
+    if (d) d.innerHTML = `<div style="font-size:14px;opacity:.7;margin-bottom:12px;">段 ${s}</div><div style="font-size:26px;font-weight:700;margin-bottom:16px;">這段要做什麼：${w}</div><div style="font-size:16px;opacity:.9;">為什麼要看這個：${y}</div>`;
+  }, seg, what, why).catch(() => undefined);
   await sleep(ms);
-  await page.evaluate(() => document.getElementById('__title_card__')?.remove());
+  await page.evaluate(() => document.getElementById('__title_card__')?.remove()).catch(() => undefined);
 }
 
 async function caption(page: Page, text: string) {
@@ -117,41 +137,53 @@ async function apiGet(page: Page, p: string) {
  * SPA client-side 路由，新版 Chrome 的 CDP Page.frameNavigated 同文件換頁也會觸發）；②用
  * evaluateOnNewDocument 包住 history.pushState／replaceState，並監聽 popstate／hashchange，透過
  * exposeFunction 回報——這是備援，萬一①在某些路由方式下沒觸發，②還是能抓到。兩邊都會把同一次
- * 換頁記進 navEvents，用「跟上一筆 URL 是否相同」去重，不是看事件來源去重。 */
+ * 換頁記進 navEvents，用「跟上一筆 URL 是否相同」去重，不是看事件來源去重。
+ * commander裁示（第6版補）：①只在登入／選組織（換頁一律允許用goto的那一段）結束、goto攔截器裝好
+ * 之後才裝這套監控，不要連登入期間的頁內跳轉都算進來；②每一次換頁當場比對、當場throw（用
+ * pendingNavError讓非同步callback裡的throw能在下一個await點被主流程撿到）、當場寫進時間軸檔
+ * （不等整支錄完才一次性匯出，中途死掉前面的紀錄也要在）。 */
 type NavEvent = { ts: number; url: string; seg: string };
 const navEvents: NavEvent[] = [];
-function pushNav(page: Page, url: string, seg: string) {
+let pendingNavError: Error | null = null;
+let timelineT0 = 0;
+/** 真資料鐵律：寫進時間軸檔之前，把真案場名字換成佔位字（[真名字, 佔位字]），見下面
+ * candidateName/negativeName查出來之後的push。 */
+const redactPairs: Array<[string, string]> = [];
+const timelinePath = path.join(path.dirname(OUT), 'S6-操作時間軸.md');
+function timelineLine(tRel: string, seg: string, kind: string, label: string, before: string, after: string) {
+  fs.appendFileSync(timelinePath, `| ${tRel}s | ${seg} | ${kind} | ${label} | ${before} | ${after} |\n`);
+}
+function pushNav(url: string, seg: string) {
   const last = navEvents[navEvents.length - 1];
   if (last && last.url === url) return; // 同一個 URL 兩路都報到，去重
-  navEvents.push({ ts: Date.now(), url, seg });
+  const ts = Date.now();
+  const before = last ? last.url : '(監控啟動時的起始頁)';
+  navEvents.push({ ts, url, seg });
+  const tRel = ((ts - timelineT0) / 1000).toFixed(1);
+  const hasNarrate = narrateEvents.some((e) => e.ts <= ts && ts - e.ts <= 3000);
+  if (!hasNarrate) {
+    const nearest = narrateEvents.reduce((best: any, e) => (Math.abs(e.ts - ts) < Math.abs((best?.ts ?? Infinity) - ts) ? e : best), null);
+    const delta = nearest ? ((ts - nearest.ts) / 1000).toFixed(1) : 'N/A';
+    timelineLine(tRel, seg, '換頁(無操作提示!)', `跟最近一筆操作時間差=${delta}s`, before, url);
+    if (!pendingNavError) pendingNavError = new Error(`換頁監控失敗：段${seg} 換頁沒有操作提示（前URL=${before} 後URL=${url} 跟最近一筆操作時間差=${delta}s）`);
+    return;
+  }
+  timelineLine(tRel, seg, '換頁', '', before, url);
+}
+/** 每次段內關鍵等待點之後呼叫一次，讓pushNav在事件callback裡設的pendingNavError能在主流程被
+ * 丟出來（跨context的throw沒辦法直接同步傳到這裡的try/catch，用旗標在下一個await點撿）。 */
+function assertNoNavError() {
+  if (pendingNavError) {
+    const e = pendingNavError;
+    pendingNavError = null;
+    throw e;
+  }
 }
 
 export async function run(cfg: CoreTourConfig, opts: { stopAfterSeg?: string } = {}) {
   const browser = await launch();
   const page = hardenPage(await browser.newPage());
-  await page.exposeFunction('__reportNav', (url: string) => pushNav(page, url, currentSeg));
-  // check-narrated:ignore-start —— 這一段是換頁監控本身（攔 history.pushState/replaceState 回報
-  // 給 exposeFunction），不是「裸操作」；check-narrated.mjs 只白名單這個區塊。
-  await page.evaluateOnNewDocument(() => {
-    const push = history.pushState.bind(history);
-    const replace = history.replaceState.bind(history);
-    history.pushState = function (...args: Parameters<typeof history.pushState>) {
-      const r = push(...args);
-      (window as any).__reportNav?.(location.href);
-      return r;
-    };
-    history.replaceState = function (...args: Parameters<typeof history.replaceState>) {
-      const r = replace(...args);
-      (window as any).__reportNav?.(location.href);
-      return r;
-    };
-    window.addEventListener('popstate', () => (window as any).__reportNav?.(location.href));
-    window.addEventListener('hashchange', () => (window as any).__reportNav?.(location.href));
-  });
-  // check-narrated:ignore-end
-  page.on('framenavigated', (frame) => {
-    if (frame === page.mainFrame()) pushNav(page, frame.url(), currentSeg);
-  });
+  fs.writeFileSync(timelinePath, '| 時間(t=0起) | 段 | 動作 | 內容 | 換頁前URL | 換頁後URL |\n|---|---|---|---|---|---|\n');
   // 第4版：StationsPage.tsx:188-220 的工具列加了 flexWrap／nowrap（產品碼已修），
   // 改回跟其他段落一致的 1440 寬，用這個寬度證明按鈕真的不會換行了。
   await page.setViewport({ width: 1440, height: 1100 });
@@ -183,6 +215,7 @@ export async function run(cfg: CoreTourConfig, opts: { stopAfterSeg?: string } =
   };
   const stopAfter = opts.stopAfterSeg;
   const shouldStop = (seg: string) => stopAfter != null && seg === stopAfter;
+  const waitForNav = async (sel: string) => { await waitFor(page, sel); assertNoNavError(); };
 
   try {
     currentSeg = 'A1';
@@ -198,16 +231,59 @@ export async function run(cfg: CoreTourConfig, opts: { stopAfterSeg?: string } =
       throw new Error('登入後不准用網址換頁，要點左邊選單或清單列');
     };
     void realGoto; // 保留原始 goto 的參照，不直接呼叫，只是避免 lint 噴未使用
+    // 第6版commander裁示：監控要在登入／選組織（上面那些合法的page.goto）結束、goto攔截器裝好
+    // 之後才裝，不要連登入期間的頁內跳轉都算進來（之前裝太早，可能是A4撞detached Frame的原因
+    // 之一：登入期間的真實整頁導覽讓frame反覆替換，監控程式碼跟那個生命週期搶時間）。
+    timelineT0 = t0;
+    // 真資料鐵律：案場名字不准進任何會留在卡資料夾/對話裡的文字檔——pointAndClick的label是
+    // 給畫面上泡泡看的，可以有真名字，但寫進操作時間軸.md之前要先用佔位字代換掉，不然這份檔案
+    // 一讀就看到真案場名字。redactNames在candidateName/negativeName查出來之後才會填，填之前
+    // 先用空陣列（這段期間的label本來就不含案場名）。
+    setNarrateSink((e) => {
+      const tRel = ((e.ts - timelineT0) / 1000).toFixed(1);
+      let safeLabel = e.label;
+      for (const [real, placeholder] of redactPairs) {
+        if (real) safeLabel = safeLabel.split(real).join(placeholder);
+      }
+      timelineLine(tRel, currentSeg, e.kind, safeLabel, '', '');
+    });
+    await page.exposeFunction('__reportNav', (url: string) => pushNav(url, currentSeg));
+    // check-narrated:ignore-start —— 這一段是換頁監控本身（攔 history.pushState/replaceState 回報
+    // 給 exposeFunction），不是「裸操作」；check-narrated.mjs 只白名單這個區塊。
+    const patchHistory = () => {
+      const push = history.pushState.bind(history);
+      const replace = history.replaceState.bind(history);
+      history.pushState = function (...args: Parameters<typeof history.pushState>) {
+        const r = push(...args);
+        (window as any).__reportNav?.(location.href);
+        return r;
+      };
+      history.replaceState = function (...args: Parameters<typeof history.replaceState>) {
+        const r = replace(...args);
+        (window as any).__reportNav?.(location.href);
+        return r;
+      };
+      window.addEventListener('popstate', () => (window as any).__reportNav?.(location.href));
+      window.addEventListener('hashchange', () => (window as any).__reportNav?.(location.href));
+    };
+    await page.evaluateOnNewDocument(patchHistory); // 保險：萬一之後意外整頁刷新
+    await page.evaluate(patchHistory); // 對「現在這一份」文件立刻生效（evaluateOnNewDocument不會回溯）
+    // check-narrated:ignore-end
+    page.on('framenavigated', (frame) => {
+      if (frame === page.mainFrame()) pushNav(frame.url(), currentSeg);
+    });
     const { body: stations } = await apiGet(page, '/station-list?limit=200');
     const noMeterCount = (stations.items || []).filter((s: any) => !s.customerNumber).length;
     const candidateName = (stations.items || []).find((s: any) => s.id === cfg.candidate.stationId)?.name;
     const negativeName = (stations.items || []).find((s: any) => s.id === cfg.negativeExample.stationId)?.name;
     if (!candidateName || !negativeName) throw new Error('段A1：API抓不到候選/對照案場的名稱，config的id可能不對');
+    // 真資料鐵律：時間軸檔只准看到「候選案場」「對照案場」，不准看到真名字。
+    redactPairs.push([candidateName, '候選案場'], [negativeName, '對照案場']);
     let bn1 = 1;
     const v1 = (t: string) => checkBanned(t, 'pointAndClick label');
     await titleCard(page, 'A1', '案場清單：看筆數與沒有電號的案場', `要先知道一共有多少案場、哪些缺電號，才知道後面能不能走流程（共 ${stations.items.length} 個案場，API /station-list）`);
     await pointAndClick(page, '[data-testid="menu-energyStationConsole"]', bn1++, '點左邊選單『案場』：看所有案場的筆數與電號狀態', { validate: v1, caption: (t) => caption(page, t) , navShot });
-    await waitFor(page, '[data-testid="station-list-table"]');
+    await waitForNav('[data-testid="station-list-table"]');
     await hideImportButtons();
     // 第4版：量工具列剩下的 4 顆按鈕（station-onboard-open／station-new，另兩顆匯入按鈕已藏起來，
     // 高度量不到是正常的）的 getBoundingClientRect().height，要等於單行高度（沒有自己換行）。
@@ -244,7 +320,7 @@ export async function run(cfg: CoreTourConfig, opts: { stopAfterSeg?: string } =
     let bn2 = 1;
     const v2 = (t: string) => checkBanned(t, 'pointAndClick label');
     await pointAndClick(page, '[data-testid="menu-energyLandownerConsole"]', bn2++, '點左邊選單『地主』：看所有地主的筆數', { validate: v2, caption: (t) => caption(page, t) , navShot });
-    await waitFor(page, '[data-testid="landowner-new"]');
+    await waitForNav('[data-testid="landowner-new"]');
     await caption(page, `地主清單共 ${landowners.items.length} 筆`);
     await sleep(1800);
     await shot('S6-frameA2-地主清單.png');
@@ -263,7 +339,7 @@ export async function run(cfg: CoreTourConfig, opts: { stopAfterSeg?: string } =
     let bn3 = 1;
     const v3 = (t: string) => checkBanned(t, 'pointAndClick label');
     await pointAndClick(page, '[data-testid="menu-energyContractConsole"]', bn3++, '點左邊選單『合約』：看所有合約和綁了哪些代號', { validate: v3, caption: (t) => caption(page, t) , navShot });
-    await waitFor(page, '[data-testid="contract-list-table"]');
+    await waitForNav('[data-testid="contract-list-table"]');
     await caption(page, `合約共 ${items.length} 張：有R代號 ${hasR} 張、R代號空著 ${noR} 張、E代號空著 ${noE} 張、RP代號空著 ${noRP} 張`);
     await sleep(2000);
     await shot('S6-frameA3-合約清單代號欄.png');
@@ -276,20 +352,20 @@ export async function run(cfg: CoreTourConfig, opts: { stopAfterSeg?: string } =
     let bn4 = 1;
     const v4 = (t: string) => checkBanned(t, 'pointAndClick label');
     await pointAndClick(page, '[data-testid="menu-energyStationConsole"]', bn4++, '點左邊選單『案場』：回案場清單找這兩個案場', { validate: v4, caption: (t) => caption(page, t) , navShot });
-    await waitFor(page, '[data-testid="station-list-table"]');
+    await waitForNav('[data-testid="station-list-table"]');
     // 第6版A4根因：這裡原本緊接著就開始下一個pointAndClick，中間沒有停頓，使用者看影片會覺得
     // 「畫面一下就換了目標」看不出是先到清單再點那一列——補一個停頓讓清單畫面先穩定顯示。
     await sleep(600);
     await pointAndClick(page, await findStationRowCell(page, candidateName), bn4++, `點『${candidateName}』這一列：看這個案場的詳情（E代號已補，比較完整）`, { validate: v4, caption: (t) => caption(page, t) , navShot });
-    await waitFor(page, '[data-testid="station-name"]');
+    await waitForNav('[data-testid="station-name"]');
     await sleep(800);
     await caption(page, '這個案場的合約已經有E代號、主電號在逐段電表表裡有記錄，但流程綁定要在B段才查證真的綁了沒有');
     await shot('S6-frameA4a-案場詳情-夠完整.png');
     await sleep(1200);
     await pointAndClick(page, '[data-testid="menu-energyStationConsole"]', bn4++, '點左邊選單『案場』：再回案場清單找對照組', { validate: v4, caption: (t) => caption(page, t) , navShot });
-    await waitFor(page, '[data-testid="station-list-table"]');
+    await waitForNav('[data-testid="station-list-table"]');
     await pointAndClick(page, await findStationRowCell(page, negativeName), bn4++, `點『${negativeName}』這一列：看這個案場的詳情（收入比例，對照組）`, { validate: v4, caption: (t) => caption(page, t) , navShot });
-    await waitFor(page, '[data-testid="station-name"]');
+    await waitForNav('[data-testid="station-name"]');
     await sleep(800);
     await caption(page, '這個案場是收入比例（R-B），要有電費單收入才能試算，這一輪還沒有單，不能試算');
     await shot('S6-frameA4b-案場詳情-缺電費單收入.png');
@@ -302,7 +378,7 @@ export async function run(cfg: CoreTourConfig, opts: { stopAfterSeg?: string } =
     let bn5 = 1;
     const v5 = (t: string) => checkBanned(t, 'pointAndClick label');
     await pointAndClick(page, '[data-testid="menu-energyContractConsole"]', bn5++, '點左邊選單『合約』：回合約清單看代號空著的那幾列', { validate: v5, caption: (t) => caption(page, t) , navShot });
-    await waitFor(page, '[data-testid="contract-list-table"]');
+    await waitForNav('[data-testid="contract-list-table"]');
     await sleep(1000);
     await caption(page, '合約清單裡代號空著的那幾列（E/R/RP欄位是空的），就是待補類在畫面上看到的樣子');
     await shot('S6-frameA5-待補類呈現.png');
@@ -315,9 +391,9 @@ export async function run(cfg: CoreTourConfig, opts: { stopAfterSeg?: string } =
     let bn = 1;
     const v = (t: string) => checkBanned(t, 'pointAndClick label');
     await pointAndClick(page, '[data-testid="menu-energyStationConsole"]', bn++, '點左邊選單『案場』：回案場清單找候選案場', { validate: v, caption: (t) => caption(page, t) , navShot });
-    await waitFor(page, '[data-testid="station-list-table"]');
+    await waitForNav('[data-testid="station-list-table"]');
     await pointAndClick(page, await findStationRowCell(page, candidateName), bn++, `點『${candidateName}』這一列：進去查流程綁定、跑租金三步`, { validate: v, caption: (t) => caption(page, t) , navShot });
-    await waitFor(page, '[data-testid="station-name"]');
+    await waitForNav('[data-testid="station-name"]');
     await sleep(800);
     const workflowAxisText = await page.evaluate(() => {
       const bound = document.querySelector('[data-testid="workflow-axis"]');
@@ -439,37 +515,12 @@ export async function run(cfg: CoreTourConfig, opts: { stopAfterSeg?: string } =
     await caption(page, '完成：流程綁定仍未綁上（缺主電號，疑似缺陷）、租金試算走到付款申請，EasyFlow 缺電費單說明完畢');
     await sleep(1800);
 
-    // 第6版：換頁監控最終比對——每一次URL改變，前3秒內要有一筆pointAndClick/slowType紀錄；
-    // 對不上就throw，印出段、前後URL、時間差（使用者：「段A4…畫面就又改了一個目標」）。
-    for (let i = 0; i < navEvents.length; i += 1) {
-      const nav = navEvents[i];
-      const hasNarrate = narrateEvents.some((e) => e.ts <= nav.ts && nav.ts - e.ts <= 3000);
-      if (!hasNarrate) {
-        const prevUrl = i > 0 ? navEvents[i - 1].url : '(登入/選組織之後的起始頁)';
-        const nearest = narrateEvents.reduce((best: any, e) => (Math.abs(e.ts - nav.ts) < Math.abs((best?.ts ?? Infinity) - nav.ts) ? e : best), null);
-        const delta = nearest ? ((nav.ts - nearest.ts) / 1000).toFixed(1) : 'N/A';
-        throw new Error(`換頁監控失敗：段${nav.seg} 換頁沒有操作提示（前URL=${prevUrl} 後URL=${nav.url} 跟最近一筆操作時間差=${delta}s）`);
-      }
-    }
-    log(`  >> 換頁監控：共 ${navEvents.length} 次換頁，全部在換頁前3秒內有操作紀錄（pointAndClick/slowType）`);
-
-    const timelineRows: string[] = ['| 時間(t=0起) | 段 | 動作 | 內容 | 換頁前URL | 換頁後URL |', '|---|---|---|---|---|---|'];
-    const segAt = (ts: number) => {
-      let seg = 'A1';
-      for (const n of navEvents) { if (n.ts <= ts) seg = n.seg; else break; }
-      return seg;
-    };
-    const timelineEvents: Array<{ ts: number; kind: string; label: string; seg: string; before?: string; after?: string }> = [
-      ...narrateEvents.map((e) => ({ ts: e.ts, kind: e.kind, label: e.label, seg: segAt(e.ts) })),
-      ...navEvents.map((e, i) => ({ ts: e.ts, kind: '換頁', label: '', seg: e.seg, before: i > 0 ? navEvents[i - 1].url : '(起始頁)', after: e.url })),
-    ].sort((a, b) => a.ts - b.ts);
-    for (const ev of timelineEvents) {
-      const tRel = ((ev.ts - t0) / 1000).toFixed(1);
-      timelineRows.push(`| ${tRel}s | ${ev.seg} | ${ev.kind} | ${ev.label} | ${ev.before ?? ''} | ${ev.after ?? ''} |`);
-    }
-    fs.writeFileSync(path.join(shotDir, 'S6-操作時間軸.md'), `${timelineRows.join('\n')}\n`, 'utf8');
+    // 第6版（commander裁示補）：換頁監控改成即時判——每一次pushNav當場比對、當場throw（見
+    // assertNoNavError，掛在每個waitForNav之後）、當場appendFileSync進時間軸檔（見timelineLine），
+    // 不等到這裡才一次性檢查/匯出。這裡只做收尾：確認沒有漏撿的pendingNavError、印出比對筆數。
+    assertNoNavError();
     log(`--- NAV-COUNT ---`);
-    log(`navEvents=${navEvents.length} navShots=${navCounter}`);
+    log(`navEvents=${navEvents.length} navShots=${navCounter} narrateEvents=${narrateEvents.length}`);
   } finally {
     await recorder.stop();
     await browser.close();

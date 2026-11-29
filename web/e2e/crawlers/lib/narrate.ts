@@ -31,7 +31,7 @@ export function circledNumeral(n: number): string {
  * 那一套會跟 React controlled 元件的重新渲染搶時間，欄位本來就有值時（例如重錄時上次存檔留下的）
  * 偶爾會補成「新舊值黏在一起」，不是每次都清得掉），保證從空字串開始打，不會疊加。 */
 export async function slowType(page: Page, selector: string, text: string): Promise<void> {
-  narrateEvents.push({ ts: Date.now(), kind: 'slowType', label: `輸入 ${selector}` });
+  emit({ ts: Date.now(), kind: 'slowType', label: `輸入 ${selector}` });
   await page.evaluate((sel: string) => {
     const el = document.querySelector(sel) as HTMLInputElement | null;
     if (!el) return;
@@ -83,7 +83,7 @@ export async function pointAndClick(
     },
     box.x, box.y, box.width, box.height, `${numeral} ${label}`,
   );
-  narrateEvents.push({ ts: Date.now(), kind: 'pointAndClick', label });
+  emit({ ts: Date.now(), kind: 'pointAndClick', label });
   await opts.navShot?.();
   await new Promise((r) => setTimeout(r, rand(1500, 2000)));
   const cx = box.x + box.width / 2;
