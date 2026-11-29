@@ -66,8 +66,18 @@ export async function pointAndClick(
   await opts.caption?.(label);
   const handle = typeof target === 'string' ? ((await page.$(target)) as ElementHandle<Element> | null) : target;
   if (!handle) throw new Error(`pointAndClick：找不到元素 ${typeof target === 'string' ? target : '(elementHandle)'}`);
+  // commander裁示（看片抽第40/42/44秒抓到）：清單捲動過、目標列可能在可視範圍外，直接用當下的
+  // boundingBox畫泡泡，泡泡會畫在看不到的地方——這正是使用者抱怨「沒有提示就換了目標」的根因。
+  // 先捲到正中間、等捲動穩定，再量位置；量出來還是在可視範圍外就throw，不要讓監控誤判成「有畫
+  // 泡泡」但其實人看不到。
+  await handle.evaluate((el) => el.scrollIntoView({ block: 'center', inline: 'nearest' })).catch(() => undefined);
+  await new Promise((r) => setTimeout(r, 400));
   const box = await handle.boundingBox();
   if (!box) throw new Error(`pointAndClick：元素 ${typeof target === 'string' ? target : '(elementHandle)'} 量不到位置（可能不在畫面上）`);
+  const viewport = page.viewport();
+  if (viewport && (box.y < 0 || box.x < 0 || box.y + box.height > viewport.height || box.x + box.width > viewport.width)) {
+    throw new Error(`pointAndClick：捲動後元素仍不在可視範圍內，泡泡會畫在看不到的地方（box=${JSON.stringify(box)}，viewport=${JSON.stringify(viewport)}）`);
+  }
   const numeral = circledNumeral(n);
   await page.evaluate(
     (x: number, y: number, w: number, h: number, bubbleText: string) => {
