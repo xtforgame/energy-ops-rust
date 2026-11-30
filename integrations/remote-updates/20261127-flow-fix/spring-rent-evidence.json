@@ -1,0 +1,9 @@
+{
+  "sourceKey": "asset-rent:109RFD0002",
+  "customerNumber": "18-44-2189-03-6",
+  "stationName": "高雄小港春源鋼鐵",
+  "expected": {"calculationType":"fixed","fixedAmount":700000,"fixedUnit":"year","cycleMonths":12,"taxMode":"added"},
+  "set": {"taxPercent":5},
+  "evidence": {"file":"資產管理清單2026.xlsx","formula":"0. 資產及義務項目清單!AV67:AW67：外加稅，固定年租金700000；BC67：一年","check":"2-1.租金付款紀錄!CM66：735000；CN66：202610080042","calculation":"700000 × (1 + 5%) = 735000","taxBasis":"已確認公司地主外加5%，本案歷史付款金額一致"},
+  "unchangedPending": ["適用起日","租金計算週期起日","取整規則","完整租約附件"]
+}

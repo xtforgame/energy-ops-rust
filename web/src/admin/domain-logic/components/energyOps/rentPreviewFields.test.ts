@@ -43,3 +43,7 @@ it('describes floor parameters even without a formula summary',()=>{
  const text=rentCalculationDescription({calculationType:'percentageFloor',basis:'untaxed',percent:'10',minimumRent:'1200',minimumUnit:'year',minimumBasis:'untaxed'} as any);
  expect(text).toContain('1200');expect(text).toContain('每年');expect(text).toContain('最低額');
 });
+it('fixed rent does not ask for irrelevant electricity income basis',()=>{
+ const r:any={stationName:'春源',calculationType:'fixed',formulaSummary:'固定年租金 700000',taxPercent:'5',taxMode:'added',baseRent:'700000',grossRent:'735000',periodStart:null,periodEnd:null};
+ const f=Object.fromEntries(rentPreviewFields(r));expect(f['收入基底']).toBe('不適用（固定租金）');expect(rentCalculationDescription(r)).not.toContain('收入基底待確認');
+});

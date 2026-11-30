@@ -227,5 +227,9 @@ fn customer_payment_rules_keep_components_and_unknown_barcode_distinct() {
  let p=build_application(&b,&station,&json!([]));
  assert_eq!(value(&p,"contractOption"),"有合約／簽呈");
  assert_eq!(value(&p,"paymentMethod"),"自動扣款");
+ // A concrete invoice number remains evidence even when a barcode is absent.
+ assert_eq!(value(&p,"voucherStatus"),"有，電表租費發票BBR123456");
+ b["detailFields"]["invoiceNumber"]=Value::Null;
+ let p=build_application(&b,&station,&json!([]));
  assert_eq!(value(&p,"voucherStatus"),"無，後補");
 }

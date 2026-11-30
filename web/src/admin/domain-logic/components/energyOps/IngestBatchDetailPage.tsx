@@ -14,6 +14,7 @@ import { energyHttp, energyBase, attachmentDownloadUrl } from '@/api/energy';
 import { useNotify, useTranslate } from 'react-admin';
 import FieldDiffGrid, { billFieldLabelKey, type ReviewField } from './FieldDiffGrid';
 import BillDocTypeField from './BillDocTypeField';
+import BillReviewGroupField from './BillReviewGroupField';
 import RecognizingIndicator from './RecognizingIndicator';
 import { BILL_DOC_TYPES } from 'common/plugins/EnergyOpsCommonPlugin/documentIngest';
 import {
@@ -520,14 +521,9 @@ const IngestBatchDetailPage: React.FC = () => {
                 順序反過來的話，人會先開始改數字才發現整份都要重看。 */}
             <RecognitionNote summary={item.recognition} />
             {/* 單別要能**在送審前**改 —— 這一頁正是送審前的那一頁。 */}
-            <TextField select fullWidth sx={{mb:2}} label="資料審核組別" value={bill?.reviewGroup ?? ''}
-              disabled={!bill?.canEditSubject || (bill?.executions ?? []).length > 0}
-              helperText="組內任一人確認即可。其他購電公司的單據請確認承辦組別，不依公司名稱猜測；租金另走租金作業。"
-              onChange={async e=>{try{await energyHttp.patch(`${base}/bills/${item.billId}`,{reviewGroup:e.target.value});const r=await energyHttp.get(`${base}/bills/${item.billId}`);setBill(r.data);}catch{notify('審核組別未儲存；已送審資料不能更換組別。',{type:'warning'});}}}>
-              <MenuItem value="" disabled>待確認承辦組別</MenuItem>
-              <MenuItem value="bill-reviewers">台電電費單審核人員</MenuItem>
-              <MenuItem value="tianneng-reviewers">天能電費單審核人員</MenuItem>
-            </TextField>
+            <BillReviewGroupField base={base} billId={item.billId} value={bill?.reviewGroup ?? null}
+              editable={!!bill?.canEditSubject && (bill?.executions ?? []).length === 0}
+              onSaved={async()=>{const r=await energyHttp.get(`${base}/bills/${item.billId}`);setBill(r.data);}} />
             <BillDocTypeField
               orgId={orgId}
               billId={bill?.id ?? null}

@@ -122,3 +122,9 @@ fn source_lines_show_actual_percentage_contributions_not_coverage_probe_zero() {
  let p=eo_domain::rent_rules::preview(&r,"2026-11-01",bills.as_array().unwrap());assert_eq!(p["grossRent"],"12982");assert_eq!(p["lines"][0]["proportionalRent"],"438.48");assert_eq!(p["lines"][0]["roundedRent"],"438");assert_eq!(p["lines"][1]["proportionalRent"],"11925.52");assert_eq!(p["lines"][1]["roundedRent"],"11926");
  for kind in ["percentageFloor","annualReference"] {let mut pending=r.clone();pending["status"]=json!("pending");pending["calculationType"]=json!(kind);let p=eo_domain::rent_rules::preview(&pending,"2026-11-01",bills.as_array().unwrap());assert_eq!(p["lines"][0]["proportionalRent"],"438.48");assert_eq!(p["lines"][0]["contributionOnly"],true);}
 }
+#[test]
+fn exact_whole_tax_does_not_require_invented_rounding_policy() {
+ let r=json!({"status":"pending","calculationType":"fixed","fixedAmount":"700000","fixedUnit":"year","cycleMonths":12,"taxPercent":"5","taxMode":"added","leaseEvidence":{"status":"missing","attachmentIds":[]}});
+ let p=eo_domain::rent_rules::assess(&r,&json!({}));assert_eq!(p["grossRent"],"735000");assert_eq!(p["paymentAllowed"],false);assert!(p["periodStart"].is_null());
+ let mut fractional=r.clone();fractional["fixedAmount"]=json!("123");assert!(eo_domain::rent_rules::assess(&fractional,&json!({}))["grossRent"].is_null());
+}

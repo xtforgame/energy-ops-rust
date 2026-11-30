@@ -176,7 +176,7 @@ const BillDocTypeField: React.FC<{
               backgroundColor: 'transparent',
             }}
           >
-            {translate('energy.review.flowsNone')}
+            {binding?.reason === 'review_group_required' ? '請先在上方選擇資料審核組別，再送出平台審核；辨識與表單預覽可先查看。' : translate('energy.review.flowsNone')}
           </Alert>
         )}
       </Box>

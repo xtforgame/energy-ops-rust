@@ -1,7 +1,7 @@
 import * as React from 'react';
 import {
   Box, Card, CardContent, Typography, Table, TableHead, TableBody, TableRow, TableCell,
-  Stack, Chip, IconButton, Button, Divider,
+  Stack, Chip, IconButton, Button, Divider, Alert,
 } from '@mui/material';
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import RefreshIcon from '@mui/icons-material/Refresh';
@@ -123,8 +123,7 @@ const ExecutionDetailPage: React.FC = () => {
     const to = subjectRoute(s);
     if (!s || !to) return null;
     return {
-      label: translate(s.kind === 'energyInstallment'
-        ? 'energy.executions.openContract' : 'energy.executions.openBill'),
+      label: s.billId != null ? '查看原始單據、申請表單與審核操作' : translate('energy.executions.openContract'),
       to,
     };
   };
@@ -182,7 +181,7 @@ const ExecutionDetailPage: React.FC = () => {
               </Stack>
             ))}
             {field('energy.executions.waitingDays', <WaitingDays days={data?.waitingDays} />)}
-            {field('energy.executions.amount', <Money value={data?.subject?.amount} />)}
+            {field(data?.subject?.billId != null ? '流程參考金額（非應付款額）' : 'energy.executions.amount', <Money value={data?.subject?.amount} />)}
             {field('energy.executions.startedBy', (
               <>
                 {data?.startedByName || '—'}
@@ -197,11 +196,14 @@ const ExecutionDetailPage: React.FC = () => {
 
           <Divider sx={{ my: 1.5 }} />
 
+          {data?.subject?.billId != null && <Alert severity="info" sx={{ mb: 1.5 }}>
+            這裡顯示流程進度。請開啟下方單據，核對原檔、電費申請表單及租金預覽，再依畫面提示認領或審核。可操作的項目依你的權限及目前關卡顯示；平台審核不代表已送出 EasyFlow。
+          </Alert>}
           {/* 兩條具名連結 —— `§1.4.5`：資源之間**用連結相通，不是合併**。 */}
           <Stack direction="row" gap={1} flexWrap="wrap">
             {link && (
               <Button
-                size="small" variant="outlined"
+                size="medium" variant="contained"
                 data-testid="exec-open-subject"
                 onClick={() => navigate(link.to)}
               >
@@ -231,7 +233,8 @@ const ExecutionDetailPage: React.FC = () => {
 
       {/* 流程圖：這一筆現在走到哪（唯讀，動作在別的地方）。 */}
       {graph && (
-        <Card sx={{ mb: 2 }}>
+        <Card component="details" sx={{ mb: 2 }}>
+          <Box component="summary" sx={{ p: 2, cursor: 'pointer' }}>查看流程圖</Box>
           <CardContent>
             <Typography variant="subtitle1" gutterBottom>
               {translate('energy.executions.graph')}

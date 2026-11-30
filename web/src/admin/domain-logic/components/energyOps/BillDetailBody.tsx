@@ -24,6 +24,7 @@ import FlowGraph from './FlowGraph';
 import ActionBar, { type TaskAction, type ActionBlocked } from './ActionBar';
 import FieldDiffGrid, { billFieldLabelKey, type ReviewField } from './FieldDiffGrid';
 import BillDocTypeField from './BillDocTypeField';
+import BillReviewGroupField from './BillReviewGroupField';
 import EasyFlowApplication from './EasyFlowApplication';
 import RentPaymentPreview from './RentPaymentPreview';
 // 第四個「接縫」：欄位在原檔上的位置。mock 也是介面 —— 真 OCR 接上時這頁不用改。
@@ -503,12 +504,12 @@ const BillDetailBody: React.FC<BillDetailBodyProps> = ({ billId, onBack, queue }
          * 到底了就說「這一區處理完了」。
          */
         if (then === 'next') { queue.onNext(); return; }
-        notify('energy.myTasks.actionDone', { type: 'success' });
+        notify('平台操作已完成；未送出 EasyFlow。', { type: 'success' });
         if (then === 'close') queue.onClose();
         else load();
         return;
       }
-      notify('energy.myTasks.actionDone', { type: 'success' });
+      notify('平台操作已完成；未送出 EasyFlow。', { type: 'success' });
       load();
     } catch (e: any) {
       const payload = apiErrorPayload(e);
@@ -850,6 +851,209 @@ const BillDetailBody: React.FC<BillDetailBodyProps> = ({ billId, onBack, queue }
 
   return (
     <EnergyPageFrame orgId={orgId} denied={denied} loading={loading}>
+      {bill && !denied && <>
+      <Card sx={{ mt: 2 }}>
+        <CardContent>
+          <Typography variant="subtitle2" gutterBottom>{translate('energy.review.flow')}</Typography>
+          {/* 增補 B-2：改金額 → **這條路線立刻重算**。
+              「改成 12 萬會多一關高層加簽」要在**按送審之前**看到。 */}
+          {branch?.available && (
+            <Box
+              data-testid="branch-preview"
+              data-added={(branch.nodes ?? []).filter((n: any) => n.added).map((n: any) => n.nodeKey).join(',')}
+              sx={{
+                mb: 1.5, p: 1, borderRadius: 1,
+                border: `1px solid ${jvTokens.hairline}`, background: jvTokens.hoverBg,
+              }}
+            >
+              <Typography variant="caption" color="text.secondary" display="block" mb={0.5}>
+                {translate('energy.review.branchPreview', {
+                  name: branch.definitionName, version: branch.version,
+                })}
+              </Typography>
+              <Stack direction="row" gap={0.5} flexWrap="wrap" alignItems="center">
+                {(branch.nodes ?? []).map((n: any, i: number) => (
+                  <React.Fragment key={n.nodeKey}>
+                    {i > 0 && <Typography variant="caption" color="text.secondary">›</Typography>}
+                    <Chip
+                      size="small"
+                      variant={n.added ? 'filled' : 'outlined'}
+                      data-testid="branch-node"
+                      data-node={n.nodeKey}
+                      data-added={n.added ? '1' : '0'}
+                      label={n.added ? translate('energy.review.branchAdded', { name: n.name }) : n.name}
+                      sx={n.added
+                        // 多出來的關卡用**燒橘**（不是紅：多一關不是錯誤）。
+                        ? { background: jvTokens.warn, color: '#fff', fontWeight: 700 }
+                        : { color: jvTokens.caption, borderColor: jvTokens.border }}
+                    />
+                  </React.Fragment>
+                ))}
+              </Stack>
+
+              {/* **少一關比多一關更需要看見**（`FRONTEND.md §2.86`）。
+                  把 138,195 改成 99,999，高層加簽那關就消失了 ——
+                  在此之前畫面上**什麼都沒發生**，而那正是規避大額控管最省事的辦法。
+                  不擋、不跳確認框：OCR 可能就是抓錯，人有權改。
+                  要的是他**看得見自己做了什麼**，而且稽核留得住（`AUDIT.md §7.5`）。 */}
+              {(branch.removed ?? []).length > 0 && (
+                <Stack
+                  direction="row"
+                  gap={0.75}
+                  alignItems="center"
+                  flexWrap="wrap"
+                  mt={1}
+                  data-testid="branch-removed"
+                  data-removed={(branch.removed ?? []).map((n: any) => n.nodeKey).join(',')}
+                >
+                  {(branch.removed ?? []).map((n: any) => (
+                    <Chip
+                      key={n.nodeKey}
+                      size="small"
+                      data-testid="branch-removed-node"
+                      data-node={n.nodeKey}
+                      label={translate('energy.review.branchRemoved', { name: n.name })}
+                      // **金色** —— 與「多一關」的燒橘刻意不同色：
+                      // 兩個方向長一樣的話，最危險的那個就被稀釋掉了。
+                      sx={{
+                        background: jvTokens.gold,
+                        color: '#000',
+                        fontWeight: 700,
+                      }}
+                    />
+                  ))}
+                  <Typography variant="caption" sx={{ color: jvTokens.gold, fontWeight: 600 }}>
+                    {translate('energy.review.branchRemovedHint')}
+                  </Typography>
+                </Stack>
+              )}
+            </Box>
+          )}
+          {execution ? (
+            <>
+              <Box component="details" sx={{ mt: 1 }}><Box component="summary" sx={{ cursor: 'pointer' }}>查看流程圖與目前關卡</Box><FlowGraph organizationId={orgId} executionId={execution.id} height={240} /></Box>
+              {/* 「本關要求」：這一關必傳的附件類別、必填欄位，缺的標紅（流程引擎 S1）。
+                  按鈕照常可按，缺東西按下去才擋（S2）——不在這裡就 disable 按鈕。 */}
+              {requirements.length > 0 && (
+                <Box mt={2} data-testid="step-requirements">
+                  <Typography variant="caption" sx={{ fontWeight: 700, display: 'block', mb: 0.5 }}>
+                    {translate('energy.stepRequirements.title')}
+                  </Typography>
+                  <Stack direction="row" gap={0.75} flexWrap="wrap">
+                    {requirements.map((r: any, i: number) => {
+                      const label = r.type === 'attachment'
+                        ? translate(`energy.attachmentCategory.${r.category}`, { _: r.category })
+                        : translate(r.labelKey, { _: r.path });
+                      return (
+                        <Chip
+                          key={`req-${r.type}-${r.type === 'attachment' ? r.category : r.path}-${i}`}
+                          size="small"
+                          data-testid="req-item"
+                          data-met={r.met ? '1' : '0'}
+                          label={`${r.met ? '✓' : '✗'} ${label}`}
+                          variant="outlined"
+                          sx={r.met
+                            ? { color: jvTokens.caption, borderColor: jvTokens.border }
+                            : { color: jvTokens.warn, borderColor: jvTokens.warn, fontWeight: 700 }}
+                        />
+                      );
+                    })}
+                  </Stack>
+                </Box>
+              )}
+              {/* 被擋提示（S2）：按動作被 422 step_requirements_unmet 擋下時，逐項列出缺項。 */}
+              {requirementsBlocked && (
+                <Alert
+                  severity="warning"
+                  data-testid="step-requirements-blocked"
+                  sx={{ mt: 1.5, border: `1px solid ${jvTokens.warn}`, backgroundColor: 'transparent', color: jvTokens.warn }}
+                >
+                  {translate('energy.stepRequirements.blocked')}
+                  {'：'}
+                  {[
+                    ...requirementsBlocked.missingAttachments.map((c) => translate(`energy.attachmentCategory.${c}`, { _: c })),
+                    ...requirementsBlocked.missingFields.map((p) => {
+                      const match = requirements.find((r: any) => r.type === 'field' && r.path === p);
+                      return match ? translate(match.labelKey, { _: p }) : p;
+                    }),
+                  ].join('、')}
+                </Alert>
+              )}
+              {/* 動作按鈕在**圖外** —— 流程圖不是操作介面（`FRONTEND.md §3`）。
+                  而且**不畫按不動的按鈕**：不能做時 `ActionBar` 會改印那一句原因
+                  （C7 增補 A —— 這是它必須出現的三個地方之一）。 */}
+              <Box mt={2} data-testid="review-actions" data-count={openTaskId ? actions.length : 0}>
+                {execution.status === 'completed' ? (
+                  <Alert severity="success" data-testid="review-completed">平台審核已完成。可開啟下方申請表單檢查及下載；尚未送出 EasyFlow。</Alert>
+                ) : openTaskId ? (
+                  queue ? queueActionBar() : (
+                    /**
+                     * **還沒認領就只給「認領並開始處理」**，不畫那些按了會 403 的動作。
+                     * 與佇列抽屜同一套語意（`LIFECYCLE.md §8.5`：認領是「開始處理」的
+                     * 第一步）—— 兩邊不一致的話，同一件事在兩個入口的行為會不同。
+                     */
+                    claimState?.claimable && !claimState.claimedByMe ? (
+                      <Stack direction="row" gap={1} flexWrap="wrap">
+                        <Button
+                          variant="contained"
+                          size="small"
+                          data-testid="review-claim"
+                          onClick={claimAndStart}
+                        >
+                          {translate('energy.myWork.claimAndStart')}
+                        </Button>
+                      </Stack>
+                    ) : (
+                      <ActionBar
+                        actions={actions}
+                        blocked={blocked}
+                        onAction={(a) => {
+                          if (a.requiresReason) { setReason(''); setPendingAction(a); return; }
+                          runAction(a);
+                        }}
+                      />
+                    )
+                  )
+                ) : (
+                  // 沒有開著的關卡（走完了、或計算節點正在跑）——
+                  // 這時「為什麼沒有按鈕」是**頁面層**的問題，答案在 `modeReason`。
+                  modeSentence()
+                )}
+              </Box>
+            </>
+          ) : (
+            /**
+             * 還沒送審。`intake` 模式的人**要能直接送**（那是這一頁的出口）；
+             * 其他人看到的是 `notSubmitted` 那一句。
+             */
+            <Stack gap={1} data-testid="review-no-execution">
+              {/* `intake` 的 `modeReason` 是 null（沒有什麼要解釋的，送審鍵就在旁邊）。
+                  這裡若無條件呼叫 `modeSentence()`，還沒送審的單會印出
+                  「目前這一關沒有待處理的任務」—— 而它根本還沒有任何一關。 */}
+              {bill?.modeReason && modeSentence()}
+              {bill?.mode === 'intake' && (
+                <Box>
+                  <Button
+                    variant="contained"
+                    size="small"
+                    disabled={!bill?.stationId || submitting}
+                    data-testid="review-submit"
+                    onClick={submitBill}
+                  >
+                    {translate('energy.bills.submit')}
+                  </Button>
+                  {!bill?.stationId && (
+                    <Typography variant="caption" color="text.secondary" display="block" mt={0.5}>
+                      {translate('energy.review.needsMatch')}
+                    </Typography>
+                  )}
+                </Box>
+              )}
+            </Stack>
+          )}
+        </CardContent>
+      </Card>
+      </>}
       {bill && !denied && <Box sx={{ mb: 2 }}><EasyFlowApplication key={`${orgId}-${billId}`} base={base} billId={billId} /><RentPaymentPreview key={`rent-${orgId}-${billId}`} base={base} billId={billId} /></Box>}
       {/* 這一頁綁在哪一條流程上 —— 看不見，但驗收指名得到。
           多流程之後這裡是會出錯的地方（`TASKS.md #76`），而錯了的畫面
@@ -1238,6 +1442,8 @@ const BillDetailBody: React.FC<BillDetailBodyProps> = ({ billId, onBack, queue }
               * 「有個欄位錯了」，是**整張單進到別人的流程**，
               * 而送審那一刻流程就開了 —— 所以它必須在**送審前**改得動。
               */}
+            <BillReviewGroupField base={base} billId={billId} value={bill?.reviewGroup ?? null}
+              editable={!!bill?.canEditSubject && (bill?.executions ?? []).length === 0} onSaved={load} />
             <BillDocTypeField
               orgId={orgId}
               billId={bill?.id ?? null}
@@ -1312,205 +1518,7 @@ const BillDetailBody: React.FC<BillDetailBodyProps> = ({ billId, onBack, queue }
       </Box>
 
       {/* ---- 流程圖（C2 的元件）＋ 動作按鈕列 ---- */}
-      <Card sx={{ mt: 2 }}>
-        <CardContent>
-          <Typography variant="subtitle2" gutterBottom>{translate('energy.review.flow')}</Typography>
-          {/* 增補 B-2：改金額 → **這條路線立刻重算**。
-              「改成 12 萬會多一關高層加簽」要在**按送審之前**看到。 */}
-          {branch?.available && (
-            <Box
-              data-testid="branch-preview"
-              data-added={(branch.nodes ?? []).filter((n: any) => n.added).map((n: any) => n.nodeKey).join(',')}
-              sx={{
-                mb: 1.5, p: 1, borderRadius: 1,
-                border: `1px solid ${jvTokens.hairline}`, background: jvTokens.hoverBg,
-              }}
-            >
-              <Typography variant="caption" color="text.secondary" display="block" mb={0.5}>
-                {translate('energy.review.branchPreview', {
-                  name: branch.definitionName, version: branch.version,
-                })}
-              </Typography>
-              <Stack direction="row" gap={0.5} flexWrap="wrap" alignItems="center">
-                {(branch.nodes ?? []).map((n: any, i: number) => (
-                  <React.Fragment key={n.nodeKey}>
-                    {i > 0 && <Typography variant="caption" color="text.secondary">›</Typography>}
-                    <Chip
-                      size="small"
-                      variant={n.added ? 'filled' : 'outlined'}
-                      data-testid="branch-node"
-                      data-node={n.nodeKey}
-                      data-added={n.added ? '1' : '0'}
-                      label={n.added ? translate('energy.review.branchAdded', { name: n.name }) : n.name}
-                      sx={n.added
-                        // 多出來的關卡用**燒橘**（不是紅：多一關不是錯誤）。
-                        ? { background: jvTokens.warn, color: '#fff', fontWeight: 700 }
-                        : { color: jvTokens.caption, borderColor: jvTokens.border }}
-                    />
-                  </React.Fragment>
-                ))}
-              </Stack>
 
-              {/* **少一關比多一關更需要看見**（`FRONTEND.md §2.86`）。
-                  把 138,195 改成 99,999，高層加簽那關就消失了 ——
-                  在此之前畫面上**什麼都沒發生**，而那正是規避大額控管最省事的辦法。
-                  不擋、不跳確認框：OCR 可能就是抓錯，人有權改。
-                  要的是他**看得見自己做了什麼**，而且稽核留得住（`AUDIT.md §7.5`）。 */}
-              {(branch.removed ?? []).length > 0 && (
-                <Stack
-                  direction="row"
-                  gap={0.75}
-                  alignItems="center"
-                  flexWrap="wrap"
-                  mt={1}
-                  data-testid="branch-removed"
-                  data-removed={(branch.removed ?? []).map((n: any) => n.nodeKey).join(',')}
-                >
-                  {(branch.removed ?? []).map((n: any) => (
-                    <Chip
-                      key={n.nodeKey}
-                      size="small"
-                      data-testid="branch-removed-node"
-                      data-node={n.nodeKey}
-                      label={translate('energy.review.branchRemoved', { name: n.name })}
-                      // **金色** —— 與「多一關」的燒橘刻意不同色：
-                      // 兩個方向長一樣的話，最危險的那個就被稀釋掉了。
-                      sx={{
-                        background: jvTokens.gold,
-                        color: '#000',
-                        fontWeight: 700,
-                      }}
-                    />
-                  ))}
-                  <Typography variant="caption" sx={{ color: jvTokens.gold, fontWeight: 600 }}>
-                    {translate('energy.review.branchRemovedHint')}
-                  </Typography>
-                </Stack>
-              )}
-            </Box>
-          )}
-          {execution ? (
-            <>
-              <FlowGraph organizationId={orgId} executionId={execution.id} height={300} />
-              {/* 「本關要求」：這一關必傳的附件類別、必填欄位，缺的標紅（流程引擎 S1）。
-                  按鈕照常可按，缺東西按下去才擋（S2）——不在這裡就 disable 按鈕。 */}
-              {requirements.length > 0 && (
-                <Box mt={2} data-testid="step-requirements">
-                  <Typography variant="caption" sx={{ fontWeight: 700, display: 'block', mb: 0.5 }}>
-                    {translate('energy.stepRequirements.title')}
-                  </Typography>
-                  <Stack direction="row" gap={0.75} flexWrap="wrap">
-                    {requirements.map((r: any, i: number) => {
-                      const label = r.type === 'attachment'
-                        ? translate(`energy.attachmentCategory.${r.category}`, { _: r.category })
-                        : translate(r.labelKey, { _: r.path });
-                      return (
-                        <Chip
-                          key={`req-${r.type}-${r.type === 'attachment' ? r.category : r.path}-${i}`}
-                          size="small"
-                          data-testid="req-item"
-                          data-met={r.met ? '1' : '0'}
-                          label={`${r.met ? '✓' : '✗'} ${label}`}
-                          variant="outlined"
-                          sx={r.met
-                            ? { color: jvTokens.caption, borderColor: jvTokens.border }
-                            : { color: jvTokens.warn, borderColor: jvTokens.warn, fontWeight: 700 }}
-                        />
-                      );
-                    })}
-                  </Stack>
-                </Box>
-              )}
-              {/* 被擋提示（S2）：按動作被 422 step_requirements_unmet 擋下時，逐項列出缺項。 */}
-              {requirementsBlocked && (
-                <Alert
-                  severity="warning"
-                  data-testid="step-requirements-blocked"
-                  sx={{ mt: 1.5, border: `1px solid ${jvTokens.warn}`, backgroundColor: 'transparent', color: jvTokens.warn }}
-                >
-                  {translate('energy.stepRequirements.blocked')}
-                  {'：'}
-                  {[
-                    ...requirementsBlocked.missingAttachments.map((c) => translate(`energy.attachmentCategory.${c}`, { _: c })),
-                    ...requirementsBlocked.missingFields.map((p) => {
-                      const match = requirements.find((r: any) => r.type === 'field' && r.path === p);
-                      return match ? translate(match.labelKey, { _: p }) : p;
-                    }),
-                  ].join('、')}
-                </Alert>
-              )}
-              {/* 動作按鈕在**圖外** —— 流程圖不是操作介面（`FRONTEND.md §3`）。
-                  而且**不畫按不動的按鈕**：不能做時 `ActionBar` 會改印那一句原因
-                  （C7 增補 A —— 這是它必須出現的三個地方之一）。 */}
-              <Box mt={2} data-testid="review-actions" data-count={openTaskId ? actions.length : 0}>
-                {openTaskId ? (
-                  queue ? queueActionBar() : (
-                    /**
-                     * **還沒認領就只給「認領並開始處理」**，不畫那些按了會 403 的動作。
-                     * 與佇列抽屜同一套語意（`LIFECYCLE.md §8.5`：認領是「開始處理」的
-                     * 第一步）—— 兩邊不一致的話，同一件事在兩個入口的行為會不同。
-                     */
-                    claimState?.claimable && !claimState.claimedByMe ? (
-                      <Stack direction="row" gap={1} flexWrap="wrap">
-                        <Button
-                          variant="contained"
-                          size="small"
-                          data-testid="review-claim"
-                          onClick={claimAndStart}
-                        >
-                          {translate('energy.myWork.claimAndStart')}
-                        </Button>
-                      </Stack>
-                    ) : (
-                      <ActionBar
-                        actions={actions}
-                        blocked={blocked}
-                        onAction={(a) => {
-                          if (a.requiresReason) { setReason(''); setPendingAction(a); return; }
-                          runAction(a);
-                        }}
-                      />
-                    )
-                  )
-                ) : (
-                  // 沒有開著的關卡（走完了、或計算節點正在跑）——
-                  // 這時「為什麼沒有按鈕」是**頁面層**的問題，答案在 `modeReason`。
-                  modeSentence()
-                )}
-              </Box>
-            </>
-          ) : (
-            /**
-             * 還沒送審。`intake` 模式的人**要能直接送**（那是這一頁的出口）；
-             * 其他人看到的是 `notSubmitted` 那一句。
-             */
-            <Stack gap={1} data-testid="review-no-execution">
-              {/* `intake` 的 `modeReason` 是 null（沒有什麼要解釋的，送審鍵就在旁邊）。
-                  這裡若無條件呼叫 `modeSentence()`，還沒送審的單會印出
-                  「目前這一關沒有待處理的任務」—— 而它根本還沒有任何一關。 */}
-              {bill?.modeReason && modeSentence()}
-              {bill?.mode === 'intake' && (
-                <Box>
-                  <Button
-                    variant="contained"
-                    size="small"
-                    disabled={!bill?.stationId || submitting}
-                    data-testid="review-submit"
-                    onClick={submitBill}
-                  >
-                    {translate('energy.bills.submit')}
-                  </Button>
-                  {!bill?.stationId && (
-                    <Typography variant="caption" color="text.secondary" display="block" mt={0.5}>
-                      {translate('energy.review.needsMatch')}
-                    </Typography>
-                  )}
-                </Box>
-              )}
-            </Stack>
-          )}
-        </CardContent>
-      </Card>
 
       {/* ---- 附件 ｜ 稽核歷程 ｜ 血緣 ---- */}
       <Card sx={{ mt: 2 }}>

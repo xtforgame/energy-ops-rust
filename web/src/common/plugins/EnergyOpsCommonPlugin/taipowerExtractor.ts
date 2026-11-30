@@ -36,6 +36,7 @@ export const TEMPLATE_DOC_TYPE: Record<string, EnergyDocType> = {
   legacy_renewable_purchase: 'electricityBill',
   high_voltage: 'consumptionBill',
   // 三家售電版型一律是 retailerSale，不像台電躉購單要看度數／費用才能分有餘電／無餘電。
+  retailer_foxwell: 'retailerSale',
   retailer_sunshine_volt: 'retailerSale',
   retailer_apollo: 'retailerSale',
   retailer_inventec: 'retailerSale',
@@ -58,6 +59,7 @@ const TEMPLATE_LABEL: Record<string, string> = {
   renewable_purchase: '再生能源購售電通知單',
   legacy_renewable_purchase: '再生能源電能躉購電費通知單（舊版）',
   high_voltage: '繳費通知單（高壓電力用戶）',
+  retailer_foxwell: '富威購電計費通知書',
   retailer_sunshine_volt: '陽光伏特家電廠電費單',
   retailer_apollo: '阿波羅發票申請單',
   retailer_inventec: '英業達電能使用電費通知單',
@@ -122,7 +124,7 @@ export function docTypeFromRecord(record: CanonicalRecord): EnergyDocType | null
 
   // 三家售電版型一律是 retailerSale，不要落進下面「有沒有賣出去的電」那段判成躉購單——
   // 這三個版型的 purchaseEnergyFee／purchaseKwh 通常是正數，會被誤判成 renewableSurplus。
-  if (templateId === 'retailer_sunshine_volt' || templateId === 'retailer_apollo' || templateId === 'retailer_inventec') {
+  if (templateId === 'retailer_foxwell' || templateId === 'retailer_sunshine_volt' || templateId === 'retailer_apollo' || templateId === 'retailer_inventec') {
     return 'retailerSale';
   }
 

@@ -25,6 +25,7 @@ use crate::taipower_canonical::{
 pub const TEMPLATE_RETAILER_SUNSHINE_VOLT: &str = "retailer_sunshine_volt";
 pub const TEMPLATE_RETAILER_APOLLO: &str = "retailer_apollo";
 pub const TEMPLATE_RETAILER_INVENTEC: &str = "retailer_inventec";
+pub const TEMPLATE_RETAILER_FOXWELL: &str = "retailer_foxwell";
 pub const TEMPLATE_RETAILER_GREENET: &str = "retailer_greenet";
 
 /// Only self-contained bill pages qualify; a mixed packet must never inherit its aggregate fields.
@@ -252,6 +253,7 @@ pub enum RetailerTemplate {
     SunshineVolt,
     Apollo,
     Inventec,
+    Foxwell,
 }
 
 impl RetailerTemplate {
@@ -260,6 +262,7 @@ impl RetailerTemplate {
             RetailerTemplate::SunshineVolt => TEMPLATE_RETAILER_SUNSHINE_VOLT,
             RetailerTemplate::Apollo => TEMPLATE_RETAILER_APOLLO,
             RetailerTemplate::Inventec => TEMPLATE_RETAILER_INVENTEC,
+            RetailerTemplate::Foxwell => TEMPLATE_RETAILER_FOXWELL,
         }
     }
 }
@@ -276,6 +279,7 @@ fn all_hit(haystack: &str, anchors: &[&str]) -> bool {
 /// 錨點字樣直接取自 DESIGN.md「三份單的版面」表（標籤，不是真實數字）。
 pub fn route_retailer(pages: &PageTokens) -> Option<RetailerTemplate> {
     let head = joined_text(pages, 1..=3);
+    if all_hit(&head, &["富威電力股份有限公司", "購電計費通知書", "本期購電明細", "發電電號"]) {return Some(RetailerTemplate::Foxwell);}
     if all_hit(&head, &["電廠電費單", "場所電號", "企業統編"]) {
         return Some(RetailerTemplate::SunshineVolt);
     }
@@ -424,6 +428,29 @@ struct ParsedFields {
 fn company_name(text: &str) -> Option<String> {
     regex::Regex::new(r"[\p{Han}]{2,}(?:股份有限公司|有限公司)").unwrap().find(text).map(|m|m.as_str().to_string())
 }
+/// Single-generation-meter Foxwell cover and summary, never network appendix rows.
+fn parse_foxwell(pages:&PageTokens)->Option<ParsedFields> {
+    let mut f=ParsedFields::default();
+    f.purchase_kwh=value_after(pages,1..=1,"本期購電度數").and_then(first_number);
+    f.purchase_energy_fee=value_after(pages,1..=1,"未稅金額總計").and_then(first_number);
+    f.business_tax=value_after(pages,1..=1,"營業稅(5%)").and_then(first_number);
+    f.payable_total=value_after(pages,1..=1,"本期應付電能費").and_then(first_number);
+    let period=parse_date_range(value_after(pages,1..=1,"計價區間")?);f.billing_start=period.0;f.billing_end=period.1;
+    let rows:Vec<_>=pages.iter().filter(|r|r.page==2).collect();
+    let start=rows.iter().position(|r|r.text.contains("項次發電電號發電度數發電地址"))?;
+    let data:Vec<_>=rows.iter().skip(start+1).take_while(|r|!r.text.starts_with("總計")).collect();
+    // A multi-station cover cannot be allocated to one station using aggregate money.
+    if data.len()!=1{return None;}
+    let re=Regex::new(r"^1(\d{11})([\d,]+)(?:[^\d,]|$)").ok()?;
+    let caps=re.captures(&data[0].text)?;
+    if first_number(&caps[2])!=f.purchase_kwh{return None;}
+    f.account_number=Some(caps[1].to_owned());
+    f.buyer_name=Some("富威電力股份有限公司".into());
+    f.company_tax_id=value_after(pages,1..=1,"客戶編號").and_then(first_tax_id);
+    f.seller_name=row_and_next_containing(pages,1..=1,"發電戶名稱").and_then(|(_,next)|next).and_then(|s|company_name(&s));
+    Some(f)
+}
+
 fn parse_sunshine_volt(pages: &PageTokens) -> ParsedFields {
     const MAIN: RangeInclusive<u32> = 1..=3;
     let mut f = ParsedFields::default();
@@ -645,14 +672,24 @@ pub fn pdf_page_count(bytes:&[u8])->Option<usize>{pdf_extract::Document::load_me
 /// 給 `recognition.rs` 的 send_chunk 用：PDF 位元組命中售電版型就回本機組好的 canonical；
 /// 讀不出字、或三組錨點沒有全中，回 `None`——交給外部服務照舊處理。
 pub fn recognize_retailer_pdf(bytes: &[u8], source_file_id: &str, source_file_name: &str) -> Option<Value> {
-    let pages = extract_pages(bytes).ok()?;
+    // These supported templates define their main bill in pages 1-3. Retain the
+    // complete attachment, but never feed thousands of network detail rows into matching.
+    let count=pdf_page_count(bytes)?;
+    let head=if count>3 {Some(select_pdf_pages(bytes,&[1,2,3])?)} else {None};
+    let pages = extract_pages(head.as_deref().unwrap_or(bytes)).ok()?;
     let template = route_retailer(&pages)?;
     let fields = match template {
         RetailerTemplate::SunshineVolt => parse_sunshine_volt(&pages),
         RetailerTemplate::Apollo => parse_apollo(&pages),
         RetailerTemplate::Inventec => parse_inventec(&pages),
+        RetailerTemplate::Foxwell => parse_foxwell(&pages)?,
     };
-    Some(to_canonical(template, &fields, source_file_id, source_file_name))
+    let mut result=to_canonical(template, &fields, source_file_id, source_file_name);
+    result["record"]["sourceScope"]=serde_json::json!("retailerMainPages");
+    result["record"]["sourcePageCount"]=serde_json::json!(count);
+    result["record"]["sourcePages"]=serde_json::json!((1..=count.min(3) as u32).map(|n|serde_json::json!({"pageNumber":n,"text":joined_text(&pages,n..=n)})).collect::<Vec<_>>());
+    if template==RetailerTemplate::Foxwell {result["record"]["fields"]["electricityFeeTotal"]=serde_json::to_value(field_number(fields.payable_total)).ok()?;}
+    Some(result)
 }
 
 #[cfg(test)]
@@ -710,6 +747,22 @@ mod tests {
         let mut missing=raw;
         missing["record"]["sourcePages"][0]["text"]=serde_json::json!(text.replace("營業稅 600", "營業稅"));
         assert!(recognize_greenet_source(&missing).unwrap().pointer("/record/fields/businessTax/value").unwrap().is_null());
+    }
+
+    #[test]
+    fn foxwell_main_bill_excludes_network_appendix_meters_and_amounts() {
+        let mut pages=vec![row(1,1.,"富威電力股份有限公司 購電計費通知書 本期應付電能費"),
+          row(1,2.,"計價區間2026-10-01~2026-10-31"),row(1,3.,"本期購電度數268,317"),
+          row(1,4.,"未稅金額總計1,395,248"),row(1,5.,"營業稅(5%)69,762"),row(1,6.,"本期應付電能費1,465,010"),
+          row(2,1.,"本期購電明細"),row(2,2.,"項次發電電號發電度數發電地址"),row(2,3.,"105970240513268,317新北市八里區"),row(2,4.,"總計268,317"),
+          row(4,1.,"發電電號99999999999本期應付電能費9999999")];
+        assert_eq!(route_retailer(&pages),Some(RetailerTemplate::Foxwell));
+        let f=parse_foxwell(&pages).unwrap();assert_eq!(f.account_number.as_deref(),Some("05970240513"));assert_eq!(f.business_tax,Some(69762.));assert_eq!(f.purchase_energy_fee,Some(1395248.));assert_eq!(f.payable_total,Some(1465010.));
+        let canonical=to_canonical(RetailerTemplate::Foxwell,&f,"1","test.pdf");
+        let doc=as_canonical_document(&canonical).unwrap();
+        let CanonicalDocument::Succeeded(doc)=doc else {panic!("expected success")};
+        assert_eq!(crate::taipower_extractor::doc_type_from_record(&doc.record),Some(crate::document_ingest::EnergyDocType::RetailerSale));
+        pages.insert(9,row(2,3.5,"2034328888861,000其他案場"));assert!(parse_foxwell(&pages).is_none());
     }
 
     fn row(page: u32, y: f64, text: &str) -> PageRow {

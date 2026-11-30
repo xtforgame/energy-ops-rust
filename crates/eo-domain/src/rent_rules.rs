@@ -117,7 +117,9 @@ pub fn assess(v:&Value,input:&Value)->Value{
  let tax_raw=base.zip(tax_rate).map(|(b,t)|if v["taxMode"]=="included"{b-b/(Decimal::ONE+t/Decimal::from(100))}else{b*t/Decimal::from(100)});
  let gross_raw=base.zip(tax_raw).map(|(b,t)|if v["taxMode"]=="included"{b}else{b+t});
  let final_rounding=rounding=="total"||(rounding=="perReceipt"&&rate.is_none());
- let tax=if final_rounding{tax_raw.map(|t|t.round_dp_with_strategy(0,RoundingStrategy::MidpointAwayFromZero))}else{None};
+ // Exact integral amounts are invariant under rounding; do not invent a policy.
+ let exact_whole=base.is_some_and(|n|n.fract().is_zero()) && tax_raw.is_some_and(|n|n.fract().is_zero()) && ["added","included"].contains(&v["taxMode"].as_str().unwrap_or(""));
+ let tax=if final_rounding{tax_raw.map(|t|t.round_dp_with_strategy(0,RoundingStrategy::MidpointAwayFromZero))}else if exact_whole{tax_raw}else{None};
  if v["status"]!="confirmed"{warnings.push("規則尚待確認；試算不代表核准付款".into())}
  if v["validFrom"].is_null(){warnings.push("適用起日待確認".into())}
  if v["cycleAnchor"].is_null(){warnings.push("週期錨點待確認；無法自動組成整期".into())}

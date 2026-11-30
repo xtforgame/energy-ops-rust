@@ -76,12 +76,13 @@ fn declares_only_types_that_are_written() {
         "station.geocoded", "station.rent_sources_updated", "station.rent_voucher_updated", "station.rent_worksheet_imported", "station.rent_rule_saved", "station.rent_application_saved",
         "station.easyflow_defaults_updated",
         "ingest.batch_classified",
+        "landowner.core_table_created", "meter.core_table_updated", "station.core_table_updated",
     ];
     let mut actual = audit_event_types();
     expected.sort();
     actual.sort();
     assert_eq!(actual, expected);
-    assert_eq!(actual.len(), 71);
+    assert_eq!(actual.len(), 74);
 }
 
 /// 來源：auditEvents.test.ts「lookup helpers behave」

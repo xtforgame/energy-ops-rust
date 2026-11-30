@@ -1,0 +1,10 @@
+{
+  "matchBy": "station SPV company, not bill seller or landlord",
+  "mappings": [
+    {"companyNames":["京承能源","京承能源股份有限公司"],"companyCode":"002","evidence":"codex-clipboard-143148ab-09c1-4fb7-8441-85a763cfb210.png"},
+    {"companyNames":["辰宇能源","辰宇能源股份有限公司"],"companyCode":"003","evidence":"codex-clipboard-cf55ba54-1a6e-456f-81ce-4a7b8c86f001.png"}
+  ],
+  "policy":"Fill missing companyCode only. Preserve existing other fields. Report conflicting codes without overwriting. Scope by target organization. Do not reuse local station IDs.",
+  "localResult":{"filled":61,"conflicts":0},
+  "remoteApplied":false
+}
