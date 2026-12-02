@@ -1,0 +1,21 @@
+﻿平台更新：20261202 R3 租金CSV
+
+前置：遠端目前已安裝20261127 R3，保留local/energy-ops:20261127-r3映像。本包不是全新安裝包，也不含R2/R3原始安裝檔。
+變更：平台租金預覽增加「下載租金付款CSV」。使用已保存的本期計算資料，未保存修改時不能匯出。
+本包只替換網頁，沿用R3後端、OCR與資料庫；不匯入假資料，不改租金規則，不自動審核或送EF。
+
+步驟：
+1. 解壓縮到遠端桌面，暫停收信/匯入工具，請使用者暫停操作平台。
+2. 在解壓資料夾開PowerShell。
+3. 執行： .\Update-Windows.ps1 -Action check
+4. 檢查成功後： .\Update-Windows.ps1 -Action update
+5. 完成後： .\Update-Windows.ps1 -Action verify
+6. 開 http://127.0.0.1:11950，Ctrl+F5，進租金預覽，確認「下載租金付款CSV」按鈕，下載檢查金額/對象/期間。
+
+預設舊安裝位置C:\EnergyOps\Package，WSL發行版EnergyOps，組織1。
+若PowerShell顯示檔案遭封鎖：先執行 Unblock-File .\Update-Windows.ps1，再執行以上指令。
+離線建置使用既有Docker映像，不下載套件；更新時平台短暫停止，保留資料卷與.env。
+更新前自動備份compose與資料庫到C:\EnergyOps\Package\backups\r3-csv-時間。
+啟動失敗會還原原compose並重啟舊平台；仍有異常請保留錯誤畫面與備份，不要重裝或刪除資料卷。
+
+驗證範圍：前端測試與建置、同一匯出函式對本地麻豆12982元核對已通過。實際客戶環境與EF待遠端驗證。

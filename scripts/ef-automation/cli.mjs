@@ -1,0 +1,14 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import {readApplication,buildPlan,checkAttachments,reportHtml} from './handoff.mjs';
+const [csv,manifestFile,out]=process.argv.slice(2);
+if(!csv||!manifestFile||!out)throw Error('用法：node cli.mjs application.csv manifest.json output-directory');
+const application=readApplication(await fs.readFile(csv,'utf8'));
+const plan=buildPlan(application);
+const manifest=JSON.parse(await fs.readFile(manifestFile,'utf8'));
+if(manifest.csvSha256!==application.csvSha256)throw Error('CSV 與附件清單版本不一致');
+const checks=await checkAttachments(plan,manifest,path.dirname(manifestFile));
+await fs.mkdir(out,{recursive:true});
+await fs.writeFile(path.join(out,'mapping.json'),JSON.stringify({plan,checks},null,2));
+await fs.writeFile(path.join(out,'欄位對照.html'),reportHtml(plan,checks));
+console.log(JSON.stringify({type:plan.type,mapped:plan.operations.length,missing:plan.missing,unmapped:plan.unmapped,attachments:checks.map(x=>({id:x.id,status:x.status})),canRunLive:false},null,2));

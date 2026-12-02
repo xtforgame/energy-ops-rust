@@ -1,0 +1,482 @@
+[
+  {
+    "tag": "input",
+    "type": "image",
+    "id": "MasterPage_btnCreateToolSendForm",
+    "name": "MasterPage$btnCreateToolSendForm",
+    "label": "傳送",
+    "disabled": false,
+    "readOnly": false,
+    "maxLength": null
+  },
+  {
+    "tag": "input",
+    "type": "image",
+    "id": "MasterPage_btnCreateToolSaveForm",
+    "name": "MasterPage$btnCreateToolSaveForm",
+    "label": "草稿儲存",
+    "disabled": false,
+    "readOnly": false,
+    "maxLength": null
+  },
+  {
+    "tag": "input",
+    "type": "image",
+    "id": "MasterPage_btnCreateToolRefresh",
+    "name": "MasterPage$btnCreateToolRefresh",
+    "label": "解析 & 流程設定",
+    "disabled": false,
+    "readOnly": false,
+    "maxLength": null
+  },
+  {
+    "tag": "input",
+    "type": "text",
+    "id": "MasterPage_txtCreateToolFormID_txt",
+    "name": "MasterPage$txtCreateToolFormID$txt",
+    "label": "單別：",
+    "disabled": false,
+    "readOnly": true,
+    "maxLength": null
+  },
+  {
+    "tag": "input",
+    "type": "text",
+    "id": "MasterPage_txtCreateToolSheetNo_txt",
+    "name": "MasterPage$txtCreateToolSheetNo$txt",
+    "label": "單號：",
+    "disabled": false,
+    "readOnly": true,
+    "maxLength": null
+  },
+  {
+    "tag": "textarea",
+    "type": "",
+    "id": "MasterPage_txtCreateToolSubject_txt",
+    "name": "MasterPage$txtCreateToolSubject$txt",
+    "label": "主旨：",
+    "disabled": false,
+    "readOnly": true,
+    "maxLength": null
+  },
+  {
+    "tag": "input",
+    "type": "radio",
+    "id": "MasterPage_rblCreateToolImportant_0",
+    "name": "MasterPage$rblCreateToolImportant",
+    "label": "低",
+    "disabled": false,
+    "readOnly": false,
+    "maxLength": null
+  },
+  {
+    "tag": "input",
+    "type": "radio",
+    "id": "MasterPage_rblCreateToolImportant_1",
+    "name": "MasterPage$rblCreateToolImportant",
+    "label": "普通",
+    "disabled": false,
+    "readOnly": false,
+    "maxLength": null
+  },
+  {
+    "tag": "input",
+    "type": "radio",
+    "id": "MasterPage_rblCreateToolImportant_2",
+    "name": "MasterPage$rblCreateToolImportant",
+    "label": "高",
+    "disabled": false,
+    "readOnly": false,
+    "maxLength": null
+  },
+  {
+    "tag": "input",
+    "type": "text",
+    "id": "MasterPage_MasterPageContent_odmfa002a003_txt",
+    "name": "MasterPage$MasterPageContent$odmfa002a003$txt",
+    "label": "公司名稱",
+    "disabled": false,
+    "readOnly": false,
+    "maxLength": 50
+  },
+  {
+    "tag": "input",
+    "type": "text",
+    "id": "MasterPage_MasterPageContent_odmfa002a004_txt",
+    "name": "MasterPage$MasterPageContent$odmfa002a004$txt",
+    "label": "申請日期",
+    "disabled": false,
+    "readOnly": false,
+    "maxLength": 10
+  },
+  {
+    "tag": "input",
+    "type": "text",
+    "id": "MasterPage_MasterPageContent_odmfa002a005_txt",
+    "name": "MasterPage$MasterPageContent$odmfa002a005$txt",
+    "label": "申請部門",
+    "disabled": false,
+    "readOnly": false,
+    "maxLength": 50
+  },
+  {
+    "tag": "input",
+    "type": "text",
+    "id": "MasterPage_MasterPageContent_odmfa002a006_txt",
+    "name": "MasterPage$MasterPageContent$odmfa002a006$txt",
+    "label": "申請人",
+    "disabled": false,
+    "readOnly": false,
+    "maxLength": 50
+  },
+  {
+    "tag": "input",
+    "type": "text",
+    "id": "MasterPage_MasterPageContent_odmfa002a014_txt",
+    "name": "MasterPage$MasterPageContent$odmfa002a014$txt",
+    "label": "",
+    "disabled": false,
+    "readOnly": false,
+    "maxLength": 50
+  },
+  {
+    "tag": "input",
+    "type": "text",
+    "id": "MasterPage_MasterPageContent_odmfa002a018_txt",
+    "name": "MasterPage$MasterPageContent$odmfa002a018$txt",
+    "label": "",
+    "disabled": false,
+    "readOnly": true,
+    "maxLength": null
+  },
+  {
+    "tag": "input",
+    "type": "text",
+    "id": "MasterPage_MasterPageContent_odmfa002a023_txt",
+    "name": "MasterPage$MasterPageContent$odmfa002a023$txt",
+    "label": "",
+    "disabled": false,
+    "readOnly": false,
+    "maxLength": 10
+  },
+  {
+    "tag": "input",
+    "type": "text",
+    "id": "MasterPage_MasterPageContent_odmfa002a031_txt",
+    "name": "MasterPage$MasterPageContent$odmfa002a031$txt",
+    "label": "",
+    "disabled": false,
+    "readOnly": false,
+    "maxLength": 500
+  },
+  {
+    "tag": "select",
+    "type": "",
+    "id": "MasterPage_MasterPageContent_odmfa002a032_ddl",
+    "name": "MasterPage$MasterPageContent$odmfa002a032$ddl",
+    "label": "",
+    "disabled": false,
+    "readOnly": false,
+    "maxLength": null
+  },
+  {
+    "tag": "input",
+    "type": "radio",
+    "id": "MasterPage_MasterPageContent_odmfa002a010_ctrolRadio0",
+    "name": "MasterPage$MasterPageContent$odmfa002a010",
+    "label": "有合約/簽呈",
+    "disabled": false,
+    "readOnly": false,
+    "maxLength": null
+  },
+  {
+    "tag": "input",
+    "type": "radio",
+    "id": "MasterPage_MasterPageContent_odmfa002a010_ctrolRadio1",
+    "name": "MasterPage$MasterPageContent$odmfa002a010",
+    "label": "無合約",
+    "disabled": false,
+    "readOnly": false,
+    "maxLength": null
+  },
+  {
+    "tag": "input",
+    "type": "radio",
+    "id": "MasterPage_MasterPageContent_odmfa002a013_ctrolRadio0",
+    "name": "MasterPage$MasterPageContent$odmfa002a013",
+    "label": "員工",
+    "disabled": false,
+    "readOnly": false,
+    "maxLength": null
+  },
+  {
+    "tag": "input",
+    "type": "radio",
+    "id": "MasterPage_MasterPageContent_odmfa002a013_ctrolRadio1",
+    "name": "MasterPage$MasterPageContent$odmfa002a013",
+    "label": "廠商",
+    "disabled": false,
+    "readOnly": false,
+    "maxLength": null
+  },
+  {
+    "tag": "input",
+    "type": "radio",
+    "id": "MasterPage_MasterPageContent_odmfa002a013_ctrolRadio2",
+    "name": "MasterPage$MasterPageContent$odmfa002a013",
+    "label": "其他",
+    "disabled": false,
+    "readOnly": false,
+    "maxLength": null
+  },
+  {
+    "tag": "input",
+    "type": "radio",
+    "id": "MasterPage_MasterPageContent_odmfa002a020_ctrolRadio0",
+    "name": "MasterPage$MasterPageContent$odmfa002a020",
+    "label": "現金",
+    "disabled": false,
+    "readOnly": false,
+    "maxLength": null
+  },
+  {
+    "tag": "input",
+    "type": "radio",
+    "id": "MasterPage_MasterPageContent_odmfa002a020_ctrolRadio1",
+    "name": "MasterPage$MasterPageContent$odmfa002a020",
+    "label": "匯款(請附存摺影本)",
+    "disabled": false,
+    "readOnly": false,
+    "maxLength": null
+  },
+  {
+    "tag": "input",
+    "type": "radio",
+    "id": "MasterPage_MasterPageContent_odmfa002a020_ctrolRadio2",
+    "name": "MasterPage$MasterPageContent$odmfa002a020",
+    "label": "支票",
+    "disabled": false,
+    "readOnly": false,
+    "maxLength": null
+  },
+  {
+    "tag": "input",
+    "type": "radio",
+    "id": "MasterPage_MasterPageContent_odmfa002a020_ctrolRadio3",
+    "name": "MasterPage$MasterPageContent$odmfa002a020",
+    "label": "自動扣款",
+    "disabled": false,
+    "readOnly": false,
+    "maxLength": null
+  },
+  {
+    "tag": "input",
+    "type": "radio",
+    "id": "MasterPage_MasterPageContent_odmfa002a020_ctrolRadio4",
+    "name": "MasterPage$MasterPageContent$odmfa002a020",
+    "label": "預支報銷",
+    "disabled": false,
+    "readOnly": false,
+    "maxLength": null
+  },
+  {
+    "tag": "input",
+    "type": "radio",
+    "id": "MasterPage_MasterPageContent_odmfa002a022_ctrolRadio0",
+    "name": "MasterPage$MasterPageContent$odmfa002a022",
+    "label": "依公司正常請款規定",
+    "disabled": false,
+    "readOnly": false,
+    "maxLength": null
+  },
+  {
+    "tag": "input",
+    "type": "radio",
+    "id": "MasterPage_MasterPageContent_odmfa002a022_ctrolRadio1",
+    "name": "MasterPage$MasterPageContent$odmfa002a022",
+    "label": "請安排於",
+    "disabled": false,
+    "readOnly": false,
+    "maxLength": null
+  },
+  {
+    "tag": "input",
+    "type": "radio",
+    "id": "MasterPage_MasterPageContent_odmfa002a027_ctrolRadio0",
+    "name": "MasterPage$MasterPageContent$odmfa002a027",
+    "label": "無，後補",
+    "disabled": false,
+    "readOnly": false,
+    "maxLength": null
+  },
+  {
+    "tag": "input",
+    "type": "radio",
+    "id": "MasterPage_MasterPageContent_odmfa002a027_ctrolRadio1",
+    "name": "MasterPage$MasterPageContent$odmfa002a027",
+    "label": "有，",
+    "disabled": false,
+    "readOnly": false,
+    "maxLength": null
+  },
+  {
+    "tag": "input",
+    "type": "radio",
+    "id": "MasterPage_MasterPageContent_odmfa002a030_ctrolRadio0",
+    "name": "MasterPage$MasterPageContent$odmfa002a030",
+    "label": "一般付款",
+    "disabled": false,
+    "readOnly": false,
+    "maxLength": null
+  },
+  {
+    "tag": "input",
+    "type": "radio",
+    "id": "MasterPage_MasterPageContent_odmfa002a030_ctrolRadio1",
+    "name": "MasterPage$MasterPageContent$odmfa002a030",
+    "label": "交際費",
+    "disabled": false,
+    "readOnly": false,
+    "maxLength": null
+  },
+  {
+    "tag": "input",
+    "type": "radio",
+    "id": "MasterPage_MasterPageContent_odmfa002a030_ctrolRadio2",
+    "name": "MasterPage$MasterPageContent$odmfa002a030",
+    "label": "勞健保/退休金",
+    "disabled": false,
+    "readOnly": false,
+    "maxLength": null
+  },
+  {
+    "tag": "input",
+    "type": "radio",
+    "id": "MasterPage_MasterPageContent_odmfa002a030_ctrolRadio3",
+    "name": "MasterPage$MasterPageContent$odmfa002a030",
+    "label": "保證金,",
+    "disabled": false,
+    "readOnly": false,
+    "maxLength": null
+  },
+  {
+    "tag": "input",
+    "type": "radio",
+    "id": "MasterPage_MasterPageContent_odmfa002a051_ctrolRadio0",
+    "name": "MasterPage$MasterPageContent$odmfa002a051",
+    "label": "有合約/簽呈",
+    "disabled": false,
+    "readOnly": false,
+    "maxLength": null
+  },
+  {
+    "tag": "input",
+    "type": "radio",
+    "id": "MasterPage_MasterPageContent_odmfa002a051_ctrolRadio1",
+    "name": "MasterPage$MasterPageContent$odmfa002a051",
+    "label": "無合約",
+    "disabled": false,
+    "readOnly": false,
+    "maxLength": null
+  },
+  {
+    "tag": "input",
+    "type": "text",
+    "id": "MasterPage_MasterPageContent_odmfa002b007_txt",
+    "name": "MasterPage$MasterPageContent$odmfa002b007$txt",
+    "label": "申請事由",
+    "disabled": false,
+    "readOnly": false,
+    "maxLength": 500
+  },
+  {
+    "tag": "select",
+    "type": "",
+    "id": "MasterPage_MasterPageContent_odmfa002b006_ddl",
+    "name": "MasterPage$MasterPageContent$odmfa002b006$ddl",
+    "label": "幣別",
+    "disabled": false,
+    "readOnly": false,
+    "maxLength": null
+  },
+  {
+    "tag": "input",
+    "type": "text",
+    "id": "MasterPage_MasterPageContent_odmfa002b005_txt",
+    "name": "MasterPage$MasterPageContent$odmfa002b005$txt",
+    "label": "金額",
+    "disabled": false,
+    "readOnly": false,
+    "maxLength": null
+  },
+  {
+    "tag": "input",
+    "type": "submit",
+    "id": "MasterPage_MasterPageContent_GridUserControl1_btnType25Add",
+    "name": "MasterPage$MasterPageContent$GridUserControl1$btnType25Add",
+    "label": "確定新增",
+    "disabled": false,
+    "readOnly": false,
+    "maxLength": null
+  },
+  {
+    "tag": "input",
+    "type": "submit",
+    "id": "MasterPage_MasterPageContent_GridUserControl1_Button9",
+    "name": "MasterPage$MasterPageContent$GridUserControl1$Button9",
+    "label": "確定修改",
+    "disabled": true,
+    "readOnly": false,
+    "maxLength": null
+  },
+  {
+    "tag": "input",
+    "type": "submit",
+    "id": "MasterPage_MasterPageContent_GridUserControl1_Button7",
+    "name": "MasterPage$MasterPageContent$GridUserControl1$Button7",
+    "label": "刪除",
+    "disabled": true,
+    "readOnly": false,
+    "maxLength": null
+  },
+  {
+    "tag": "input",
+    "type": "submit",
+    "id": "MasterPage_MasterPageContent_GridUserControl1_Button10",
+    "name": "MasterPage$MasterPageContent$GridUserControl1$Button10",
+    "label": "離開",
+    "disabled": true,
+    "readOnly": false,
+    "maxLength": null
+  },
+  {
+    "tag": "input",
+    "type": "submit",
+    "id": "MasterPage_MasterPageContent_GridUserControl1_BtnToDesign",
+    "name": "MasterPage$MasterPageContent$GridUserControl1$BtnToDesign",
+    "label": "設定",
+    "disabled": false,
+    "readOnly": false,
+    "maxLength": null
+  },
+  {
+    "tag": "input",
+    "type": "submit",
+    "id": "MasterPage_MasterPageContent_GridUserControl1_BtnToExcel",
+    "name": "MasterPage$MasterPageContent$GridUserControl1$BtnToExcel",
+    "label": "Excel",
+    "disabled": false,
+    "readOnly": false,
+    "maxLength": null
+  },
+  {
+    "tag": "textarea",
+    "type": "",
+    "id": "GridUserControl1-box-focus",
+    "name": "",
+    "label": "",
+    "disabled": false,
+    "readOnly": false,
+    "maxLength": null
+  }
+]

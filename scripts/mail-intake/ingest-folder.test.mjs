@@ -57,3 +57,23 @@ test('partial split preserves unfinished children and resumes without re-upload'
  done=true;const next=await ingestFolder(c,fetch);assert.equal(next[0].status,'prepared');assert.equal(next[0].bills.length,2);
  assert.equal(s.calls.filter(([m,p])=>m==='POST'&&p.endsWith('/attachments')).length,1);
 });
+
+
+test('mail receipts gate uploads, verify content and preserve forwarding provenance',async t=>{
+ const c=await setup(t),s=server();
+ c.metadataDirectory=path.join(c.folder,'..','metadata');await fs.mkdir(c.metadataDirectory);
+ let result=await ingestFolder(c,s.fetch);
+ assert.equal(result[0].status,'awaiting_download_receipt');
+ assert.equal(s.calls.filter(([m,p])=>m==='POST'&&p.endsWith('/ingest-batches')).length,0);
+ const {createHash}=await import('node:crypto');
+ const savedPath=path.join(c.folder,'bill.pdf');
+ const sha256=createHash('sha256').update(await fs.readFile(savedPath)).digest('hex');
+ for(const messageId of ['original','forwarded'])await fs.writeFile(path.join(c.metadataDirectory,messageId+'.json'),JSON.stringify({key:messageId,sha256,savedPath,messageId,name:'07390718123XXX.pdf',subject:'test',sourceUrl:'https://outlook.cloud.microsoft/mail/inbox/id/'+messageId}));
+ result=await ingestFolder(c,s.fetch);assert.equal(result[0].status,'prepared');
+ let state=JSON.parse(await fs.readFile(path.join(c.stateDir,'state.json')));
+ assert.equal(state.files[sha256].sources.length,2);
+ result=await ingestFolder(c,s.fetch);assert.equal(result[0].status,'already_prepared');
+ await fs.writeFile(savedPath,'%PDF-1.4 changed');await settle(savedPath);
+ result=await ingestFolder(c,s.fetch);assert.equal(result[0].status,'receipt_content_mismatch');
+ assert.equal(s.calls.filter(([m,p])=>m==='POST'&&p.endsWith('/attachments')).length,1);
+});

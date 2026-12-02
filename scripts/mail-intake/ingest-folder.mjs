@@ -57,20 +57,39 @@ export async function ingestFolder(config, fetcher = fetch) {
       return r.json();
     };
     const report=[];
+    const receipts=[];
+    if(config.metadataDirectory){
+      for(const file of await fs.readdir(config.metadataDirectory)){
+        if(!file.endsWith('.json'))continue;
+        try{
+          const r=JSON.parse(await fs.readFile(path.join(config.metadataDirectory,file),'utf8'));
+          if(!r.savedPath||!r.sha256||!r.messageId)throw Error('invalid receipt');
+          receipts.push(r);
+        }catch{report.push({name:file,status:'invalid_receipt',message:'下載紀錄無法讀取，未作為上傳依據'});}
+      }
+    }
     for(const name of await files(config.folder)) {
+      try {
       const stat=await fs.stat(name);
-      if(Date.now()-stat.mtimeMs<(config.stableMs??30000)){report.push({name,status:'still_downloading'});continue;}
+      if(!config.metadataDirectory&&Date.now()-stat.mtimeMs<(config.stableMs??30000)){report.push({name,status:'still_downloading'});continue;}
       if(stat.size>100*1024*1024){report.push({name,status:'too_large'});continue;}
       const bytes=await fs.readFile(name),hash=createHash('sha256').update(bytes).digest('hex');
       const afterRead=await fs.stat(name);
       if(afterRead.size!==stat.size||afterRead.mtimeMs!==stat.mtimeMs){report.push({name,status:'still_downloading'});continue;}
       if(!bytes.subarray(0,1024).includes(Buffer.from('%PDF-'))){report.push({name,status:'not_pdf'});continue;}
+      const sources=receipts.filter(r=>path.resolve(r.savedPath)===path.resolve(name));
+      if(config.metadataDirectory){
+        if(!sources.length){report.push({name,status:'awaiting_download_receipt'});continue;}
+        if(sources.some(r=>r.sha256!==hash)){report.push({name,status:'receipt_content_mismatch'});continue;}
+      }
       let entry=state.files[hash];
+      const provenance=sources.map(({messageId,sourceUrl,subject,name,key})=>({messageId,sourceUrl,subject,name,key}));
+      if(entry&&provenance.length){entry.sources=[...new Map([...(entry.sources??[]),...provenance].map(r=>[r.key||r.messageId,r])).values()];await persist();}
       if(entry?.status==='ready'&&entry.formsVersion===2&&!config.refreshForms){report.push({name,status:'already_prepared',billId:entry.billId,reviewUrl:entry.reviewUrl,bills:entry.bills,rentForms:entry.rentForms});continue;}
       if(entry?.status==='creating'){report.push({name,status:'needs_reconciliation',reason:'上次建立批次的回應不明，請核對平台後處理，避免重複上傳'});continue;}
       try {
         if(!entry){
-          entry=state.files[hash]={name,hash,status:'creating'};await persist();
+          entry=state.files[hash]={name,hash,status:'creating',sources:provenance};await persist();
           const batch=await request('POST','/ingest-batches',{fileCount:1,note:'收信資料夾自動匯入（待人工審核）'});
           entry.batchId=batch.id;entry.status='created';await persist();
         }
@@ -135,6 +154,7 @@ export async function ingestFolder(config, fetcher = fetch) {
         await fs.writeFile(path.join(output,`${hash}-missing.json`),JSON.stringify({source:name,missing,unresolved},null,2));
         await persist();report.push({name,status:unresolved.length?'partial':'prepared',batchId:entry.batchId,billId:entry.billId,reviewUrl:entry.reviewUrl,html:bills[0].html,bills,rentForms,missing,unresolved});
       } catch(e) {report.push({name,status:'error',batchId:entry?.batchId,message:e.message});}
+      } catch(e) {report.push({name,status:'error',message:e.message});}
     }
     await fs.writeFile(path.join(config.stateDir,'last-run.json'),JSON.stringify({at:new Date().toISOString(),report},null,2));
     return report;
@@ -145,7 +165,7 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(path.resolve(process.argv[1]
   const args=process.argv.slice(2),get=k=>args[args.indexOf(k)+1];
   const required=['--folder','--state','--base-url','--org-id'];
   if(required.some(k=>!args.includes(k)))throw Error('用法：node ingest-folder.mjs --folder <ready目錄> --state <狀態目錄> --base-url <平台網址> --org-id <組織ID>');
-  ingestFolder({folder:get('--folder'),stateDir:get('--state'),baseUrl:get('--base-url'),orgId:Number(get('--org-id')),refreshForms:args.includes('--refresh-forms'),username:process.env.EO_INTAKE_USER,password:process.env.EO_INTAKE_PASSWORD})
-    .then(r=>{console.log(JSON.stringify(r,null,2));if(r.some(x=>['error','needs_reconciliation','failed','unclassified','too_large','not_pdf','needs_rule','partial'].includes(x.status)))process.exitCode=1;})
+  ingestFolder({folder:get('--folder'),stateDir:get('--state'),baseUrl:get('--base-url'),orgId:Number(get('--org-id')),metadataDirectory:args.includes('--metadata')?get('--metadata'):undefined,refreshForms:args.includes('--refresh-forms'),username:process.env.EO_INTAKE_USER,password:process.env.EO_INTAKE_PASSWORD})
+    .then(r=>{console.log(JSON.stringify(r,null,2));if(r.some(x=>['error','needs_reconciliation','failed','unclassified','too_large','not_pdf','needs_rule','partial','invalid_receipt','receipt_content_mismatch'].includes(x.status)))process.exitCode=1;})
     .catch(e=>{console.error(e.message);process.exitCode=1;});
 }

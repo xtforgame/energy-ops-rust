@@ -1,0 +1,222 @@
+[
+  {
+    "tag": "input",
+    "type": "image",
+    "id": "MasterPage_btnCreateToolSendForm",
+    "name": "MasterPage$btnCreateToolSendForm",
+    "label": "傳送",
+    "disabled": false,
+    "readOnly": false,
+    "maxLength": null
+  },
+  {
+    "tag": "input",
+    "type": "image",
+    "id": "MasterPage_btnCreateToolSaveForm",
+    "name": "MasterPage$btnCreateToolSaveForm",
+    "label": "草稿儲存",
+    "disabled": false,
+    "readOnly": false,
+    "maxLength": null
+  },
+  {
+    "tag": "input",
+    "type": "image",
+    "id": "MasterPage_btnCreateToolRefresh",
+    "name": "MasterPage$btnCreateToolRefresh",
+    "label": "解析 & 流程設定",
+    "disabled": false,
+    "readOnly": false,
+    "maxLength": null
+  },
+  {
+    "tag": "input",
+    "type": "text",
+    "id": "MasterPage_txtCreateToolFormID_txt",
+    "name": "MasterPage$txtCreateToolFormID$txt",
+    "label": "單別：",
+    "disabled": false,
+    "readOnly": true,
+    "maxLength": null
+  },
+  {
+    "tag": "input",
+    "type": "text",
+    "id": "MasterPage_txtCreateToolSheetNo_txt",
+    "name": "MasterPage$txtCreateToolSheetNo$txt",
+    "label": "單號：",
+    "disabled": false,
+    "readOnly": true,
+    "maxLength": null
+  },
+  {
+    "tag": "textarea",
+    "type": "",
+    "id": "MasterPage_txtCreateToolSubject_txt",
+    "name": "MasterPage$txtCreateToolSubject$txt",
+    "label": "主旨：",
+    "disabled": false,
+    "readOnly": true,
+    "maxLength": null
+  },
+  {
+    "tag": "input",
+    "type": "radio",
+    "id": "MasterPage_rblCreateToolImportant_0",
+    "name": "MasterPage$rblCreateToolImportant",
+    "label": "低",
+    "disabled": false,
+    "readOnly": false,
+    "maxLength": null
+  },
+  {
+    "tag": "input",
+    "type": "radio",
+    "id": "MasterPage_rblCreateToolImportant_1",
+    "name": "MasterPage$rblCreateToolImportant",
+    "label": "普通",
+    "disabled": false,
+    "readOnly": false,
+    "maxLength": null
+  },
+  {
+    "tag": "input",
+    "type": "radio",
+    "id": "MasterPage_rblCreateToolImportant_2",
+    "name": "MasterPage$rblCreateToolImportant",
+    "label": "高",
+    "disabled": false,
+    "readOnly": false,
+    "maxLength": null
+  },
+  {
+    "tag": "input",
+    "type": "text",
+    "id": "MasterPage_MasterPageContent_odmfa012003_txt",
+    "name": "MasterPage$MasterPageContent$odmfa012003$txt",
+    "label": "公司名稱",
+    "disabled": false,
+    "readOnly": false,
+    "maxLength": 50
+  },
+  {
+    "tag": "input",
+    "type": "text",
+    "id": "MasterPage_MasterPageContent_odmfa012004_txt",
+    "name": "MasterPage$MasterPageContent$odmfa012004$txt",
+    "label": "申請日期",
+    "disabled": false,
+    "readOnly": false,
+    "maxLength": 10
+  },
+  {
+    "tag": "input",
+    "type": "text",
+    "id": "MasterPage_MasterPageContent_odmfa012005_txt",
+    "name": "MasterPage$MasterPageContent$odmfa012005$txt",
+    "label": "申請部門",
+    "disabled": false,
+    "readOnly": false,
+    "maxLength": 50
+  },
+  {
+    "tag": "input",
+    "type": "text",
+    "id": "MasterPage_MasterPageContent_odmfa012006_txt",
+    "name": "MasterPage$MasterPageContent$odmfa012006$txt",
+    "label": "申請人",
+    "disabled": false,
+    "readOnly": false,
+    "maxLength": 50
+  },
+  {
+    "tag": "input",
+    "type": "text",
+    "id": "MasterPage_MasterPageContent_odmfa012008_txt",
+    "name": "MasterPage$MasterPageContent$odmfa012008$txt",
+    "label": "收款對象",
+    "disabled": false,
+    "readOnly": false,
+    "maxLength": 50
+  },
+  {
+    "tag": "input",
+    "type": "text",
+    "id": "MasterPage_MasterPageContent_odmfa012010_txt",
+    "name": "MasterPage$MasterPageContent$odmfa012010$txt",
+    "label": "開立金額(未稅)",
+    "disabled": false,
+    "readOnly": false,
+    "maxLength": 20
+  },
+  {
+    "tag": "textarea",
+    "type": "",
+    "id": "MasterPage_MasterPageContent_odmfa012011_txt",
+    "name": "MasterPage$MasterPageContent$odmfa012011$txt",
+    "label": "項目說明",
+    "disabled": false,
+    "readOnly": false,
+    "maxLength": 2147483646
+  },
+  {
+    "tag": "input",
+    "type": "text",
+    "id": "MasterPage_MasterPageContent_odmfa012012_txt",
+    "name": "MasterPage$MasterPageContent$odmfa012012$txt",
+    "label": "預計收款日",
+    "disabled": false,
+    "readOnly": false,
+    "maxLength": 10
+  },
+  {
+    "tag": "input",
+    "type": "text",
+    "id": "MasterPage_MasterPageContent_odmfa012020_txt",
+    "name": "MasterPage$MasterPageContent$odmfa012020$txt",
+    "label": "統一編號",
+    "disabled": false,
+    "readOnly": false,
+    "maxLength": 10
+  },
+  {
+    "tag": "input",
+    "type": "radio",
+    "id": "MasterPage_MasterPageContent_odmfa012007_ctrolRadio0",
+    "name": "MasterPage$MasterPageContent$odmfa012007",
+    "label": "開立發票",
+    "disabled": false,
+    "readOnly": false,
+    "maxLength": null
+  },
+  {
+    "tag": "input",
+    "type": "radio",
+    "id": "MasterPage_MasterPageContent_odmfa012007_ctrolRadio1",
+    "name": "MasterPage$MasterPageContent$odmfa012007",
+    "label": "作廢發票",
+    "disabled": false,
+    "readOnly": false,
+    "maxLength": null
+  },
+  {
+    "tag": "input",
+    "type": "radio",
+    "id": "MasterPage_MasterPageContent_odmfa012014_ctrolRadio0",
+    "name": "MasterPage$MasterPageContent$odmfa012014",
+    "label": "客戶訂單",
+    "disabled": false,
+    "readOnly": false,
+    "maxLength": null
+  },
+  {
+    "tag": "input",
+    "type": "radio",
+    "id": "MasterPage_MasterPageContent_odmfa012014_ctrolRadio1",
+    "name": "MasterPage$MasterPageContent$odmfa012014",
+    "label": "其他，",
+    "disabled": false,
+    "readOnly": false,
+    "maxLength": null
+  }
+]
