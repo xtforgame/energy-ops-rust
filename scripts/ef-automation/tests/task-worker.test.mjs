@@ -1,6 +1,12 @@
 import test from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs/promises';import os from 'node:os';import path from 'node:path';
-import {taskFields,processTask,Platform} from '../task-worker.mjs';
+import {taskFields,processTask,Platform,rentEvidenceGaps} from '../task-worker.mjs';
 const payload={kind:'bill',approvalState:'approved',applicationType:'invoice',fields:[{key:'companyName',value:'京承能源股份有限公司'},{key:'amount',value:'16874'}],applicationReview:{stale:false}};
+test('one landlords invoice cannot satisfy another landlords before-payment invoice requirement',()=>{
+ const a={payee:'甲',leaseEvidence:{attachmentIds:[1]},application:{invoiceTiming:'before',voucherAttachmentIds:[2]}};
+ const b={payee:'乙',leaseEvidence:{attachmentIds:[3]},application:{invoiceTiming:'before',voucherAttachmentIds:[]}};
+ assert.deepEqual(rentEvidenceGaps(a),[]);assert.deepEqual(rentEvidenceGaps({components:[a,b]}),['乙：先附發票／收據尚未關聯附件']);
+ assert.deepEqual(rentEvidenceGaps({...b,application:{invoiceTiming:'later',voucherAttachmentIds:[]}}),[]);
+});
 test('JSON task uses approved data, no manual CSV; rejects unapproved and stale',()=>{
  assert.equal(taskFields(payload).amount,'16874');assert.throws(()=>taskFields({...payload,approvalState:'draft'}));assert.throws(()=>taskFields({...payload,applicationReview:{stale:true}}));
  const rent={kind:'rent',rental:{grossRent:'12982',payee:'地主',application:{state:'dataConfirmed',fields:{companyName:'京承能源股份有限公司',summary:'支付麻豆租金',paymentDate:'2026-12-10'}}}};

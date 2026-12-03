@@ -9,6 +9,14 @@ import {fillDemo} from './unified-demo.mjs';
 import {addDetails,downloadAttachments,uploadAttachments} from './form-completion.mjs';
 import {liveMappings,uploadEfAttachments,completionDiagnostic} from './ef-live-completion.mjs';
 import {generateCalculationDocument} from './rent-calculation-document.mjs';
+export function rentEvidenceGaps(r){
+ return (r.components?.length?r.components:[r]).flatMap(c=>{
+  const gaps=[],prefix=c.payee?`${c.payee}：`:'';
+  if(!c.leaseEvidence?.attachmentIds?.length)gaps.push(prefix+'缺少已關聯的合約租金頁面附件');
+  if((c.application?.invoiceTiming??c.invoiceTiming)==='before'&&!c.application?.voucherAttachmentIds?.length)gaps.push(prefix+'先附發票／收據尚未關聯附件');
+  return gaps;
+ });
+}
 
 export function taskFields(p){
  if(p.kind==='rent'){
@@ -103,8 +111,10 @@ async function main(){
        await recheck();
        files.push(await generateCalculationDocument(chromium,task,fields,path.join(attemptDir,'generated')));
        result.completion.calculationDocument={name:files.at(-1).name,hash:files.at(-1).hash};
+       files.push(await generateCalculationDocument(chromium,task,fields,path.join(attemptDir,'generated'),'notice'));
+       result.completion.notificationDocument={name:files.at(-1).name,hash:files.at(-1).hash};
        const rent=task.payload.rental;
-       if(!(rent.leaseEvidence?.attachmentIds?.length))result.pending.push('缺少已關聯的合約租金頁面附件');
+       result.pending.push(...rentEvidenceGaps(rent));
       }
       if(!map?.attachments)throw Error('attachment_locator_required');
       if(map.attachments.reader==='ef-popup'){

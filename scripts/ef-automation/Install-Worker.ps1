@@ -1,10 +1,12 @@
+param([string]$TargetDirectory=(Join-Path $env:USERPROFILE 'Desktop\EnergyOps_EF_Preflight_20261202'))
 $ErrorActionPreference='Stop'
-$candidates=@(Get-ChildItem -LiteralPath (Join-Path $env:USERPROFILE 'Desktop') -Filter 'Start-EF.ps1' -File -Recurse -ErrorAction SilentlyContinue | Where-Object {$_.FullName -notmatch '\\(backup[^\\]*|stage[^\\]*|node_modules|ef-worker)\\'} | Select-Object -ExpandProperty DirectoryName -Unique)
-if($candidates.Count -ne 1){throw '找不到唯一的原EF工具。請將 ef-worker 內的檔案複製到原本 Start-EF.ps1 所在資料夾，保留所有 credential.xml 與紀錄，再開 Start-Worker.cmd。'}
-$target=$candidates[0]
+$target=[IO.Path]::GetFullPath($TargetDirectory)
+if(!(Test-Path -LiteralPath (Join-Path $target 'Start-EF.ps1'))){throw '找不到原本 Start-EF.ps1。請用 -TargetDirectory 指定原工具資料夾；不建立第二套工具。'}
+if($target -eq $PSScriptRoot){throw '請指定原工具資料夾，不可指定更新包自身。'}
 $backup=Join-Path $target ('backup-before-auto-tasks-'+(Get-Date -Format 'yyyyMMdd-HHmmss'))
 New-Item -ItemType Directory -Path $backup|Out-Null
-$names=@('task-worker.mjs','session.mjs','unified-demo.mjs','csv-fields.mjs','form-completion.mjs','ef-live-completion.mjs','rental-csv.generated.mjs','rent-calculation-document.mjs','Start-Worker.ps1','Start-Worker.cmd','Recover-Worker.ps1')
+$names=@('task-worker.mjs','session.mjs','unified-demo.mjs','csv-fields.mjs','form-completion.mjs','ef-live-completion.mjs','rental-csv.generated.mjs','rent-calculation-document.mjs','Start-Worker.ps1','Start-Worker.cmd','Recover-Worker.ps1','Start-EF.ps1','Start-EF.cmd')
+foreach($name in $names){if(!(Test-Path -LiteralPath (Join-Path $PSScriptRoot $name))){throw "Missing update file: $name"}}
 foreach($name in $names){
  $dest=Join-Path $target $name
  if(Test-Path -LiteralPath $dest){Copy-Item -LiteralPath $dest -Destination (Join-Path $backup $name)}
@@ -12,4 +14,4 @@ foreach($name in $names){
 }
 Write-Host "Worker installed: $target"
 Write-Host "Backup: $backup"
-& (Join-Path $target 'Start-Worker.ps1')
+Write-Host '登入、設定、worker-state 全部保留。平台 verify 通過後，開原本 Start-EF，按 Enter 或 3。這次更新不啟動自動填表。'

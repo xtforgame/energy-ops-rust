@@ -1,6 +1,28 @@
 use crate::support::TestApp;
 use serde_json::json;
 #[actix_web::test]
+async fn two_landowners_one_period_waits_for_both_and_queues_one_application(){
+ let app=TestApp::new().await;let(admin,org)=app.energy_org("group-rent").await;
+ let owner=app.landowner(org,"Owner A").await;let sid=app.station(org,owner,"GROUP","Group station").await;
+ let rules=app.e(org,&format!("/stations/{sid}/rent-rules"));
+ for (name,amount) in [("Owner A","100.10"),("Owner B","200.20")]{
+  expect_status!(app.post(&admin,&rules,json!({"status":"confirmed","validFrom":"2026-11-01","cycleAnchor":"2026-11-01","cycleMonths":1,"calculationType":"fixed","fixedAmount":amount,"fixedUnit":"month","taxPercent":"0","rounding":"total","payee":name,"ruleSource":"test contract","leaseEvidence":{"status":"missing","attachmentIds":[]}})).await,200);
+ }
+ let read=app.e(org,&format!("/stations/{sid}/rent-payment?periodStart=2026-11-01"));
+ let write=app.e(org,&format!("/stations/{sid}/rent-payment/application"));
+ let items=expect_status!(app.get(&admin,&read).await,200)["items"].as_array().unwrap().clone();assert_eq!(items.len(),2);
+ for (index,item) in items.iter().enumerate(){
+  let saved=expect_status!(app.post(&admin,&write,json!({"ruleId":item["ruleId"],"periodStart":item["periodStart"],"periodEnd":item["periodEnd"],"sourceRevision":item["application"]["sourceRevision"],"draftRevision":0,"fields":{"paymentDate":"2026-12-10"},"invoiceTiming":"later","voucherAttachmentIds":[],"action":"confirm"})).await,200);
+  assert_eq!(saved["handoff"]["state"],if index==0{"waiting"}else{"queued"});
+ }
+ assert_eq!(app.scalar_i64("SELECT count(*) FROM tbl_energy_ef_task WHERE state='queued'").await,1);
+ let claimed=expect_status!(app.post(&admin,&app.e(org,"/ef-tasks/claim"),json!({"worker":"group-test"})).await,200);
+ let r=&claimed["task"]["payload"]["rental"];assert_eq!(r["components"].as_array().unwrap().len(),2);assert_eq!(r["grossRent"],"300");
+ let again=expect_status!(app.post(&admin,&app.e(org,"/ef-tasks/claim"),json!({"worker":"other"})).await,200);assert!(again["task"].is_null());
+ sqlx::query("UPDATE tbl_energy_station_rent_rule SET version=version+1 WHERE station_id=$1").bind(sid).execute(&app.core.pool).await.unwrap();
+ expect_status!(app.post(&admin,&app.e(org,&format!("/ef-tasks/{}",claimed["task"]["id"])),json!({"token":claimed["task"]["token"],"state":"claimed","saved":false,"submitted":false})).await,409);
+}
+#[actix_web::test]
 async fn rental_handoff_persists_versions_and_any_group_member_can_confirm(){
  let app=TestApp::new().await;let(admin,org)=app.energy_org("rental-handoff").await;
  let owner=app.landowner(org,"Synthetic owner").await;let sid=app.station(org,owner,"HANDOFF","Synthetic station").await;

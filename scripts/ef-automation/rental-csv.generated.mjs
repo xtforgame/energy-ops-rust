@@ -15,7 +15,9 @@ function rentCalculationDescription(r) {
 // web/src/admin/domain-logic/components/energyOps/rentalCsv.ts
 function rentalCsv(r) {
   const a = r.application ?? {};
-  const fields = { ...a.fields, amount: r.grossRent ?? null, subtotal: r.grossRent ?? null, payee: r.payee ?? null, currency: "TWD", expenseDescription: rentCalculationDescription(r), paymentDeadline: r.paymentDeadline ?? null };
+  const components = r.components?.length ? r.components : [r];
+  const description = components.map((c) => `${components.length > 1 ? `${c.payee}\uFF1A` : ""}${rentCalculationDescription(c)}`).join("\n");
+  const fields = { ...a.fields, amount: r.grossRent ?? null, subtotal: r.grossRent ?? null, payee: r.payee ?? null, currency: "TWD", expenseDescription: description, paymentDeadline: components.map((c) => c.paymentDeadline).filter(Boolean).join("\uFF1B") || null };
   const refs = /* @__PURE__ */ new Map();
   const add = (id, role, name) => {
     if (!Number.isSafeInteger(id) || id < 1) return;
@@ -27,7 +29,7 @@ function rentalCsv(r) {
   for (const id of r.leaseEvidence?.attachmentIds ?? []) add(id, "lease");
   for (const id of a.voucherAttachmentIds ?? []) add(id, "voucher");
   const rows = Object.entries(rentalLabels).map(([k, label]) => [k, label, fields[k] ?? "", fields[k] == null ? "\u5F85\u78BA\u8A8D" : "\u5DF2\u53D6\u5F97\uFF08\u8349\u7A3F\uFF09", "platform.rentPayment"]);
-  const extra = { schemaVersion: 1, applicationType: "payment", applicationKind: "rent", stationId: r.stationId, ruleId: r.ruleId, periodStart: r.periodStart, periodEnd: r.periodEnd, sourceRevision: a.sourceRevision, draftRevision: a.draftRevision, state: a.state, stale: a.stale ?? false, counterpartyName: fields.payee, paymentTerms: "\u8ACB\u5B89\u6392\u65BC\u6307\u5B9A\u6642\u9593\u4ED8\u6B3E", attachments: [...refs.values()], paymentLineItems: r.grossRent == null ? [] : [{ description: fields.summary ?? "", currency: "TWD", amount: String(r.grossRent) }], pending: [...r.issues ?? [], ...r.requirements ?? [], ...a.missingFields ?? []].map((message) => ({ message })), attachmentRequirements: ["\u79DF\u91D1\u8A08\u7B97\u8868", "\u5408\u7D04\u79DF\u91D1\u9801\u9762", "\u4F50\u8B49\u96FB\u8CBB\u55AE", "\u767C\u7968\u6216\u6536\u64DA\uFF08\u4F9D\u6848\u4EF6\uFF09"] };
+  const extra = { schemaVersion: 1, applicationType: "payment", applicationKind: "rent", stationId: r.stationId, ruleId: r.ruleId, periodStart: r.periodStart, periodEnd: r.periodEnd, sourceRevision: a.sourceRevision, draftRevision: a.draftRevision, state: a.state, stale: a.stale ?? false, counterpartyName: fields.payee, paymentTerms: "\u8ACB\u5B89\u6392\u65BC\u6307\u5B9A\u6642\u9593\u4ED8\u6B3E", attachments: [...refs.values()], paymentLineItems: components.filter((c) => c.grossRent != null).map((c) => ({ description: (components.length > 1 ? String(c.payee) + "\uFF5C" : "") + (c.application?.fields?.summary || fields.summary || ""), currency: "TWD", amount: String(c.grossRent) })), pending: [...r.issues ?? [], ...r.requirements ?? [], ...a.missingFields ?? []].map((message) => ({ message })), attachmentRequirements: ["\u79DF\u91D1\u8A08\u7B97\u8868", "\u5408\u7D04\u79DF\u91D1\u9801\u9762", "\u4F50\u8B49\u96FB\u8CBB\u55AE", "\u767C\u7968\u6216\u6536\u64DA\uFF08\u4F9D\u6848\u4EF6\uFF09"] };
   for (const [k, v] of Object.entries(extra)) rows.push([k, k === "applicationKind" ? "\u7533\u8ACB\u7528\u9014" : k, typeof v === "object" ? JSON.stringify(v) : v ?? "", "\u8349\u7A3F\uFF0C\u672A\u9001\u51FA", "platform.rentPayment"]);
   const cell = (v) => {
     let s = String(v ?? "");

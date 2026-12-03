@@ -13,3 +13,8 @@ test('local Edge produces nonempty attachable PDF with a matching hash',async()=
  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'rent-document-'));
  try{const file=await generateCalculationDocument(chromium,task,fields,dir);const bytes=await fs.readFile(file.path);assert.equal(bytes.subarray(0,5).toString(),'%PDF-');assert.ok(file.size>1000);assert.equal(createHash('sha256').update(bytes).digest('hex'),file.hash);}finally{await fs.rm(dir,{recursive:true,force:true});}
 });
+test('group document lists each approved payee amount and notification shares the frozen total',()=>{
+ const grouped=structuredClone(task);grouped.payload.rental.components=[{payee:'甲',grossRent:'6000'},{payee:'乙',grossRent:'6982'}];
+ const html=calculationHtml(grouped,fields);assert.ok(html.includes('6000'));assert.ok(html.includes('6982'));
+ const notice=calculationHtml(grouped,fields,'notice');assert.ok(notice.includes('租金付款通知'));assert.ok(notice.includes('TWD 12982'));assert.ok(notice.includes('2026-12-10'));
+});

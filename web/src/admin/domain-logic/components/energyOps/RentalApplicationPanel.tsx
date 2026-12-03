@@ -2,7 +2,7 @@ import * as React from 'react';
 import {Alert,Box,Button,MenuItem,TextField,Typography} from '@mui/material';
 import {energyHttp} from '@/api/energy';
 import {rentalLabels,rentalEditable,type RentalApplication} from './rentalFormFields';
-type Case={payee?:string;paymentDeadline?:string;formulaSummary?:string;stationId:number;ruleId?:number;periodStart:string;periodEnd:string;grossRent:string|null;application?:RentalApplication;invoiceTiming?:string};
+type Case={handoff?:{state:string;reason?:string;components?:number};payee?:string;paymentDeadline?:string;formulaSummary?:string;stationId:number;ruleId?:number;periodStart:string;periodEnd:string;grossRent:string|null;application?:RentalApplication;invoiceTiming?:string};
 export default function RentalApplicationPanel({base,r,onSaved,onDirty}:{base:string;r:Case;onSaved:(r:any)=>void;onDirty:(dirty:boolean)=>void}){
  const [fields,setFields]=React.useState(r.application?.fields??{}),[timing,setTiming]=React.useState(r.application?.invoiceTiming??'unknown'),[ids,setIds]=React.useState((r.application?.voucherAttachmentIds??[]).join(',')),[busy,setBusy]=React.useState(false),[error,setError]=React.useState('');
  React.useEffect(()=>{setFields(r.application?.fields??{});setTiming(r.application?.invoiceTiming??'unknown');setIds((r.application?.voucherAttachmentIds??[]).join(','));onDirty(false);},[r]);
@@ -15,6 +15,8 @@ export default function RentalApplicationPanel({base,r,onSaved,onDirty}:{base:st
  return <Box sx={{my:2}}><Typography variant="h6">EasyFlow 租金付款申請資料</Typography>
  {error&&<Alert severity="error">{error}</Alert>}{r.application.stale&&<Alert severity="warning">來源或規則已改變，先前確認已失效；請重新核對。</Alert>}
  {r.application.state==='dataConfirmed'&&<Alert severity="success">已由一位租金審核人員確認資料；尚未送出 EasyFlow、未執行付款。</Alert>}
+ {r.handoff?.state==='waiting'&&<Alert severity="warning">本期交接尚未建立：{r.handoff.reason}</Alert>}
+ {r.handoff?.state==='queued'&&<Alert severity="info">本期 {r.handoff.components??1} 筆租金已合成一張 EF 交接任務；請至「EasyFlow 交接任務」查看執行狀態。</Alert>}
  {!!r.application.missingFields?.length&&<Alert severity="warning">交接前待補：{r.application.missingFields.map(k=>rentalLabels[k]??k).join('、')}。可先保存草稿。</Alert>}
  <Box sx={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:2,my:2}}>{['companyName','contractOption','summary','expenseDescription','payee','amount','currency','subtotal','paymentMethod','paymentDate','voucherStatus','companyCode','department','applicant','applicationDate'].map(k=><TextField key={k} fullWidth size="small" multiline={k==='expenseDescription'} minRows={k==='expenseDescription'?3:undefined} label={rentalLabels[k]} value={({expenseDescription:r.formulaSummary,payee:r.payee,amount:r.grossRent,currency:'TWD',subtotal:r.grossRent} as Record<string,string|null|undefined>)[k]??fields[k]??''} disabled={busy||['expenseDescription','payee','amount','currency','subtotal'].includes(k)} onChange={e=>{setFields(v=>({...v,[k]:e.target.value}));onDirty(true);}}/>)}</Box>
  <TextField fullWidth select label="發票方式（儲存後生效）" value={timing} disabled={busy} onChange={e=>{setTiming(e.target.value as typeof timing);onDirty(true);}}><MenuItem value="unknown">待確認</MenuItem><MenuItem value="before">先附發票</MenuItem><MenuItem value="later">發票後補</MenuItem></TextField>

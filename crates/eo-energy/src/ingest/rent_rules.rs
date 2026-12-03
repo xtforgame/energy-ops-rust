@@ -4,6 +4,7 @@ use eo_platform::{auth::CurrentUser,core::CoreRef,error::ApiResult};
 use crate::{gates,common::{err,err_d,Ctx,RequestMeta},audit::{self,AuditInput}};
 use serde_json::{Value,json};
 type Core=web::Data<CoreRef>;
+fn same_payee(a:&Value,b:&Value)->bool {let a=a["payee"].as_str().map(str::trim).filter(|s|!s.is_empty());let b=b["payee"].as_str().map(str::trim).filter(|s|!s.is_empty());a.is_none()||b.is_none()||a==b}
 /// Re-uploading identical bytes is not a second rental income. Only collapse a
 /// known document page with identical extracted values; revisions remain visible.
 fn unique_document_sources(rows:Vec<Value>)->Vec<Value>{
@@ -49,7 +50,7 @@ pub async fn save(core:Core,user:CurrentUser,meta:RequestMeta,path:web::Path<(i6
  for id in rule["leaseEvidence"]["attachmentIds"].as_array().unwrap(){crate::attachments::service::attachment_in_org(&mut tx,org,id.as_i64().unwrap()).await?;}
  let from=rule["validFrom"].as_str();let to=rule["validTo"].as_str();
  if rule["status"]=="confirmed"{
- let overlap:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM tbl_energy_station_rent_rule WHERE station_id=$1 AND organization_id=$2 AND status='confirmed' AND ($3::bigint IS NULL OR id<>$3) AND (valid_to IS NULL OR valid_to >= $4::text::date) AND ($5::text IS NULL OR valid_from <= $5::text::date))").bind(sid).bind(org).bind(id).bind(from).bind(to).fetch_one(&mut *tx).await?;
+ let overlap:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM tbl_energy_station_rent_rule WHERE station_id=$1 AND organization_id=$2 AND status='confirmed' AND (NULLIF(btrim(rule->>'payee'),'') IS NULL OR NULLIF(btrim($6::text),'') IS NULL OR btrim(rule->>'payee')=btrim($6::text)) AND ($3::bigint IS NULL OR id<>$3) AND (valid_to IS NULL OR valid_to >= $4::text::date) AND ($5::text IS NULL OR valid_from <= $5::text::date))").bind(sid).bind(org).bind(id).bind(from).bind(to).bind(rule["payee"].as_str()).fetch_one(&mut *tx).await?;
  if overlap{return Err(err(409,"rent_rule_overlap"))}}
  let (id,version)=if let Some(id)=id{
  let row:Option<(i64,i32)>=sqlx::query_as("UPDATE tbl_energy_station_rent_rule SET version=version+1,rule=$1,lease_evidence=$2,valid_from=$3::text::date,valid_to=$4::text::date,status=$5,updated_at=clock_timestamp() WHERE id=$6 AND station_id=$7 AND organization_id=$8 AND version=$9 RETURNING id,version")
@@ -81,7 +82,7 @@ pub async fn append(core:&CoreRef,org:i64,sid:i64,station:&Value,items:&mut Vec<
  if cycles.is_empty(){let mut item=eo_domain::rent_rules::assess(rule,&json!({}));item["inputMode"]=json!("autoBills");item["inputMethod"]=json!("autoBills");item["sourceBlockers"]=if ["fixed","areaRate"].contains(&rule["calculationType"].as_str().unwrap_or("")){json!([])}else{json!(["尚無可組成完整週期的來源或週期錨點待確認"])};item["sourceContributions"]=eo_domain::rent_rules::source_contributions(rule,&sources.iter().filter(|s|filter.is_none_or(|(a,b)|s["start"].as_str().is_some_and(|x|x<=b.to_string().as_str())&&s["end"].as_str().is_some_and(|x|x>=a.to_string().as_str()))).cloned().collect::<Vec<_>>());decorate(&mut item,row,sid,station);items.push(item);continue}
  for(a,b)in cycles{
  let manual=station["data"]["rentPaymentDrafts"].as_array().is_some_and(|drafts|drafts.iter().any(|d|d["periodStart"].as_str().is_some_and(|x|x<=b.to_string().as_str())&&d["periodEnd"].as_str().is_some_and(|x|x>=a.to_string().as_str())));
- let overlap=rules.iter().any(|other|other["id"]!=row["id"]&&other["rule"]["status"]=="confirmed"&&other["rule"]["validFrom"].as_str().is_some_and(|x|x<=b.to_string().as_str())&&other["rule"]["validTo"].as_str().is_none_or(|x|x>=a.to_string().as_str()));
+ let overlap=rules.iter().any(|other|other["id"]!=row["id"]&&same_payee(&other["rule"],rule)&&other["rule"]["status"]=="confirmed"&&other["rule"]["validFrom"].as_str().is_some_and(|x|x<=b.to_string().as_str())&&other["rule"]["validTo"].as_str().is_none_or(|x|x>=a.to_string().as_str()));
  let mut item=if manual{eo_domain::rent_rules::pending("此期間已有人工歷史草稿，未合併自動來源")}else if overlap{eo_domain::rent_rules::pending("同期間規則衝突") }else{eo_domain::rent_rules::preview(rule,&a.to_string(),&sources)};
  item["sourceContributions"]=eo_domain::rent_rules::source_contributions(rule,&sources.iter().filter(|s|s["start"].as_str().is_some_and(|x|x<=b.to_string().as_str())&&s["end"].as_str().is_some_and(|x|x>=a.to_string().as_str())).cloned().collect::<Vec<_>>());item["periodStart"]=json!(a.to_string());item["periodEnd"]=json!(b.to_string());decorate(&mut item,row,sid,station);items.push(item);
  }}Ok(())
