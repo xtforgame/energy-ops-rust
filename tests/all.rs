@@ -5,6 +5,7 @@
 
 #[macro_use]
 mod support;
+mod energy_ef_tasks;
 mod platform;
 mod energy_workflow_skeleton;
 mod energy_workflow_2c;

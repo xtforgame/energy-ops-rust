@@ -21,8 +21,17 @@ async fn rental_handoff_persists_versions_and_any_group_member_can_confirm(){
  let confirmed=expect_status!(app.post(&clerk,&write,body.clone()).await,200);assert_eq!(confirmed["application"]["state"],"dataConfirmed");assert_eq!(confirmed["application"]["confirmedBy"],clerk.id);assert!(!confirmed["application"]["missingFields"].as_array().unwrap().is_empty());assert_eq!(confirmed["paymentAllowed"],false);
  let bill_count:i64=sqlx::query_scalar("SELECT count(*) FROM tbl_energy_bill WHERE station_id=$1").bind(sid).fetch_one(&app.core.pool).await.unwrap();assert_eq!(bill_count,0);
  let refresh=expect_status!(app.get(&admin,&read).await,200);assert_eq!(refresh["items"][0]["application"]["state"],"dataConfirmed");
+ assert_eq!(app.scalar_i64("SELECT count(*) FROM tbl_energy_ef_task WHERE state='queued'").await,1);
+ let claimed=expect_status!(app.post(&admin,&app.e(org,"/ef-tasks/claim"),json!({"worker":"rent-test"})).await,200);
+ assert_eq!(claimed["task"]["payload"]["kind"],"rent");
+ assert_eq!(claimed["task"]["payload"]["attachments"][0]["id"],attachment["id"]);
+ assert_eq!(claimed["task"]["payload"]["attachments"][0]["originalFilename"],"voucher.pdf");
+ assert_eq!(claimed["task"]["payload"]["attachments"][0]["hash"].as_str().unwrap().len(),64);
+ assert_eq!(claimed["task"]["payload"]["rental"]["application"]["state"],"dataConfirmed");
  sqlx::query("UPDATE tbl_energy_attachment SET deleted_at=clock_timestamp() WHERE id=$1").bind(attachment["id"].as_i64().unwrap()).execute(&app.core.pool).await.unwrap();
  let missing_voucher=expect_status!(app.get(&admin,&read).await,200);assert_eq!(missing_voucher["items"][0]["application"]["state"],"stale");body["draftRevision"]=json!(2);expect_status!(app.post(&clerk,&write,body.clone()).await,404);
+ expect_status!(app.post(&admin,&app.e(org,&format!("/ef-tasks/{}",claimed["task"]["id"])),json!({"token":claimed["task"]["token"],"state":"claimed","saved":false,"submitted":false})).await,409);
+ assert_eq!(app.scalar_i64("SELECT count(*) FROM tbl_energy_ef_task WHERE state='needs_attention'").await,1);
  sqlx::query("UPDATE tbl_energy_station_rent_rule SET rule=jsonb_set(rule,'{fixedAmount}','\"101\"'::jsonb),version=version+1 WHERE station_id=$1").bind(sid).execute(&app.core.pool).await.unwrap();
  let stale=expect_status!(app.get(&admin,&read).await,200);assert_eq!(stale["items"][0]["application"]["state"],"stale");assert_eq!(stale["items"][0]["application"]["fields"]["applicant"],"Synthetic clerk");
  body["draftRevision"]=json!(2);expect_status!(app.post(&clerk,&write,body.clone()).await,409);

@@ -1,0 +1,27 @@
+import test from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs/promises';import os from 'node:os';import path from 'node:path';
+import {taskFields,processTask,Platform} from '../task-worker.mjs';
+const payload={kind:'bill',approvalState:'approved',applicationType:'invoice',fields:[{key:'companyName',value:'京承能源股份有限公司'},{key:'amount',value:'16874'}],applicationReview:{stale:false}};
+test('JSON task uses approved data, no manual CSV; rejects unapproved and stale',()=>{
+ assert.equal(taskFields(payload).amount,'16874');assert.throws(()=>taskFields({...payload,approvalState:'draft'}));assert.throws(()=>taskFields({...payload,applicationReview:{stale:true}}));
+ const rent={kind:'rent',rental:{grossRent:'12982',payee:'地主',application:{state:'dataConfirmed',fields:{companyName:'京承能源股份有限公司',summary:'支付麻豆租金',paymentDate:'2026-12-10'}}}};
+ assert.equal(taskFields(rent).amount,'12982');assert.equal(taskFields(rent).summary,'支付麻豆租金');
+});
+test('one claim fills once; restart does not repeat; failure does not stop later jobs',async()=>{
+ const dir=await fs.mkdtemp(path.join(os.tmpdir(),'ef-task-'));const calls=[];const api={update:async(t,s,r)=>calls.push([t.id,s,r])};let fills=0;
+ try{
+  const task={id:1,token:'token',payload};
+  const r=await processTask(api,task,dir,async(f,check)=>{fills++;await check();assert.equal(f.amount,'16874');return{status:'ui_filled_business_unverified',completion:{verified:true},saved:false,submitted:false};});
+  assert.equal(r.state,'awaiting_manual_submit');
+  await processTask(api,task,dir,async()=>{fills++;});assert.equal(fills,1);
+  const fail=await processTask(api,{...task,id:2},dir,async()=>{throw Error('timeout');});assert.equal(fail.state,'needs_attention');
+  const next=await processTask(api,{...task,id:3},dir,async()=>({status:'partial_fill'}));assert.equal(next.state,'needs_attention');assert.ok(calls.some(c=>c[0]===3));
+ }finally{await fs.rm(dir,{recursive:true,force:true});}
+});
+
+test('preflight reads own platform only; missing API stops without claim or browser',async()=>{
+ const paths=[];const config={url:'http://127.0.0.1:11950/',org:1};
+ const api=new Platform(config,async(url,opts)=>{paths.push([url,opts.method||'GET']);return {ok:false,status:404};});api.cookie='test';
+ await assert.rejects(api.preflight(),/PLATFORM_UPDATE_REQUIRED/);assert.equal(paths.length,1);assert.equal(paths[0][1],'GET');assert.ok(!paths[0][0].endsWith('/claim'));
+ api.fetch=async()=>({ok:true,status:200,json:async()=>({items:[]})});await api.preflight();
+ api.fetch=async()=>({ok:true,status:200,json:async()=>({wrong:[]})});await assert.rejects(api.preflight(),/格式/);
+});

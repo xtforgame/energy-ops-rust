@@ -159,7 +159,7 @@ pub async fn easyflow_application(core: Core, user: CurrentUser, meta: RequestMe
     } else { Ok(HttpResponse::Ok().insert_header(("Cache-Control","no-store")).json(result)) }
 }
 
-async fn application_snapshot(tx: &mut Tx<'_>,ctx:&Ctx,bill_id:i64)->ApiResult<Value>{
+pub(crate) async fn application_snapshot(tx: &mut Tx<'_>,ctx:&Ctx,bill_id:i64)->ApiResult<Value>{
     let org=ctx.org_id();
     let bill = bills::bill_in_org(tx, ctx.org_id(), bill_id, false).await?;
     let mut view = bills::to_view(&bill);
@@ -265,6 +265,7 @@ pub async fn save_easyflow_application(core: Core,user: CurrentUser,meta: Reques
     crate::audit::record(&mut tx,&ctx,crate::audit::AuditInput::new("bill.corrected",bill_id,if action=="confirm"{"確認 EasyFlow 申請草稿（未送出）"}else{"儲存 EasyFlow 申請草稿"})
       .payload(json!({"changes":{"easyflowApplication":{"from":before,"to":next}},"markReviewed":false}))).await?;
     let result=application_snapshot(&mut tx,&ctx,bill_id).await?;
+    super::ef_tasks::enqueue_bill(&mut tx,&ctx,bill_id).await?;
     tx.commit().await?;
     Ok(HttpResponse::Ok().insert_header(("Cache-Control","no-store")).json(result))
 }

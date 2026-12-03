@@ -96,8 +96,9 @@ pub async fn save(core:web::Data<CoreRef>,user:CurrentUser,meta:RequestMeta,path
  drafts.push(saved.clone());
  sqlx::query("UPDATE tbl_energy_station SET data=jsonb_set(COALESCE(data,'{}'::jsonb),'{rentApplications}',$1,true),updated_at=clock_timestamp() WHERE id=$2 AND organization_id=$3").bind(json!(drafts)).bind(sid).bind(org).execute(&mut *tx).await?;
  audit::record(&mut tx,&ctx,AuditInput::new("station.rent_application_saved",sid,"儲存租金交接資料（非 EF 送出或付款核可）").payload(json!({"action":action,"before":before,"application":saved}))).await?;
- tx.commit().await?;
  station["data"]["rentApplications"]=json!(drafts);item=raw;apply_for_today(&mut item,&station["data"],review,ctx.today());
+ if action=="confirm" {super::ef_tasks::enqueue_rent(&mut tx,&ctx,sid,item.clone()).await?;}
+ tx.commit().await?;
  Ok(HttpResponse::Ok().insert_header(("Cache-Control","no-store")).json(item))
 }
 #[cfg(test)]mod tests{

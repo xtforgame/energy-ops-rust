@@ -1,0 +1,131 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import os from 'node:os';
+import {pathToFileURL,fileURLToPath} from 'node:url';
+import {rentalCsv} from './rental-csv.generated.mjs';
+import {readFields,dataOperations} from './csv-fields.mjs';
+import {loginAndOpen} from './session.mjs';
+import {fillDemo} from './unified-demo.mjs';
+import {addDetails,downloadAttachments,uploadAttachments} from './form-completion.mjs';
+import {liveMappings,uploadEfAttachments,completionDiagnostic} from './ef-live-completion.mjs';
+
+export function taskFields(p){
+ if(p.kind==='rent'){
+  if(p.rental?.application?.state!=='dataConfirmed'||p.rental.application.stale)throw Error('rent_not_approved');
+  return readFields(rentalCsv(p.rental));
+ }
+ if(p.kind!=='bill'||p.approvalState!=='approved'||p.applicationReview?.stale)throw Error('bill_not_approved');
+ const f=Object.fromEntries(p.fields.map(x=>[x.key,x.value==null?'':String(x.value)]));
+ f.applicationType=p.applicationType;
+ f.paymentLineItems=JSON.stringify(p.paymentLineItems||[]);
+ dataOperations(f.applicationType,f);return f;
+}
+export class Platform {
+ constructor(config,fetcher=fetch){this.config=config;this.fetch=fetcher;const u=new URL(config.url);if(!['http:','https:'].includes(u.protocol)||u.username||u.password||u.pathname!=='/')throw Error('invalid_platform_url');if(!Number.isSafeInteger(config.org)||config.org<1)throw Error('invalid_org');this.base=u.origin;}
+ async login(){const r=await this.fetch(this.base+'/api/v1/auth/login',{method:'POST',redirect:'error',headers:{'content-type':'application/json'},body:JSON.stringify({username:process.env.EF_PLATFORM_USER,password:process.env.EF_PLATFORM_PASSWORD}),signal:AbortSignal.timeout(30000)});if(!r.ok)throw Error('platform_login_failed');this.cookie=r.headers.get('set-cookie')?.split(';')[0];if(!this.cookie)throw Error('platform_session_missing');}
+ async post(route,body){if(!this.cookie)await this.login();const r=await this.fetch(this.base+`/api/v1/orgs/${this.config.org}/energy/ef-tasks`+route,{method:'POST',redirect:'error',headers:{'content-type':'application/json',cookie:this.cookie},body:JSON.stringify(body),signal:AbortSignal.timeout(30000)});if(r.status===401){this.cookie=null;throw Error('platform_session_expired');}if(!r.ok)throw Error('platform_http_'+r.status);return r.json();}
+ claim(worker){return this.post('/claim',{worker});}
+ async preflight(){
+  if(!this.cookie)await this.login();
+  const r=await this.fetch(this.base+`/api/v1/orgs/${this.config.org}/energy/ef-tasks`,{redirect:'error',headers:{cookie:this.cookie},signal:AbortSignal.timeout(30000)});
+  if(r.status===404||r.status===405)throw Error('PLATFORM_UPDATE_REQUIRED: 平台尚無自動任務API，請先更新平台後端；沒有領取或送出任何任務。');
+  if(!r.ok)throw Error('平台任務檢查失敗 HTTP '+r.status);
+  const data=await r.json().catch(()=>{throw Error('PLATFORM_UPDATE_REQUIRED: 平台未回傳任務JSON');});
+  if(!Array.isArray(data.items))throw Error('PLATFORM_UPDATE_REQUIRED: 任務API格式不符');
+ }
+ async download(id){
+  if(!Number.isSafeInteger(id)||id<1)throw Error('invalid_attachment_id');
+  if(!this.cookie)await this.login();
+  const r=await this.fetch(this.base+`/api/v1/orgs/${this.config.org}/energy/attachments/${id}/download`,{redirect:'error',headers:{cookie:this.cookie},signal:AbortSignal.timeout(60000)});
+  if(!r.ok)throw Error('attachment_download_'+r.status);
+  const chunks=[];let length=0;for await(const chunk of r.body){length+=chunk.length;if(length>100*1024*1024)throw Error('attachment_too_large');chunks.push(chunk);}return Buffer.concat(chunks);
+ }
+ update(t,state,result={}){return this.post('/'+t.id,{token:t.token,state,result,saved:false,submitted:false});}
+}
+// Persist before any browser interaction. Interrupted jobs never automatically refill.
+export async function processTask(api,task,dir,fill){
+ const file=path.join(dir,`${task.id}.json`);
+ await fs.mkdir(dir,{recursive:true});
+ try{await fs.writeFile(file,JSON.stringify({id:task.id,state:'started'}),{flag:'wx'});}catch(e){if(e.code==='EEXIST'){await api.update(task,'needs_attention',{status:'local_previous_attempt',pending:['已有執行紀錄，請核對EF畫面；不自動重填']});return;}throw e;}
+ let timer;
+ try{
+  const fields=taskFields(task.payload);
+  await api.update(task,'claimed'); // recheck approval immediately before login
+  let invalid=false;
+  timer=setInterval(()=>api.update(task,'claimed').catch(()=>{invalid=true;}),30000);
+  const result=await fill(fields,async()=>{if(invalid)throw Error('approval_or_connection_changed');await api.update(task,'claimed');});
+  const state=result.status==='ui_filled_business_unverified'&&result.completion?.verified===true?'awaiting_manual_submit':'needs_attention';
+  await fs.writeFile(file,JSON.stringify({id:task.id,state,result},null,2));
+  await api.update(task,state,result);
+  return {state,result};
+ }catch(e){const result={status:'interrupted_or_failed',pending:[e.message],saved:false,submitted:false};await fs.writeFile(file,JSON.stringify({id:task.id,state:'needs_attention',result},null,2));await api.update(task,'needs_attention',result).catch(()=>{});return {state:'needs_attention',result};}
+ finally{clearInterval(timer);}
+}
+async function main(){
+ const root=path.dirname(fileURLToPath(import.meta.url));
+ const config=JSON.parse((await fs.readFile(path.join(root,'worker-config.json'),'utf8')).replace(/^\ufeff/,''));
+ const api=new Platform(config);await api.preflight();
+ const dir=path.resolve(root,config.stateDir||'worker-state');await fs.mkdir(dir,{recursive:true});
+ // Exclusive process lock. A crash leaves the lock for explicit recovery, never concurrent EF sessions.
+ const lock=await fs.open(path.join(dir,'worker.lock'),'wx').catch(()=>{throw Error('worker_lock_exists: 確認沒有舊工具執行後，使用 Recover-Worker.ps1');});
+ await lock.writeFile(String(process.pid));
+ const {chromium}=await import(pathToFileURL(path.join(config.collector,'node_modules/playwright-core/index.mjs')));
+ const worker=os.hostname()+':'+process.pid;
+ try{while(true){
+  try{
+   const {task}=await api.claim(worker);
+   if(task){let browser;
+    const outcome=await processTask(api,task,dir,async(fields,recheck)=>{
+     const type=fields.applicationType,key=type==='payment'?'EF_PAYMENT':'EF_INVOICE';
+     browser=await chromium.launch({channel:'msedge',headless:false});
+     const context=await browser.newContext({viewport:null});context.setDefaultTimeout(7000);
+     context.on('page',p=>p.on('dialog',d=>d.dismiss()));
+     const opened=await loginAndOpen(context,{type,username:process.env[key+'_USER'],password:process.env[key+'_PASSWORD']});
+     await recheck();
+     const map=config.formMappings?.[type]||liveMappings[type];
+     const result=await fillDemo(opened.frame,type,350,fields,{completeDetails:!!map?.details});
+     result.completion={verified:false};
+     try{
+      if(type==='payment'){
+       result.completion.details=await addDetails(opened.frame,JSON.parse(fields.paymentLineItems||'[]'),fields.amount,map?.details,{beforeAction:recheck});
+       result.pending=result.pending.filter(s=>!s.startsWith('明細僅填入'));
+      }
+      const refs=task.payload.attachments||[];
+      const files=await downloadAttachments(api,refs,path.join(dir,String(task.id),'attachments'));
+      if(!files.length)throw Error('source_attachments_missing');
+      if(!map?.attachments)throw Error('attachment_locator_required');
+      if(map.attachments.reader==='ef-popup'){
+       result.completion.attachments=await uploadEfAttachments(context,opened.frame,files,process.env[key+'_USER'],{beforeAction:recheck});
+      }else{
+      if(map.attachments.openButton){
+       await recheck();const opener=opened.frame.locator(map.attachments.openButton);
+       if(await opener.count()!==1)throw Error('attachment_opener_not_unique');
+       const id=await opener.getAttribute('id');if(/SendForm|SaveForm|Refresh|Add/i.test(id||''))throw Error('invalid_attachment_opener');
+       await opener.click();
+      }
+      let af=opened.frame;
+      if(map.attachments.framePath){
+       const until=Date.now()+10000;let found=[];
+       while(Date.now()<until){found=context.pages().flatMap(p=>p.frames()).filter(f=>{try{const u=new URL(f.url());return u.origin===new URL(opened.frame.url()).origin&&u.pathname===map.attachments.framePath;}catch{return false;}});if(found.length===1)break;await new Promise(r=>setTimeout(r,100));}
+       if(found.length!==1)throw Error('attachment_frame_not_unique');af=found[0];
+      }
+      result.completion.attachments=await uploadAttachments(af,files,map.attachments,{beforeAction:recheck});
+      }
+      result.pending=result.pending.map(s=>s.replace('、附件尚未驗證','尚未驗證'));
+      // Field, lookup and required-evidence checks remain independent of upload success.
+      result.completion.verified=result.pending.length===0&&result.fields.every(f=>['matched_ui','preserved'].includes(f.status));
+     }catch(e){result.pending.push(e.message);result.status='partial_fill';
+      const diagnostic=await completionDiagnostic(opened.frame).catch(()=>({error:'frame_unavailable'}));
+      await fs.writeFile(path.join(dir,task.id+'-completion-diagnostic.json'),JSON.stringify(diagnostic,null,2));
+     }
+     await opened.page.screenshot({path:path.join(dir,task.id+'-filled.png'),fullPage:true}).catch(()=>{});
+     return result;
+    });
+    console.log(`任務 ${task.id}：${outcome?.state||'needs_attention'}；未儲存、未送出。`);
+    // Hold this browser until the operator closes it; do not overwrite an unsaved form with the next task.
+    if(browser?.isConnected()){console.log('請查看EF畫面。測試期間不要送出；關閉該Edge視窗後自動處理下一件。');await new Promise(r=>browser.once('disconnected',r));}
+   }else await new Promise(r=>setTimeout(r,config.pollMs||15000));
+  }catch(e){console.error('取件暫停：'+e.message);await new Promise(r=>setTimeout(r,30000));}
+ }}finally{await lock.close();await fs.unlink(path.join(dir,'worker.lock')).catch(()=>{});}
+}
+if(process.argv[1]&&pathToFileURL(path.resolve(process.argv[1])).href===import.meta.url)await main();

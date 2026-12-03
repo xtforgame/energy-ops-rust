@@ -1,0 +1,30 @@
+$ErrorActionPreference='Stop'
+$configPath=Join-Path $PSScriptRoot 'worker-config.json'
+if(!(Test-Path -LiteralPath $configPath)){
+ $config=@{url='http://127.0.0.1:11950/';org=1;collector=(Join-Path $env:USERPROFILE 'Desktop\EnergyOps_EF_Collector_20261201');pollMs=15000;stateDir='worker-state'}
+ $config | ConvertTo-Json | Set-Content -LiteralPath $configPath -Encoding UTF8
+}
+$config=Get-Content -LiteralPath $configPath -Raw -Encoding UTF8 | ConvertFrom-Json
+$node=Join-Path $config.collector 'runtime\node.exe'
+if(!(Test-Path -LiteralPath $node)){throw '找不到 EF 採集工具的 runtime\node.exe；請檢查 worker-config.json'}
+$old=@{}
+try{
+ foreach($kind in @('platform','payment','invoice')){
+  $file=Join-Path $PSScriptRoot ('ef-'+$kind+'.credential.xml')
+  if(!(Test-Path -LiteralPath $file)){
+   $name=switch($kind){'platform'{'admin@energy.local'} 'payment'{'JVSS02'} 'invoice'{'JVSS01'}}
+   Get-Credential -UserName $name -Message "首次設定 $kind 帳密（只保存在這台電腦、目前Windows帳號）" | Export-Clixml -LiteralPath $file
+  }
+  $cred=Import-Clixml -LiteralPath $file
+  foreach($suffix in @('USER','PASSWORD')){
+   $key='EF_'+$kind.ToUpper()+'_'+$suffix
+   $old[$key]=[Environment]::GetEnvironmentVariable($key,'Process')
+   $value=if($suffix -eq 'USER'){$cred.UserName}else{$cred.GetNetworkCredential().Password}
+   [Environment]::SetEnvironmentVariable($key,$value,'Process')
+  }
+ }
+ & $node (Join-Path $PSScriptRoot 'task-worker.mjs')
+}finally{
+ foreach($key in $old.Keys){[Environment]::SetEnvironmentVariable($key,$old[$key],'Process')}
+ $cred=$null;$value=$null
+}

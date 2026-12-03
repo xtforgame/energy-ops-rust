@@ -1,0 +1,14 @@
+{
+  "demo": true,
+  "fields": {
+    "companyCode": "",
+    "applicationDate": "",
+    "department": "",
+    "applicant": "",
+    "counterpartyName": "示範收款對象",
+    "amount": "100",
+    "summary": "【示範勿送出】台南白河吳安南雞舍電費開票測試；金額100元為固定示範資料，非正式請款。",
+    "expectedReceiptDate": "2026/12/10",
+    "counterpartyTaxId": ""
+  }
+}

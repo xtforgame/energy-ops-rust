@@ -1,0 +1,7 @@
+diagnostics-demo/
+ef-*.credential.xml
+diagnostics-unified/
+backup-before-*/
+stage-*/
+worker-config.json
+worker-state/

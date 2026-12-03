@@ -124,6 +124,9 @@ async fn mark_subject_approved(tx: &mut Tx<'_>, ctx: &Ctx, exec: &ExecutionRow) 
         sqlx::query("UPDATE tbl_energy_bill SET review_status='reviewed' WHERE id=$1 AND organization_id=$2")
             .bind(id).bind(exec.organization_id).execute(&mut **tx).await?;
     }
+    if exec.subject_type == "energyBill" {
+        crate::ingest::ef_tasks::enqueue_bill(tx,ctx,id).await?;
+    }
     Ok(())
 }
 
