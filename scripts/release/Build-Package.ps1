@@ -11,6 +11,9 @@ Copy-Item -LiteralPath (Join-Path $repo 'web\dist') -Destination (Join-Path $tar
 $worker=Join-Path $target 'ef-worker';New-Item -ItemType Directory -Path $worker|Out-Null
 $names=@('task-worker.mjs','session.mjs','unified-demo.mjs','csv-fields.mjs','form-completion.mjs','ef-live-completion.mjs','rental-csv.generated.mjs','rent-calculation-document.mjs','Start-Worker.ps1','Start-Worker.cmd','Recover-Worker.ps1','Start-EF.ps1','Start-EF.cmd','Install-Worker.ps1')
 foreach($name in $names){Copy-Item -LiteralPath (Join-Path $repo ('scripts\ef-automation\'+$name)) -Destination (Join-Path $worker $name)}
+$intake=Join-Path $target 'mail-intake';New-Item -ItemType Directory -Path $intake|Out-Null
+foreach($name in @('ingest-folder.mjs','form-fields.generated.mjs')){Copy-Item -LiteralPath (Join-Path $repo ('scripts\mail-intake\'+$name)) -Destination (Join-Path $intake $name)}
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Update-Intake.ps1') -Destination $target
 Copy-Item -LiteralPath (Join-Path $repo 'docs\2026-12-03-交付部署與驗證.md') -Destination (Join-Path $target '部署與驗證說明.md')
 # Windows PowerShell 5.1 reads UTF-8 without BOM as a legacy code page.
 Get-ChildItem $target -Filter '*.ps1' -File -Recurse|ForEach-Object {[IO.File]::WriteAllText($_.FullName,[IO.File]::ReadAllText($_.FullName),[Text.UTF8Encoding]::new($true))}

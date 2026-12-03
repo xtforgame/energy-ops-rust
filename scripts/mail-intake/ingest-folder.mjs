@@ -3,7 +3,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { createHash } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
-import {paymentFormHtml,rentApplicationHtml,rentPreviewFields,rentCalculationDescription,rentDocumentChecklistHtml} from './form-fields.generated.mjs';
+import {applicationFieldRows,paymentFormHtml,rentApplicationHtml,rentPreviewFields,rentCalculationDescription,rentDocumentChecklistHtml} from './form-fields.generated.mjs';
 
 const escape = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -20,7 +20,7 @@ async function files(root) {
 }
 export function readableForm(application) {
   const main=paymentFormHtml(application);
-  return `<!doctype html><html lang="zh-Hant"><meta charset="utf-8"><title>EasyFlow 待審申請表</title><style>body{font:16px "Microsoft JhengHei",sans-serif;max-width:960px;margin:32px auto;color:#302440}h1{color:#654389}table{width:100%;border-collapse:collapse}th,td{padding:10px;border:1px solid #ddd;text-align:left}.pending{background:#fff4ce}</style><h1>EasyFlow ${application.applicationType==='invoice'?'開立發票':application.applicationType==='payment'?'付款':'類型待確認'}申請表</h1><p>待人工審核・尚未送出 EasyFlow。黃色為待補資料。</p>${main}<table>${application.fields.map(f=>`<tr class="${f.value===null?'pending':''}"><th>${escape(f.label)}</th><td>${escape(f.value??'待補資料')}</td></tr>`).join('')}</table><h2>來源附件</h2><ul>${application.attachments.map(a=>`<li>${escape(a.originalFilename)}</li>`).join('')}</ul><h2>待確認</h2><ul>${application.pending.map(p=>`<li>${escape(p.message)}</li>`).join('')}</ul></html>`;
+  return `<!doctype html><html lang="zh-Hant"><meta charset="utf-8"><title>EasyFlow 待審申請表</title><style>body{font:16px "Microsoft JhengHei",sans-serif;max-width:960px;margin:32px auto;color:#302440}h1{color:#654389}table{width:100%;border-collapse:collapse}th,td{padding:10px;border:1px solid #ddd;text-align:left}.pending{background:#fff4ce}</style><h1>EasyFlow ${application.applicationType==='invoice'?'開立發票':application.applicationType==='payment'?'付款':'類型待確認'}申請表</h1><p>待人工審核・尚未送出 EasyFlow。黃色為待補資料。</p>${main}<table>${applicationFieldRows(application)}</table><h2>來源附件</h2><ul>${application.attachments.map(a=>`<li>${escape(a.originalFilename)}</li>`).join('')}</ul><h2>待確認</h2><ul>${application.pending.map(p=>`<li>${escape(p.message)}</li>`).join('')}</ul></html>`;
 }
 
 export function readableRent(r){

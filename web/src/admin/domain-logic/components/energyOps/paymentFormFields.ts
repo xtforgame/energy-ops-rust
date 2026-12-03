@@ -1,6 +1,13 @@
 export const paymentFormSections=[['companyName','公司名稱（負責付款公司）'],['contractOption','有無合約'],['summary','申請摘要'],['counterpartyName','付款對象'],['paymentMethod','付款方式'],['paymentTerms','付款條件'],['voucherStatus','憑證單據']] as const;
 type PaymentData={applicationType:string;fields:{key:string;value:string|null}[];paymentLineItems?:{description:string;amount:string;currency?:string}[];lineItems?:{description:string;amount:string;currency?:string}[]};
 const esc=(v:unknown)=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]!));
+export function applicationFieldRows(data:{applicationType:string;fields:{key:string;label:string;value:string|null}[];missingHandoffFields?:string[]}):string{
+ const missing=new Set(data.missingHandoffFields??[]);
+ const primary=['companyName','companyCode','department','applicant','applicationDate','counterpartyName','counterpartyTaxId','amount','currency','summary',...(data.applicationType==='invoice'?['expectedReceiptDate']:['contractOption','paymentMethod','paymentTerms','voucherStatus'])];
+ const fields=data.fields.filter(f=>primary.includes(f.key)||missing.has(f.key)||f.value!==null&&f.value!=='');
+ fields.sort((a,b)=>(primary.includes(a.key)?primary.indexOf(a.key):100)-(primary.includes(b.key)?primary.indexOf(b.key):100));
+ return fields.map(f=>`<tr${missing.has(f.key)?' class="pending"':''}><th>${esc(f.label)}</th><td>${esc(f.value??(missing.has(f.key)?'待補資料':'未提供（不代表必填）'))}</td></tr>`).join('');
+}
 export function paymentFormHtml(data:PaymentData):string{
  if(data.applicationType!=='payment')return '';
  const val=(k:string)=>data.fields.find(f=>f.key===k)?.value;

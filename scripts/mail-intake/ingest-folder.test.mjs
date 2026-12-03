@@ -77,3 +77,8 @@ test('mail receipts gate uploads, verify content and preserve forwarding provena
  result=await ingestFolder(c,s.fetch);assert.equal(result[0].status,'receipt_content_mismatch');
  assert.equal(s.calls.filter(([m,p])=>m==='POST'&&p.endsWith('/attachments')).length,1);
 });
+
+test('invoice preview highlights actual handoff gaps, not absent payment or inverter fields',()=>{
+ const html=readableForm({applicationType:'invoice',missingHandoffFields:['expectedReceiptDate'],fields:[{key:'amount',label:'開票金額',value:'0'},{key:'paymentMethod',label:'付款方式',value:null},{key:'baseEnergyFee',label:'基本電費',value:null},{key:'expectedReceiptDate',label:'預計收款日',value:null}],attachments:[],pending:[]});
+ assert.ok(!html.includes('付款方式'));assert.ok(!html.includes('基本電費'));assert.match(html,/<tr class="pending"><th>預計收款日/);assert.match(html,/<th>開票金額<\/th><td>0<\/td>/);
+});
