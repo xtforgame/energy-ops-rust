@@ -188,6 +188,7 @@ pub async fn station_application(core:Core,user:CurrentUser,path:web::Path<(i64,
         .bind(org).bind(station_id).fetch_all(&mut *tx).await?;
 
     let mut not_payable=Vec::new();
+    let mut unresolved=Vec::new();
     let mut periods:BTreeMap<(String,String),Vec<ApplicationEntryInput>>=BTreeMap::new();
     for c in &contracts {
         if c.rent_calc_code.as_deref()==Some("R-0") {
@@ -198,7 +199,7 @@ pub async fn station_application(core:Core,user:CurrentUser,path:web::Path<(i64,
             "SELECT lo.name,lo.tax_id FROM mn_energy_contract_landowner cl JOIN tbl_energy_landowner lo ON lo.id=cl.landowner_id
                WHERE cl.contract_id=$1 AND cl.deleted_at IS NULL ORDER BY cl.id")
             .bind(c.id).fetch_all(&mut *tx).await?;
-        if landowners.is_empty() {continue;}
+        if landowners.is_empty() {unresolved.push(json!({"contractId":c.id,"contractNo":c.contract_no,"reason":"缺少合約地主資料"}));continue;}
         let data:Value=sqlx::query_scalar("SELECT data FROM tbl_energy_contract WHERE id=$1").bind(c.id).fetch_one(&mut *tx).await?;
         let drafts=data["rentPaymentDrafts"].as_object().cloned().unwrap_or_default();
         for (period_start,draft) in drafts {
@@ -206,7 +207,7 @@ pub async fn station_application(core:Core,user:CurrentUser,path:web::Path<(i64,
             let (p,result)=match compute(&mut tx,org,c.id,c,&period_start,&receipts).await {
                 Ok(v)=>v,
                 // 草稿存檔後合約效期或單據被改掉，重算失敗；整列算待確認，不讓整支 API 掛掉。
-                Err(_)=>continue,
+                Err(_)=>{unresolved.push(json!({"contractId":c.id,"contractNo":c.contract_no,"periodStart":period_start,"reason":"既有付款草稿無法依目前合約重算，請檢查效期與來源單據"}));continue},
             };
             let period_end=result["periodEnd"].as_str().unwrap_or_default().to_string();
             let issues_empty=result["issues"].as_array().map(|a|a.is_empty()).unwrap_or(false);
@@ -223,5 +224,5 @@ pub async fn station_application(core:Core,user:CurrentUser,path:web::Path<(i64,
     }
     let applications:Vec<Value>=periods.into_iter().map(|((ps,pe),entries)|
         rent_cycle::application(&station_name,&company_code,&company_name,&ps,&pe,&entries)).collect();
-    Ok(HttpResponse::Ok().json(json!({"applications":applications,"notPayable":not_payable})))
+    Ok(HttpResponse::Ok().json(json!({"applications":applications,"notPayable":not_payable,"unresolved":unresolved})))
 }

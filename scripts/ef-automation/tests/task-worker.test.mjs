@@ -25,3 +25,14 @@ test('preflight reads own platform only; missing API stops without claim or brow
  api.fetch=async()=>({ok:true,status:200,json:async()=>({items:[]})});await api.preflight();
  api.fetch=async()=>({ok:true,status:200,json:async()=>({wrong:[]})});await assert.rejects(api.preflight(),/格式/);
 });
+
+test('explicit new attempt can retry without erasing prior local records',async()=>{
+ const dir=await fs.mkdtemp(path.join(os.tmpdir(),'ef-attempt-'));let count=0;
+ const api={update:async()=>{}};const fill=async()=>{count++;return {status:'partial_fill'};};
+ try{
+  await processTask(api,{id:7,attempt:1,payload},dir,fill);
+  await processTask(api,{id:7,attempt:1,payload},dir,fill);
+  await processTask(api,{id:7,attempt:2,payload},dir,fill);
+  assert.equal(count,2);assert.ok((await fs.readdir(dir)).length>=2);
+ }finally{await fs.rm(dir,{recursive:true,force:true});}
+});

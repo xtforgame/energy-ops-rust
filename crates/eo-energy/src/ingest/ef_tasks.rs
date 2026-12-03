@@ -52,7 +52,7 @@ async fn context(core:&web::Data<CoreRef>,u:&CurrentUser,org:i64,m:&RequestMeta)
 }
 pub async fn list(core:web::Data<CoreRef>,u:CurrentUser,m:RequestMeta,org:web::Path<i64>)->ApiResult<HttpResponse>{
     let ctx=context(&core,&u,org.into_inner(),&m).await?;
-    let rows:Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_object('id',id,'subject',subject_key,'state',state,'result',result,'updatedAt',updated_at) FROM tbl_energy_ef_task WHERE organization_id=$1 ORDER BY id DESC LIMIT 200")
+    let rows:Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_object('id',id,'subject',subject_key,'state',state,'result',result,'updatedAt',updated_at,'attempt',attempt,'history',history,'kind',payload->>'kind','billId',payload->'billId','stationId',COALESCE(payload->'stationId',payload->'rental'->'stationId'),'stationName',COALESCE(payload->'stationName',payload->'rental'->'stationName')) FROM tbl_energy_ef_task WHERE organization_id=$1 ORDER BY CASE WHEN state='needs_attention' THEN 0 WHEN state IN ('queued','claimed','awaiting_manual_submit') THEN 1 ELSE 2 END,id DESC LIMIT 200")
         .bind(ctx.org_id()).fetch_all(&core.pool).await?;
     Ok(HttpResponse::Ok().json(json!({"items":rows})))
 }
@@ -64,9 +64,9 @@ pub async fn claim(core:web::Data<CoreRef>,u:CurrentUser,m:RequestMeta,org:web::
     sqlx::query("UPDATE tbl_energy_ef_task SET state='needs_attention',result='{\"reason\":\"worker_interrupted\",\"submitted\":false}',updated_at=clock_timestamp() WHERE organization_id=$1 AND state='claimed' AND updated_at < clock_timestamp()-interval '10 minutes'")
         .bind(ctx.org_id()).execute(&mut *tx).await?;
     for _ in 0..50 {
-        let row:Option<(i64,Value)>=sqlx::query_as("SELECT id,payload FROM tbl_energy_ef_task q WHERE organization_id=$1 AND state='queued' AND NOT EXISTS (SELECT 1 FROM tbl_energy_ef_task old WHERE old.organization_id=q.organization_id AND old.subject_key=q.subject_key AND old.id<>q.id AND old.state IN ('claimed','awaiting_manual_submit','needs_attention')) ORDER BY id FOR UPDATE SKIP LOCKED LIMIT 1")
+        let row:Option<(i64,Value,i32)>=sqlx::query_as("SELECT id,payload,attempt FROM tbl_energy_ef_task q WHERE organization_id=$1 AND state='queued' AND NOT EXISTS (SELECT 1 FROM tbl_energy_ef_task old WHERE old.organization_id=q.organization_id AND old.subject_key=q.subject_key AND old.id<>q.id AND old.state IN ('claimed','awaiting_manual_submit','needs_attention')) ORDER BY id FOR UPDATE SKIP LOCKED LIMIT 1")
             .bind(ctx.org_id()).fetch_optional(&mut *tx).await?;
-        let Some((id,p))=row else{tx.commit().await?;return Ok(HttpResponse::Ok().json(json!({"task":null})))};
+        let Some((id,p,attempt))=row else{tx.commit().await?;return Ok(HttpResponse::Ok().json(json!({"task":null})))};
         sqlx::query("SAVEPOINT ef_source_check").execute(&mut *tx).await?;
         let valid=match current(&mut tx,&ctx,&p).await {
             Ok(v)=>v,
@@ -84,14 +84,39 @@ pub async fn claim(core:web::Data<CoreRef>,u:CurrentUser,m:RequestMeta,org:web::
         sqlx::query("UPDATE tbl_energy_ef_task SET state='claimed',worker=$2,claim_token=$3,claimed_at=clock_timestamp(),updated_at=clock_timestamp() WHERE id=$1")
             .bind(id).bind(worker).bind(&token).execute(&mut *tx).await?;
         tx.commit().await?;
-        return Ok(HttpResponse::Ok().json(json!({"task":{"id":id,"token":token,"payload":p}})))
+        return Ok(HttpResponse::Ok().json(json!({"task":{"id":id,"attempt":attempt,"token":token,"payload":p}})))
     }
     tx.commit().await?;Ok(HttpResponse::Ok().json(json!({"task":null})))
+}
+
+/// Human resolution is separate from the worker token API; never asserts EF submission/payment.
+pub async fn resolve(core:web::Data<CoreRef>,u:CurrentUser,m:RequestMeta,path:web::Path<(i64,i64)>,body:web::Json<Value>)->ApiResult<HttpResponse>{
+ let(org,id)=path.into_inner();let ctx=context(&core,&u,org,&m).await?;
+ let action=body["action"].as_str().filter(|s|["retry","close","cancel"].contains(s)).ok_or_else(||err(400,"invalid_resolution"))?;
+ let reason=body["reason"].as_str().map(str::trim).filter(|s|!s.is_empty()&&s.len()<=2000).ok_or_else(||err(400,"resolution_reason_required"))?;
+ if body["oldFormClosed"]!=true{return Err(err(400,"confirm_previous_form_closed"))}
+ let mut tx=core.pool.begin().await?;
+ let row:Option<(String,i32,Value,Option<Value>)>=sqlx::query_as("SELECT state,attempt,payload,result FROM tbl_energy_ef_task WHERE id=$1 AND organization_id=$2 FOR UPDATE").bind(id).bind(org).fetch_optional(&mut *tx).await?;
+ let(state,attempt,p,result)=row.ok_or_else(||err(404,"task_not_found"))?;
+ if body["attempt"]!=attempt||body["expectedState"]!=state{return Err(err(409,"task_changed_refresh"))}
+ if !["needs_attention","awaiting_manual_submit","queued"].contains(&state.as_str()){return Err(err(409,"task_not_resolvable"))}
+ if action=="retry" && state!="needs_attention"{return Err(err(409,"retry_only_failed_task"))}
+ if action=="close" && state!="awaiting_manual_submit"{return Err(err(409,"close_only_prepared_task"))}
+ if action=="retry"&&!current(&mut tx,&ctx,&p).await?{return Err(err(409,"task_source_changed_cancel_old"))}
+ let next=match action{"retry"=>"queued","close"=>"closed",_=>"cancelled"};
+ let history=json!([{"action":action,"reason":reason,"actorId":ctx.user_id(),"at":ctx.now(),"attempt":attempt,"from":state,"to":next,"result":result,"oldFormClosed":true,"submitted":false}]);
+ sqlx::query("UPDATE tbl_energy_ef_task SET state=$2,attempt=attempt+$3,history=history||$4,claim_token=NULL,worker=NULL,claimed_at=NULL,result=NULL,updated_at=clock_timestamp() WHERE id=$1").bind(id).bind(next).bind(if action=="retry"{1i32}else{0}).bind(history).execute(&mut *tx).await?;
+ tx.commit().await?;Ok(HttpResponse::Ok().json(json!({"state":next,"submitted":false})))
 }
 pub async fn update(core:web::Data<CoreRef>,u:CurrentUser,m:RequestMeta,path:web::Path<(i64,i64)>,body:web::Json<Value>)->ApiResult<HttpResponse>{
     let(org,id)=path.into_inner();let ctx=context(&core,&u,org,&m).await?;
     let state=body["state"].as_str().filter(|s|["claimed","awaiting_manual_submit","needs_attention"].contains(s)).ok_or_else(||err(400,"invalid_task_state"))?;
     if body["submitted"]!=false || body["saved"]!=false {return Err(err(400,"only_preview_allowed"))}
+    if state=="awaiting_manual_submit" {
+        let r=&body["result"];
+        let checked=r["fields"].as_array().is_some_and(|rows|!rows.is_empty()&&rows.iter().all(|f|matches!(f["status"].as_str(),Some("matched_ui"|"preserved"))));
+        if r["status"]!="ui_filled_business_unverified"||r["completion"]["verified"]!=true||!r["pending"].as_array().is_some_and(|a|a.is_empty())||!checked{return Err(err(422,"task_completion_evidence_required"))}
+    }
     let token=body["token"].as_str().ok_or_else(||err(400,"claim_token_required"))?;
     let mut tx=core.pool.begin().await?;
     let p:Option<Value>=sqlx::query_scalar("SELECT payload FROM tbl_energy_ef_task WHERE id=$1 AND organization_id=$2 AND claim_token=$3 AND state='claimed' FOR UPDATE")

@@ -1,0 +1,30 @@
+import {cleanup,fireEvent,render,screen,waitFor} from '@testing-library/react';
+import {afterEach,expect,it,vi} from 'vitest';
+import EfTasksPage from './EfTasksPage';
+import {energyHttp} from '@/api/energy';
+vi.mock('@/api/energy',()=>({energyBase:()=>'/energy',energyHttp:{get:vi.fn(),post:vi.fn()}}));
+vi.mock('@/platform/selection/store',()=>({useSelection:()=>({organizationId:1})}));
+vi.mock('react-admin',()=>({useNotify:()=>notify}));
+vi.mock('./shared',()=>({EnergyPageFrame:({children}:any)=>children}));
+const notify=vi.fn();
+afterEach(()=>{cleanup();vi.clearAllMocks();});
+it('requires reason and closed-form confirmation, sends exact attempt/state, and reloads',async()=>{
+ vi.mocked(energyHttp.get).mockResolvedValue({data:{items:[{id:7,subject:'bill:9',stationName:'麻豆',state:'needs_attention',attempt:2,updatedAt:'2026-12-03',result:{pending:['附件未完成']}}]}} as any);
+ vi.mocked(energyHttp.post).mockResolvedValue({data:{}} as any);
+ render(<EfTasksPage/>);
+ fireEvent.click(await screen.findByRole('button',{name:'確認後重試'}));
+ expect(screen.getByRole('button',{name:/^確認$/})).toBeDisabled();
+ fireEvent.change(screen.getByLabelText('處理原因'),{target:{value:'確認未送出，已關閉舊表單'}});
+ expect(screen.getByRole('button',{name:/^確認$/})).toBeDisabled();
+ fireEvent.click(screen.getByRole('checkbox'));
+ fireEvent.click(screen.getByRole('button',{name:/^確認$/}));
+ await waitFor(()=>expect(energyHttp.post).toHaveBeenCalledWith('/energy/ef-tasks/7/resolve',{action:'retry',attempt:2,expectedState:'needs_attention',reason:'確認未送出，已關閉舊表單',oldFormClosed:true}));
+ await waitFor(()=>expect(energyHttp.get).toHaveBeenCalledTimes(2));
+});
+it('does not offer a retry while a worker owns the task',async()=>{
+ vi.mocked(energyHttp.get).mockResolvedValue({data:{items:[{id:8,subject:'bill:10',state:'claimed',attempt:1,updatedAt:'2026-12-03'}]}} as any);
+ render(<EfTasksPage/>);
+ await screen.findByText(/正在填寫/);
+ expect(screen.queryByRole('button',{name:'確認後重試'})).toBeNull();
+ expect(screen.queryByRole('button',{name:'取消任務'})).toBeNull();
+});

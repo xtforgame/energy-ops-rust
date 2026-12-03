@@ -1178,6 +1178,7 @@ const customEnglishMessages: TranslationMessages = {
         energyCalendarConsole: { name: 'Calendar' },
         energyReminderConsole: { name: 'Reminder settings' },
         energyNotificationConsole: { name: 'Notifications' },
+        energyEfTasksConsole: { name: 'EasyFlow handoff' },
         energyAuditConsole: { name: 'Audit trail' },
         usage: { name: 'Usage' },
         integrations: { name: 'Integration |||| Integrations' },

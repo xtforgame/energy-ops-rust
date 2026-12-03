@@ -8,6 +8,7 @@ import {loginAndOpen} from './session.mjs';
 import {fillDemo} from './unified-demo.mjs';
 import {addDetails,downloadAttachments,uploadAttachments} from './form-completion.mjs';
 import {liveMappings,uploadEfAttachments,completionDiagnostic} from './ef-live-completion.mjs';
+import {generateCalculationDocument} from './rent-calculation-document.mjs';
 
 export function taskFields(p){
  if(p.kind==='rent'){
@@ -44,7 +45,10 @@ export class Platform {
 }
 // Persist before any browser interaction. Interrupted jobs never automatically refill.
 export async function processTask(api,task,dir,fill){
- const file=path.join(dir,`${task.id}.json`);
+ const attempt=task.attempt??1;
+ if(!Number.isSafeInteger(task.id)||task.id<1||!Number.isSafeInteger(attempt)||attempt<1)throw Error('invalid_task_attempt');
+ // First attempt preserves compatibility with existing records. Only server-authorized retries get new files.
+ const file=path.join(dir,attempt===1?`${task.id}.json`:`${task.id}-attempt-${attempt}.json`);
  await fs.mkdir(dir,{recursive:true});
  try{await fs.writeFile(file,JSON.stringify({id:task.id,state:'started'}),{flag:'wx'});}catch(e){if(e.code==='EEXIST'){await api.update(task,'needs_attention',{status:'local_previous_attempt',pending:['已有執行紀錄，請核對EF畫面；不自動重填']});return;}throw e;}
  let timer;
@@ -75,6 +79,8 @@ async function main(){
   try{
    const {task}=await api.claim(worker);
    if(task){let browser;
+    const attemptDir=path.join(dir,`${task.id}-attempt-${task.attempt??1}`);
+    await fs.mkdir(attemptDir,{recursive:true});
     const outcome=await processTask(api,task,dir,async(fields,recheck)=>{
      const type=fields.applicationType,key=type==='payment'?'EF_PAYMENT':'EF_INVOICE';
      browser=await chromium.launch({channel:'msedge',headless:false});
@@ -91,8 +97,15 @@ async function main(){
        result.pending=result.pending.filter(s=>!s.startsWith('明細僅填入'));
       }
       const refs=task.payload.attachments||[];
-      const files=await downloadAttachments(api,refs,path.join(dir,String(task.id),'attachments'));
+      const files=await downloadAttachments(api,refs,path.join(attemptDir,'attachments'));
       if(!files.length)throw Error('source_attachments_missing');
+      if(task.payload.kind==='rent'){
+       await recheck();
+       files.push(await generateCalculationDocument(chromium,task,fields,path.join(attemptDir,'generated')));
+       result.completion.calculationDocument={name:files.at(-1).name,hash:files.at(-1).hash};
+       const rent=task.payload.rental;
+       if(!(rent.leaseEvidence?.attachmentIds?.length))result.pending.push('缺少已關聯的合約租金頁面附件');
+      }
       if(!map?.attachments)throw Error('attachment_locator_required');
       if(map.attachments.reader==='ef-popup'){
        result.completion.attachments=await uploadEfAttachments(context,opened.frame,files,process.env[key+'_USER'],{beforeAction:recheck});
@@ -111,14 +124,14 @@ async function main(){
       }
       result.completion.attachments=await uploadAttachments(af,files,map.attachments,{beforeAction:recheck});
       }
-      result.pending=result.pending.map(s=>s.replace('、附件尚未驗證','尚未驗證'));
+      result.pending=result.pending.filter(s=>s!=='附件尚未驗證').map(s=>s.replace('、附件尚未驗證','尚未驗證'));
       // Field, lookup and required-evidence checks remain independent of upload success.
       result.completion.verified=result.pending.length===0&&result.fields.every(f=>['matched_ui','preserved'].includes(f.status));
      }catch(e){result.pending.push(e.message);result.status='partial_fill';
       const diagnostic=await completionDiagnostic(opened.frame).catch(()=>({error:'frame_unavailable'}));
-      await fs.writeFile(path.join(dir,task.id+'-completion-diagnostic.json'),JSON.stringify(diagnostic,null,2));
+      await fs.writeFile(path.join(attemptDir,'completion-diagnostic.json'),JSON.stringify(diagnostic,null,2));
      }
-     await opened.page.screenshot({path:path.join(dir,task.id+'-filled.png'),fullPage:true}).catch(()=>{});
+     await opened.page.screenshot({path:path.join(attemptDir,'filled.png'),fullPage:true}).catch(()=>{});
      return result;
     });
     console.log(`任務 ${task.id}：${outcome?.state||'needs_attention'}；未儲存、未送出。`);

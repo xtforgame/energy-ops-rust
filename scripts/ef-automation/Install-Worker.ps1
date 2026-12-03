@@ -4,7 +4,7 @@ if($candidates.Count -ne 1){throw '找不到唯一的原EF工具。請將 ef-wor
 $target=$candidates[0]
 $backup=Join-Path $target ('backup-before-auto-tasks-'+(Get-Date -Format 'yyyyMMdd-HHmmss'))
 New-Item -ItemType Directory -Path $backup|Out-Null
-$names=@('task-worker.mjs','session.mjs','unified-demo.mjs','csv-fields.mjs','form-completion.mjs','ef-live-completion.mjs','rental-csv.generated.mjs','Start-Worker.ps1','Start-Worker.cmd','Recover-Worker.ps1')
+$names=@('task-worker.mjs','session.mjs','unified-demo.mjs','csv-fields.mjs','form-completion.mjs','ef-live-completion.mjs','rental-csv.generated.mjs','rent-calculation-document.mjs','Start-Worker.ps1','Start-Worker.cmd','Recover-Worker.ps1')
 foreach($name in $names){
  $dest=Join-Path $target $name
  if(Test-Path -LiteralPath $dest){Copy-Item -LiteralPath $dest -Destination (Join-Path $backup $name)}

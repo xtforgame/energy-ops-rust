@@ -858,7 +858,7 @@ async fn overview_pages() {
 /// S1：不帶電號／地主建案場，沒有電號案場建工作流綁定回 409。
 /// S2：合約掛多位地主，依任一位地主篩都找得到，拿掉一位不影響另一位與案場。
 /// S3：一次建案場、地主（一舊一新）、合約（`/onboard`），分配照填的比例逐筆寫。
-/// S4：候選清單裡沒合約的案場灰掉標字（`hasContract: false`）、直接送出也 409；
+/// S4：候選清單保留租約狀態，但沒有租約不阻擋電費單案場配對；
 /// 繫結成功寫電號表、補主電號；下一期同電號 ingest 自動對到，不進待指認。
 #[actix_web::test]
 async fn masters_independent_unknown_meter() {
@@ -939,7 +939,7 @@ async fn masters_independent_unknown_meter() {
     let allocs = expect_status!(app.get(&owner, &format!("{base}/stations/{s3_id}/allocations")).await, 200);
     assert_eq!(allocs["items"].as_array().unwrap().len(), 2, "{allocs}");
 
-    // ── S4：陌生電號繫結，候選灰掉沒合約的案場、直接送出 409；成功後寫電號表、下一期自動對到 ──
+    // S4：租約與電費分離；有無合約皆可配對，下一期沿用電號表。
     let no_contract_station = app.station(org, lo1, "99-s4-nc-0001", "S4 沒合約案場").await;
     let bill1 = app.bill(org, None, "2026-06-01", "2026-06-30", Some("1000"), None).await;
     app.exec_sql(&format!("UPDATE tbl_energy_bill SET customer_number_raw = '99-3217-2001' WHERE id = {bill1}")).await;
@@ -951,8 +951,11 @@ async fn masters_independent_unknown_meter() {
     let s3c = items.iter().find(|c| c["id"] == s3_id).unwrap();
     assert_eq!(s3c["hasContract"], true, "{s3c}");
 
-    let blocked = expect_status!(app.post(&owner, &format!("{base}/bills/{bill1}/match"), json!({ "stationId": no_contract_station })).await, 409);
-    assert_eq!(blocked["code"], "station_has_no_contract");
+    let no_contract_bill = app.bill(org, None, "2026-06-01", "2026-06-30", Some("1000"), None).await;
+    app.exec_sql(&format!("UPDATE tbl_energy_bill SET customer_number_raw = '99-no-contract-2001' WHERE id = {no_contract_bill}")).await;
+    let without_lease = expect_status!(app.post(&owner, &format!("{base}/bills/{no_contract_bill}/match"), json!({ "stationId": no_contract_station })).await, 200);
+    assert_eq!(without_lease["stationId"], no_contract_station);
+    assert_eq!(without_lease["reviewStatus"], "pendingReview");
 
     let matched = expect_status!(app.post(&owner, &format!("{base}/bills/{bill1}/match"), json!({ "stationId": s3_id })).await, 200);
     assert_eq!(matched["reviewStatus"], "pendingReview", "{matched}");

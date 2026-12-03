@@ -13,11 +13,12 @@ export default function RentApplication({base,stationId}:{base:string;stationId:
   const [open,setOpen]=React.useState(false),[busy,setBusy]=React.useState(false),[error,setError]=React.useState('');
   const [applications,setApplications]=React.useState<Application[]>([]);
   const [notPayable,setNotPayable]=React.useState<NotPayable[]>([]);
+  const [unresolved,setUnresolved]=React.useState<{contractId:number;contractNo:string;periodStart?:string;reason:string}[]>([]);
   const load=async()=>{
-    setOpen(true);setBusy(true);setError('');
+    setOpen(true);setBusy(true);setError('');setApplications([]);setNotPayable([]);setUnresolved([]);
     try {
       const d=(await energyHttp.get(`${base}/stations/${stationId}/rent-application`)).data;
-      setApplications(d.applications??[]);setNotPayable(d.notPayable??[]);
+      setApplications(d.applications??[]);setNotPayable(d.notPayable??[]);setUnresolved(d.unresolved??[]);
     } catch { setError('無法取得租金付款申請，請確認權限或稍後重試。'); } finally { setBusy(false); }
   };
   return <>
@@ -34,7 +35,8 @@ export default function RentApplication({base,stationId}:{base:string;stationId:
               {notPayable.map(c=><Typography key={c.contractId} variant="body2">{c.contractNo}：R-0 業主自建案，不需付款，不產出租金計算表與付款申請</Typography>)}
             </Paper>
           )}
-          {!busy&&!applications.length&&<Typography data-testid="rent-application-none">本案場沒有要付的租金</Typography>}
+          {unresolved.map((r,i)=><Alert severity="warning" key={i}>{r.contractNo} {r.periodStart}：{r.reason}；未計入下方合計。</Alert>)}
+          {!busy&&!error&&!applications.length&&!unresolved.length&&<Typography data-testid="rent-application-none">目前沒有已建立的租金付款草稿；不代表本案場不需付租金。</Typography>}
           {applications.map((a,i)=>(
             <Paper key={i} variant="outlined" sx={{p:2.5}} data-testid="rent-application-card">
               <Typography variant="h6">EasyFlow 租金付款填寫項目</Typography>

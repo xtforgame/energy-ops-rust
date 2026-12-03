@@ -33,7 +33,11 @@ export function dataOperations(type,f){
  const methods={'現金':0,'匯款':1,'匯款(請附存摺影本)':1,'匯款（請附存摺影本）':1,'支票':2,'自動扣款':3,'預支報銷':4};
  if(Object.hasOwn(methods,f.paymentMethod))radio('付款方式','020',methods[f.paymentMethod]);else ops.push({label:'付款方式',kind:'missing'});
  if(f.paymentDate){radio('指定付款日','022',1);text('付款日期',P+base+'023_txt',date(f.paymentDate));}else if(f.applicationKind!=='rent'&&f.paymentTerms==='依公司正常請款規定')radio('付款條件','022',0);else ops.push({label:'付款日期',kind:'missing'});
- if(/^無[，,、]?\s*(後補|候補|發票後補)$/.test(f.voucherStatus||''))radio('憑證後補','027',0);else ops.push({label:'憑證內容待定位',kind:'missing'});
+ if(/^無[，,、]?\s*(後補|候補|發票後補)$/.test(f.voucherStatus||''))radio('憑證後補','027',0);
+ else if(/^有[，,、：:]?\s*/.test(f.voucherStatus||'')){
+  radio('已有憑證','027',1);
+  text('憑證內容','[data-energy-voucher="true"]',f.voucherDescription||f.voucherStatus.replace(/^有[，,、：:]?\s*/,''));
+ }else ops.push({label:'憑證內容待定位',kind:'missing'});
  let lines=[];if(f.paymentLineItems){lines=JSON.parse(f.paymentLineItems);if(!Array.isArray(lines))throw Error('Invalid line items');}
  const line=lines[0]||{description:f.summary,amount:f.amount,currency:f.currency};
  if(line.amount!=null&&line.amount!==''&&!/^\d+(\.\d+)?$/.test(String(line.amount)))throw Error('金額格式不符');
@@ -52,6 +56,15 @@ export async function locatePayee(frame){
   if(matches.length===1)matches[0].setAttribute('data-energy-payee','true');
  });
 }
+export async function locateVoucher(frame){
+ await frame.evaluate(()=>{
+  document.querySelectorAll('[data-energy-voucher]').forEach(e=>e.removeAttribute('data-energy-voucher'));
+  const radio=document.querySelector('#MasterPage_MasterPageContent_odmfa002a027_ctrolRadio1');if(!radio?.checked)return;
+  const r=radio.getBoundingClientRect();
+  const matches=[...document.querySelectorAll('input[type=text],input:not([type])')].filter(e=>{const b=e.getBoundingClientRect();return !e.readOnly&&!e.disabled&&b.width>0&&b.height>0&&b.left>=r.right&&Math.min(b.bottom,r.bottom)>Math.max(b.top,r.top);});
+  if(matches.length===1)matches[0].setAttribute('data-energy-voucher','true');
+ });
+}
 export async function checkCompany(frame,type,f){
  if(!f.companyName)return {label:'公司名稱帶出核對',status:'missing_value'};
  const selector=P+(type==='payment'?'odmfa002a':'odmfa012')+'003_txt';
@@ -61,4 +74,17 @@ export async function checkCompany(frame,type,f){
   await new Promise(r=>setTimeout(r,500));
  }
  return {label:'公司名稱帶出核對',status:'mismatch',reason:'代碼已填入，但尚未確認EF帶出預期公司名稱'};
+}
+export async function checkCounterparty(frame,type,f){
+ const expected=(f.counterpartyName||f.payee||'').trim();
+ const selector=type==='invoice'?P+'odmfa012008_txt':'[data-energy-payee="true"]';
+ if(!expected)return false;
+ const c=frame.locator(selector);
+ if(await c.count()!==1||!await c.isVisible()||await c.inputValue()!==expected)return false;
+ // Plain-text counterparties need readback, not a nonexistent registry lookup.
+ // A real query control still requires additional linkage evidence; do not assume typing selected a record.
+ return c.evaluate(e=>{
+  const scope=e.closest('table')||e.closest('tr')||e.parentElement;
+  return !!scope&&!scope.querySelector('[name="QryButton"], [id$="_btn"][name="QryButton"]');
+ });
 }

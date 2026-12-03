@@ -50,6 +50,7 @@ impl AppPlugin for IngestPlugin {
     fn configure_routes(&self, cfg: &mut RouteRegistrar<'_>, _self_arc: &Arc<dyn AppPlugin>) {
         cfg.get(&path("/ef-tasks"), web::get().to(ef_tasks::list));
         cfg.post(&path("/ef-tasks/claim"), web::post().to(ef_tasks::claim));
+        cfg.post(&path("/ef-tasks/{taskId}/resolve"), web::post().to(ef_tasks::resolve));
         cfg.post(&path("/ef-tasks/{taskId}"), web::post().to(ef_tasks::update));
         cfg.post(&path("/bills/ingest"), web::post().to(h::ingest_bill));
         cfg.get(&path("/stations/{stationId}/rent-payment"), web::get().to(rent_payment::get_station));

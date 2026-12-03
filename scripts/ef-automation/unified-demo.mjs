@@ -3,7 +3,7 @@ import path from 'node:path';
 import {pathToFileURL,fileURLToPath} from 'node:url';
 import {createInterface} from 'node:readline/promises';
 import {loginAndOpen} from './session.mjs';
-import {readFields,dataOperations,locatePayee,checkCompany} from './csv-fields.mjs';
+import {readFields,dataOperations,locatePayee,locateVoucher,checkCompany,checkCounterparty} from './csv-fields.mjs';
 const prefix='#MasterPage_MasterPageContent_';
 export function operations(type){
  const base=type==='payment'?'odmfa002a':'odmfa012';
@@ -47,6 +47,7 @@ export async function fillDemo(frame,type,wait=350,fields,{completeDetails=false
  for(const op of ops){
   if(op.kind==='missing'){report.fields.push({label:op.label,status:'missing_value'});continue;}
   if(op.label==='付款對象')await locatePayee(frame);
+  if(op.label==='憑證內容')await locateVoucher(frame);
   const c=op.semantic?frame.getByLabel(op.label,{exact:true}):frame.locator(op.selector);
   const item={label:op.label,status:'pending'};
   try{
@@ -72,6 +73,9 @@ export async function fillDemo(frame,type,wait=350,fields,{completeDetails=false
   }catch{item.status='failed';}
  }
  report.fields.push(await checkCompany(frame,type,fields));
+ if(await checkCounterparty(frame,type,fields).catch(()=>false)){
+  report.pending=report.pending.map(s=>/^(廠商|收款對象)查詢關聯、附件尚未驗證$/.test(s)?'附件尚未驗證':s);
+ }
  report.status=report.fields.every(x=>['matched_ui','preserved'].includes(x.status))?'ui_filled_business_unverified':'partial_fill';
  return report;
 }

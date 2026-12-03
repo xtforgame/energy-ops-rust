@@ -141,4 +141,8 @@ async fn payment_draft_without_bills_and_merged_rent_application_excludes_r0() {
     assert_eq!(not_payable.len(),1,"{v}");
     assert_eq!(not_payable[0]["contractNo"],"MERGE-C");
     assert!(apps[0]["entries"].as_array().unwrap().iter().all(|e|e["contractNo"]!="MERGE-C"),"{v}");
+    // A changed contract must be listed as unresolved, never silently omitted as no rent due.
+    sqlx::query("UPDATE tbl_energy_contract SET valid_to='2026-06-30' WHERE id=$1").bind(ca).execute(&app.core.pool).await.unwrap();
+    let changed=expect_status!(app.get(&admin,&app_url).await,200);
+    assert!(changed["unresolved"].as_array().unwrap().iter().any(|r|r["contractId"]==ca),"{changed}");
 }

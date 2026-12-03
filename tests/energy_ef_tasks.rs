@@ -3,6 +3,30 @@ use eo_energy::ingest::ef_tasks;
 use serde_json::json;
 
 #[actix_web::test]
+async fn task_resolution_requires_explicit_confirmation_and_preserves_attempts(){
+ let app=TestApp::new().await;let(owner,org)=app.energy_org("efresolve").await;
+ let ctx=app.ctx(&owner,org).await;
+ let bill=app.bill(org,None,"2026-10-01","2026-10-31",Some("100"),Some("20")).await;
+ sqlx::query("UPDATE tbl_energy_bill SET approval_state='approved' WHERE id=$1").bind(bill).execute(&app.core.pool).await.unwrap();
+ let mut tx=app.core.pool.begin().await.unwrap();ef_tasks::enqueue_bill(&mut tx,&ctx,bill).await.unwrap();tx.commit().await.unwrap();
+ let base=app.e(org,"/ef-tasks");let first=app.post(&owner,&format!("{base}/claim"),json!({"worker":"first"})).await.1["task"].clone();
+ let route=format!("{base}/{}",first["id"]);
+ app.post(&owner,&route,json!({"token":first["token"],"state":"needs_attention","saved":false,"submitted":false})).await;
+ let resolve=format!("{route}/resolve");
+ let body=json!({"action":"retry","attempt":1,"expectedState":"needs_attention","reason":"已確認舊表單關閉且未儲存送出","oldFormClosed":true});
+ assert_eq!(app.post(&owner,&resolve,json!({"action":"retry"})).await.0.as_u16(),400);
+ assert_eq!(app.post(&owner,&resolve,body.clone()).await.0.as_u16(),200);
+ assert_eq!(app.post(&owner,&resolve,body).await.0.as_u16(),409);
+ let second=app.post(&owner,&format!("{base}/claim"),json!({"worker":"second"})).await.1["task"].clone();
+ assert_eq!(second["id"],first["id"]);assert_eq!(second["attempt"],2);assert_ne!(second["token"],first["token"]);
+ assert_eq!(app.post(&owner,&route,json!({"token":first["token"],"state":"claimed","saved":false,"submitted":false})).await.0.as_u16(),409);
+ app.post(&owner,&route,json!({"token":second["token"],"state":"awaiting_manual_submit","saved":false,"submitted":false,"result":{"status":"ui_filled_business_unverified","completion":{"verified":true},"pending":[],"fields":[{"status":"matched_ui"}]}})).await;
+ assert_eq!(app.post(&owner,&resolve,json!({"action":"close","attempt":2,"expectedState":"awaiting_manual_submit","reason":"已核對測試畫面並關閉","oldFormClosed":true})).await.0.as_u16(),200);
+ let row=app.get(&owner,&base).await.1["items"][0].clone();assert_eq!(row["state"],"closed");assert_eq!(row["history"].as_array().unwrap().len(),2);
+ assert_eq!(app.post(&owner,&format!("{base}/claim"),json!({"worker":"third"})).await.1["task"],serde_json::Value::Null);
+}
+
+#[actix_web::test]
 async fn workflow_completion_enqueues_in_same_transaction(){
  use eo_domain::workflow_defs::minimal_bill_approval;
  use eo_energy::workflow::engine::{run::{start_execution,StartExecution},tasks::{self,ActionInput}};
@@ -43,6 +67,7 @@ async fn ef_queue_approval_idempotency_claim_and_org_isolation(){
  assert_ne!(a.1["task"].is_null(),b.1["task"].is_null());
  let update=format!("{route}/{}",claimed["id"]);
  assert_eq!(app.post(&owner,&update,json!({"token":"wrong","state":"claimed","saved":false,"submitted":false})).await.0.as_u16(),409);
- assert_eq!(app.post(&owner,&update,json!({"token":claimed["token"],"state":"awaiting_manual_submit","saved":false,"submitted":false,"result":{"status":"partial"}})).await.0.as_u16(),200);
+ assert_eq!(app.post(&owner,&update,json!({"token":claimed["token"],"state":"awaiting_manual_submit","saved":false,"submitted":false,"result":{"status":"partial"}})).await.0.as_u16(),422);
+ assert_eq!(app.post(&owner,&update,json!({"token":claimed["token"],"state":"awaiting_manual_submit","saved":false,"submitted":false,"result":{"status":"ui_filled_business_unverified","completion":{"verified":true},"pending":[],"fields":[{"status":"matched_ui"}]}})).await.0.as_u16(),200);
  assert_eq!(app.post(&owner,&format!("{route}/claim"),json!({"worker":"restart"})).await.1["task"],serde_json::Value::Null);
 }
