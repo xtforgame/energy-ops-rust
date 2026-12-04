@@ -73,31 +73,9 @@ export async function processTask(api,task,dir,fill){
  }catch(e){const result={status:'interrupted_or_failed',pending:[e.message],saved:false,submitted:false};await fs.writeFile(file,JSON.stringify({id:task.id,state:'needs_attention',result},null,2));await api.update(task,'needs_attention',result).catch(()=>{});return {state:'needs_attention',result};}
  finally{clearInterval(timer);}
 }
-async function main(){
- const root=path.dirname(fileURLToPath(import.meta.url));
- const config=JSON.parse((await fs.readFile(path.join(root,'worker-config.json'),'utf8')).replace(/^\ufeff/,''));
- const api=new Platform(config);await api.preflight();
- const dir=path.resolve(root,config.stateDir||'worker-state');await fs.mkdir(dir,{recursive:true});
- // Exclusive process lock. A crash leaves the lock for explicit recovery, never concurrent EF sessions.
- const lock=await fs.open(path.join(dir,'worker.lock'),'wx').catch(()=>{throw Error('worker_lock_exists: 確認沒有舊工具執行後，使用 Recover-Worker.ps1');});
- await lock.writeFile(String(process.pid));
- const {chromium}=await import(pathToFileURL(path.join(config.collector,'node_modules/playwright-core/index.mjs')));
- const worker=os.hostname()+':'+process.pid;
- try{while(true){
-  try{
-   const {task}=await api.claim(worker);
-   if(task){let browser;
-    const attemptDir=path.join(dir,`${task.id}-attempt-${task.attempt??1}`);
-    await fs.mkdir(attemptDir,{recursive:true});
-    const outcome=await processTask(api,task,dir,async(fields,recheck)=>{
-     const type=fields.applicationType,key=type==='payment'?'EF_PAYMENT':'EF_INVOICE';
-     browser=await chromium.launch({channel:'msedge',headless:false});
-     const context=await browser.newContext({viewport:null});context.setDefaultTimeout(7000);
-     context.on('page',p=>p.on('dialog',d=>d.dismiss()));
-     const opened=await loginAndOpen(context,{type,username:process.env[key+'_USER'],password:process.env[key+'_PASSWORD']});
-     await recheck();
-     const map=config.formMappings?.[type]||liveMappings[type];
-     const result=await fillDemo(opened.frame,type,350,fields,{completeDetails:!!map?.details});
+export async function fillApprovedTask({chromium,context,opened,fields,task,api,attemptDir,map,username,recheck,wait=350}){
+ const type=fields.applicationType;
+     const result=await fillDemo(opened.frame,type,wait,fields,{completeDetails:!!map?.details});
      result.completion={verified:false};
      try{
       if(type==='payment'){
@@ -118,7 +96,7 @@ async function main(){
       }
       if(!map?.attachments)throw Error('attachment_locator_required');
       if(map.attachments.reader==='ef-popup'){
-       result.completion.attachments=await uploadEfAttachments(context,opened.frame,files,process.env[key+'_USER'],{beforeAction:recheck});
+       result.completion.attachments=await uploadEfAttachments(context,opened.frame,files,username,{beforeAction:recheck});
       }else{
       if(map.attachments.openButton){
        await recheck();const opener=opened.frame.locator(map.attachments.openButton);
@@ -143,6 +121,32 @@ async function main(){
      }
      await opened.page.screenshot({path:path.join(attemptDir,'filled.png'),fullPage:true}).catch(()=>{});
      return result;
+}
+async function main(){
+ const root=path.dirname(fileURLToPath(import.meta.url));
+ const config=JSON.parse((await fs.readFile(path.join(root,'worker-config.json'),'utf8')).replace(/^\ufeff/,''));
+ const api=new Platform(config);await api.preflight();
+ const dir=path.resolve(root,config.stateDir||'worker-state');await fs.mkdir(dir,{recursive:true});
+ // Exclusive process lock. A crash leaves the lock for explicit recovery, never concurrent EF sessions.
+ const lock=await fs.open(path.join(dir,'worker.lock'),'wx').catch(()=>{throw Error('worker_lock_exists: 確認沒有舊工具執行後，使用 Recover-Worker.ps1');});
+ await lock.writeFile(String(process.pid));
+ const {chromium}=await import(pathToFileURL(path.join(config.collector,'node_modules/playwright-core/index.mjs')));
+ const worker=os.hostname()+':'+process.pid;
+ try{while(true){
+  try{
+   const {task}=await api.claim(worker);
+   if(task){let browser;
+    const attemptDir=path.join(dir,`${task.id}-attempt-${task.attempt??1}`);
+    await fs.mkdir(attemptDir,{recursive:true});
+    const outcome=await processTask(api,task,dir,async(fields,recheck)=>{
+     const type=fields.applicationType,key=type==='payment'?'EF_PAYMENT':'EF_INVOICE';
+     browser=await chromium.launch({channel:'msedge',headless:false});
+     const context=await browser.newContext({viewport:null});context.setDefaultTimeout(7000);
+     context.on('page',p=>p.on('dialog',d=>d.dismiss()));
+     const opened=await loginAndOpen(context,{type,username:process.env[key+'_USER'],password:process.env[key+'_PASSWORD']});
+     await recheck();
+     const map=config.formMappings?.[type]||liveMappings[type];
+     return fillApprovedTask({chromium,context,opened,fields,task,api,attemptDir,map,username:process.env[key+'_USER'],recheck});
     });
     console.log(`任務 ${task.id}：${outcome?.state||'needs_attention'}；未儲存、未送出。`);
     // Hold this browser until the operator closes it; do not overwrite an unsaved form with the next task.

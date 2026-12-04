@@ -6,7 +6,7 @@ type Case={handoff?:{state:string;reason?:string;components?:number};payee?:stri
 export default function RentalApplicationPanel({base,r,onSaved,onDirty}:{base:string;r:Case;onSaved:(r:any)=>void;onDirty:(dirty:boolean)=>void}){
  const [voucherDueDate,setVoucherDueDate]=React.useState(r.application?.voucherDueDate??'');
  const [fields,setFields]=React.useState(r.application?.fields??{}),[timing,setTiming]=React.useState(r.application?.invoiceTiming??'unknown'),[ids,setIds]=React.useState((r.application?.voucherAttachmentIds??[]).join(',')),[busy,setBusy]=React.useState(false),[error,setError]=React.useState('');
- React.useEffect(()=>{setVoucherDueDate(r.application?.voucherDueDate??'');setFields(r.application?.fields??{});setTiming(r.application?.invoiceTiming??'unknown');setIds((r.application?.voucherAttachmentIds??[]).join(','));onDirty(false);},[r]);
+ React.useEffect(()=>{setVoucherDueDate(r.application?.voucherDueDate??'');setFields(r.application?.fields??{});setTiming(r.application?.invoiceTiming??'unknown');setIds((r.application?.voucherAttachmentIds??[]).join(','));onDirty(false);},[r.application]);
  if(!r.application)return null;
  const save=async(action:'save'|'confirm')=>{setBusy(true);setError('');try{
   const voucherAttachmentIds=ids.trim()?ids.split(',').map(s=>Number(s.trim())):[];

@@ -1,0 +1,31 @@
+import {cleanup,fireEvent,render,screen,waitFor} from '@testing-library/react';
+import {afterEach,beforeEach,expect,it,vi} from 'vitest';
+import {energyHttp} from '@/api/energy';
+import RentRuleContract from './RentRuleContract';
+vi.mock('@/api/energy',()=>({energyHttp:{get:vi.fn(),post:vi.fn()}}));
+beforeEach(()=>vi.resetAllMocks());afterEach(cleanup);
+const c={id:6,contractNo:'LEASE-6',stations:[{id:70}],landowners:[{id:3,name:'地主甲'},{id:4,name:'地主乙'}],validFrom:'2026-01-01',validTo:null,paymentTerms:'次月15日前'};
+it('selects only this station contracts, explicitly selects one payee and preserves other evidence',async()=>{
+ vi.mocked(energyHttp.get).mockImplementation(async(url:any)=>({data:url.endsWith('/contracts')?[c,{...c,id:9,contractNo:'OTHER',stations:[{id:99}]}]:[{id:20,originalFilename:'租約.pdf'}]}) as any);
+ const onIds=vi.fn(),onUse=vi.fn();render(<RentRuleContract base="/api/test" stationId={70} ids={[19]} onIds={onIds} onUse={onUse}/>);
+ await waitFor(()=>expect(screen.getByLabelText('本案場合約')).not.toHaveAttribute('aria-disabled','true'));
+ fireEvent.mouseDown(screen.getByLabelText('本案場合約'));fireEvent.click(await screen.findByRole('option',{name:'LEASE-6'}));expect(screen.queryByRole('option',{name:'OTHER'})).toBeNull();
+ fireEvent.click(await screen.findByLabelText('租約.pdf'));expect(onIds).toHaveBeenCalledWith([19,20]);
+ expect(onUse).not.toHaveBeenCalled();
+ fireEvent.click(screen.getByText('帶入合約來源、效期及付款條件（僅補空白欄位）'));
+ expect(onUse).toHaveBeenCalledWith(expect.objectContaining({ruleSource:'合約 LEASE-6',paymentDeadline:'次月15日前',validFrom:'2026-01-01'}));
+ fireEvent.mouseDown(screen.getByLabelText('帶入合約收款人'));fireEvent.click(await screen.findByRole('option',{name:'地主乙'}));
+ expect(onUse).toHaveBeenLastCalledWith({payee:'地主乙',ruleSource:'合約 LEASE-6'});
+});
+it('uploads to selected contract and requires evidence selection rather than claiming complete lease',async()=>{
+ let uploaded=false;vi.mocked(energyHttp.get).mockImplementation(async(url:any)=>({data:url.endsWith('/contracts')?[c]:uploaded?[{id:21,originalFilename:'租金頁.pdf'}]:[]}) as any);
+ vi.mocked(energyHttp.post).mockImplementation(async()=>{uploaded=true;return {data:{id:21}} as any;});
+ const onIds=vi.fn();render(<RentRuleContract base="/api/test" stationId={70} ids={[]} onIds={onIds} onUse={vi.fn()}/>);
+ await waitFor(()=>expect(screen.getByLabelText('本案場合約')).not.toHaveAttribute('aria-disabled','true'));
+ fireEvent.mouseDown(screen.getByLabelText('本案場合約'));fireEvent.click(await screen.findByRole('option',{name:'LEASE-6'}));
+ await screen.findByText('此合約尚無附件，請選檔上傳。');
+ fireEvent.change(screen.getByLabelText('上傳租約檔案'),{target:{files:[new File(['pdf'],'租金頁.pdf',{type:'application/pdf'})]}});
+ expect(await screen.findByLabelText('租金頁.pdf')).toBeTruthy();
+ expect(energyHttp.post).toHaveBeenCalledWith('/api/test/contracts/6/attachments',expect.any(FormData));expect(onIds).not.toHaveBeenCalled();
+ fireEvent.click(screen.getByLabelText('租金頁.pdf'));expect(onIds).toHaveBeenCalledWith([21]);
+});

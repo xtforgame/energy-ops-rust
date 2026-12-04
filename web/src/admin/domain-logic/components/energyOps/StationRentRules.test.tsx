@@ -6,6 +6,17 @@ vi.mock('@/api/energy',()=>({energyHttp:{get:vi.fn(),post:vi.fn()}}));
 const entry={id:7,version:2,rule:{payee:'地主甲',basis:'untaxed',percent:'8',taxPercent:'5',rounding:'total',transfer:true,cycleMonths:3,cycleAnchor:'2026-01-01',validFrom:'2026-01-01',validTo:null,status:'confirmed',ruleSource:'承辦確認',leaseEvidence:{status:'missing',attachmentIds:[]}}};
 beforeEach(()=>vi.resetAllMocks());
 afterEach(cleanup);
+it('allows a complete fixed rental rule to be confirmed and retained without a fake percentage',async()=>{
+ const fixed={...entry,rule:{...entry.rule,status:'pending',calculationType:'fixed',fixedAmount:'8000',fixedUnit:'month',percent:null,taxMode:'added',rounding:'total'}};
+ vi.mocked(energyHttp.get).mockResolvedValue({data:{items:[fixed],canManage:true}} as any);
+ vi.mocked(energyHttp.post).mockResolvedValue({data:fixed} as any);
+ render(<StationRentRules base="/api/test" stationId={70}/>);
+ fireEvent.click(await screen.findByText('編輯規則 #7'));
+ fireEvent.mouseDown(screen.getByLabelText('規則確認狀態'));
+ const option=await screen.findByRole('option',{name:'已確認'});expect(option).not.toHaveAttribute('aria-disabled','true');fireEvent.click(option);
+ fireEvent.click(screen.getByText('儲存租金規則'));
+ await waitFor(()=>expect(energyHttp.post).toHaveBeenCalledWith('/api/test/stations/70/rent-rules',expect.objectContaining({status:'confirmed',calculationType:'fixed',fixedAmount:'8000',percent:null})));
+});
 describe('station recurring rental rules',()=>{
  it('preserves imported raw values and notes when editing an unsupported pending rule with missing parameters',async()=>{
   const imported={...entry,rule:{...entry.rule,status:'pending',calculationType:'pendingUnknown',payee:null,percent:null,taxPercent:null,basis:null,rounding:null,transfer:null,cycleMonths:null,cycleAnchor:null,validFrom:null,sourceRow:18,sourceProjectCode:'TEST-18',sourceValues:{BA:'每坪單價待確認',AW:12000,BC:'一年',Y:'簽約日期原文'},notes:['請保留原始備註']}};

@@ -2,11 +2,23 @@ import {cleanup,fireEvent,render,screen,waitFor} from '@testing-library/react';
 import {afterEach,expect,it,vi} from 'vitest';
 import RentalApplicationPanel from './RentalApplicationPanel';
 import {energyHttp} from '@/api/energy';
+import {useState} from 'react';
 vi.mock('@/api/energy',()=>({energyHttp:{post:vi.fn()}}));
 afterEach(()=>{cleanup();vi.clearAllMocks();});
 const fields={companyName:'付款公司甲',companyCode:'002',department:'維運部',applicant:'陳承辦',applicationDate:'2026-12-04',summary:'已核對的租金摘要',paymentMethod:'匯款',paymentDate:'2026-12-15',contractOption:'一般付款 > 有合約／簽呈',voucherStatus:'無，發票後補'};
 const rental=(due:string|null=null)=>({stationId:70,ruleId:16,periodStart:'2026-10-01',periodEnd:'2026-10-31',grossRent:'12982',payee:'地主甲',formulaSummary:'154550 × 8% ＋ 稅',application:{fields:{...fields},sourceRevision:'source-7',draftRevision:3,invoiceTiming:'later' as const,voucherAttachmentIds:[42],voucherDueDate:due,canReview:false,canConfirm:false,state:'draft'}});
 const expected=(voucherDueDate:string|null)=>({ruleId:16,periodStart:'2026-10-01',periodEnd:'2026-10-31',sourceRevision:'source-7',draftRevision:3,fields,invoiceTiming:'later',voucherDueDate,voucherAttachmentIds:[42],action:'save'});
+it('preserves edits when the preview parent rerenders to disable downloads',async()=>{
+ const original=rental();
+ function Preview(){const [dirty,setDirty]=useState(false);return <><span>{dirty?'unsaved':'clean'}</span><RentalApplicationPanel base="/energy" r={{...original,formulaSummary:'same formula'}} onSaved={()=>{}} onDirty={setDirty}/></>;}
+ vi.mocked(energyHttp.post).mockResolvedValue({data:original} as any);
+ render(<Preview/>);
+ fireEvent.change(screen.getByLabelText('公司代碼'),{target:{value:'003'}});
+ fireEvent.change(screen.getByLabelText('8. 請安排於指定時間付款'),{target:{value:'2027-01-15'}});
+ expect(screen.getByLabelText('公司代碼')).toHaveValue('003');expect(screen.getByText('unsaved')).toBeTruthy();
+ fireEvent.click(screen.getByRole('button',{name:'儲存租金申請草稿'}));
+ await waitFor(()=>expect(energyHttp.post).toHaveBeenCalledWith(expect.any(String),expect.objectContaining({fields:expect.objectContaining({companyCode:'003',paymentDate:'2027-01-15'})})));
+});
 it('persists an explicit voucher deadline with the exact existing fields and revisions, without offering unauthorized confirmation',async()=>{
  const onSaved=vi.fn(),onDirty=vi.fn();const saved=rental('2026-12-20');saved.application.draftRevision=4;
  vi.mocked(energyHttp.post).mockResolvedValue({data:saved} as any);

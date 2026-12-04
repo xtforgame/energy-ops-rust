@@ -674,6 +674,12 @@ const StationDetailPage: React.FC = () => {
       </Card>
 
       {/* 卡 20261118-0427-a S2／S4：電號區、地主分配區（各自抓自己的資料，不擋其他區塊）。 */}
+      <Card sx={{my:2}}><CardContent>
+        <Typography variant="h6">租金建檔與辦理順序</Typography>
+        <Typography>① 核對本案場公司與電號 → ② 建立受款對象（地主） → ③ 建立合約並關聯本案場與地主、上傳租約 → ④ 新增下方租金規則 → ⑤ 開啟地主租金付款預覽，核對期間與金額 → ⑥ 確認申請資料後交接 EF。</Typography>
+        <Typography variant="body2" sx={{my:1}}>已有主檔可直接選用，不必重建。租金規則與租約附件分開追蹤；固定租金不須上傳虛構電費單，收入比例租金須收齊該期實際單據。</Typography>
+        <Stack direction="row"><Button href="#/energyLandownerConsole" target="_blank" rel="noreferrer">建立／查看地主</Button><Button href="#/energyContractConsole" target="_blank" rel="noreferrer">建立／查看合約</Button></Stack>
+      </CardContent></Card>
       {id && <RentPaymentPreview base={base} stationId={Number(id)} />}
       {id && <RentApplication base={base} stationId={Number(id)} />}
       {id && <MetersSection orgId={orgId} stationId={Number(id)} onDone={() => { loadBindings(); load(); }} />}

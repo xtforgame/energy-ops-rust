@@ -183,7 +183,10 @@ const ContractsPage: React.FC = () => {
       // 兩則連著發第二則會被排到第一則消失（約 4 秒）後才出現，使用者看不到——改成只發一則。
       const summary = summarizeBindings(Array.isArray(data?.workflowBindings) ? data.workflowBindings : []);
       notify(summary || 'ra.notification.updated', { type: 'info', messageArgs: { smart_count: 1 } });
-      setOpen(false);
+      if (!form.id && data?.id) {
+        setForm(previous => ({...previous, id:data.id}));
+        setAttachments([]);
+      } else setOpen(false);
       load();
     } catch (e: any) {
       notify(apiErrorCode(e) || e?.message || 'save failed', { type: 'error' });
@@ -381,6 +384,7 @@ const ContractsPage: React.FC = () => {
               onChange={(e) => setForm({ ...form, paymentTerms: e.target.value })} multiline minRows={2} data-testid="contract-form-paymentterms"
             />
 
+            {!form.id && <Typography variant="body2">先儲存合約主檔，接著可直接在此上傳租約與租金頁。案場、地主及計算規則可分步建立，不必先提供整批資料。</Typography>}
             {form.id && (
               <>
                 <Divider />
