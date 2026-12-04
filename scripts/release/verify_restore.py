@@ -1,10 +1,11 @@
 """Local-only restore rehearsal. Reads the isolated R2 fixture; never touches customer containers."""
-import hashlib, http.cookiejar, json, pathlib, subprocess, time, urllib.request, uuid
+import hashlib, http.cookiejar, json, pathlib, subprocess, time, urllib.request, uuid, sys
 
 def run(*args, **kwargs):
     return subprocess.run(args, check=True, stdout=subprocess.PIPE, **kwargs).stdout
 def inspect(name): return json.loads(run('docker','inspect',name))[0]
 def env(name): return dict(v.split('=',1) for v in inspect(name)['Config']['Env'])
+image=sys.argv[1] if len(sys.argv)>1 else 'local/energy-ops:20261204-delivery'
 stamp=uuid.uuid4().hex[:10]
 root=pathlib.Path('/tmp/energy-delivery-restore-'+stamp);root.mkdir()
 source_pg='energy-upgrade-r2-test-postgres-1'
@@ -54,7 +55,7 @@ config['EO_DEMO_SEED']='false'
 config['EO_DEMO_SAMPLE_BILLS']='false'
 args=['docker','run','-d','--name',app_name,'--network','energy-ef-task-test','-p','127.0.0.1:11958:10950']
 for k,v in config.items(): args+=['-e',k+'='+v]
-args+=['local/energy-ops:20261203-delivery']
+args+=[image]
 try:
     run(*args)
     base='http://127.0.0.1:11958'
@@ -80,7 +81,7 @@ try:
     assert isinstance(task_list.get('items'),list)
     html=client.open(base+'/').read().decode()
     assert '/assets/' in html
-    report={'source':'isolated R2 rehearsal fixture','image':'local/energy-ops:20261203-delivery','before':before,'after':after,'attachments':verified,'attachmentFilesCopied':len(copied),'backupBytes':dump.stat().st_size,'backupSha256':hashlib.sha256(dump.read_bytes()).hexdigest(),'login':True,'taskApi':True,'frontend':True,'claimedTasks':0,'savedOrSubmittedEF':False,'database':database}
+    report={'source':'isolated R2 rehearsal fixture','image':image,'before':before,'after':after,'attachments':verified,'attachmentFilesCopied':len(copied),'backupBytes':dump.stat().st_size,'backupSha256':hashlib.sha256(dump.read_bytes()).hexdigest(),'login':True,'taskApi':True,'frontend':True,'claimedTasks':0,'savedOrSubmittedEF':False,'database':database}
     (root/'verification.json').write_text(json.dumps(report,ensure_ascii=False,indent=2))
     print(json.dumps({'result':'PASS','report':str(root/'verification.json'),'verifiedAttachments':len(verified),'billCount':before['tbl_energy_bill']['count'],'stationCount':before['tbl_energy_station']['count']}))
 finally:

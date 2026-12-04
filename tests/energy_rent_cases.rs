@@ -34,7 +34,9 @@ async fn rental_handoff_persists_versions_and_any_group_member_can_confirm(){
  let(status,attachment)=crate::energy_recognition::upload_as(&app,&admin,&app.e(org,&format!("/ingest-batches/{}/attachments",batch["id"])),"voucher.pdf","application/pdf",b"%PDF-1.4\n% synthetic voucher\n".to_vec()).await;assert_eq!(status,200);
  let item=expect_status!(app.get(&admin,&read).await,200)["items"][0].clone();
  let mut body=json!({"ruleId":item["ruleId"],"periodStart":item["periodStart"],"periodEnd":item["periodEnd"],"sourceRevision":item["application"]["sourceRevision"],"draftRevision":0,"fields":{"applicant":"Synthetic clerk"},"invoiceTiming":"later","voucherAttachmentIds":[attachment["id"]],"action":"save"});
- let saved=expect_status!(app.post(&admin,&write,body.clone()).await,200);assert_eq!(saved["application"]["draftRevision"],1);assert_eq!(saved["invoiceTiming"],"later");assert_eq!(saved["application"]["fields"]["applicant"],"Synthetic clerk");
+ body["voucherDueDate"]=json!("2026-02-30");expect_status!(app.post(&admin,&write,body.clone()).await,400);
+ body["voucherDueDate"]=json!("2026-12-20");
+ let saved=expect_status!(app.post(&admin,&write,body.clone()).await,200);assert_eq!(saved["application"]["draftRevision"],1);assert_eq!(saved["invoiceTiming"],"later");assert_eq!(saved["application"]["fields"]["applicant"],"Synthetic clerk");assert_eq!(saved["application"]["voucherDueDate"],"2026-12-20");
  expect_status!(app.post(&admin,&write,body.clone()).await,409);
  let clerk=app.member(org,"rent-clerk",Some("energy:operator")).await;
  body["draftRevision"]=json!(1);body["action"]=json!("confirm");expect_status!(app.post(&clerk,&write,body.clone()).await,403);

@@ -274,6 +274,7 @@ const CalendarPage: React.FC = () => {
           </Stack>
         </DialogContent>
         <DialogActions>
+          {editing?.stationId && <Button href={`#/energyStationConsole/${editing.stationId}/show`}>開啟案場處理</Button>}
           <Button onClick={() => setEditing(null)}>{translate('ra.action.cancel')}</Button>
           <Button variant="contained" onClick={save} disabled={saving} data-testid="calendar-event-save">
             {translate('ra.action.save')}

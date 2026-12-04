@@ -35,7 +35,7 @@ fn apply(item:&mut Value,data:&Value,can_review:bool){
  let vouchers_available=saved["voucherAttachmentIds"].as_array().into_iter().flatten().all(|id|item["voucherAttachments"].as_array().is_some_and(|rows|rows.iter().any(|r|r["id"]==*id&&r["status"]=="active")));
  let mut confirmation_blockers=Vec::new();if !confirmable(item){confirmation_blockers.push("租金規則、金額或來源尚未確認");}if !vouchers_available{confirmation_blockers.push("憑證附件缺漏或已換版");}
  item["invoiceTiming"]=json!(timing);
- item["application"]=json!({"fields":fields,"missingFields":missing,"sourceRevision":source,"draftRevision":saved["draftRevision"].as_u64().unwrap_or(0),"state":if stale{"stale"}else{saved["state"].as_str().unwrap_or("draft")},"stale":stale,"canReview":can_review,"canConfirm":can_review&&confirmable(item)&&vouchers_available,"confirmationBlockers":confirmation_blockers,"invoiceTiming":timing,"voucherAttachmentIds":saved["voucherAttachmentIds"].as_array().cloned().unwrap_or_default(),"confirmedBy":if stale{Value::Null}else{saved["confirmedBy"].clone()},"confirmedAt":if stale{Value::Null}else{saved["confirmedAt"].clone()},"paymentAllowed":false});
+ item["application"]=json!({"fields":fields,"missingFields":missing,"sourceRevision":source,"draftRevision":saved["draftRevision"].as_u64().unwrap_or(0),"state":if stale{"stale"}else{saved["state"].as_str().unwrap_or("draft")},"stale":stale,"canReview":can_review,"canConfirm":can_review&&confirmable(item)&&vouchers_available,"confirmationBlockers":confirmation_blockers,"voucherDueDate":saved["voucherDueDate"],"invoiceTiming":timing,"voucherAttachmentIds":saved["voucherAttachmentIds"].as_array().cloned().unwrap_or_default(),"confirmedBy":if stale{Value::Null}else{saved["confirmedBy"].clone()},"confirmedAt":if stale{Value::Null}else{saved["confirmedAt"].clone()},"paymentAllowed":false});
  item["paymentAllowed"]=json!(false);
 }
 fn apply_for_today(item:&mut Value,data:&Value,can_review:bool,today:chrono::NaiveDate){
@@ -67,6 +67,7 @@ pub async fn save(core:web::Data<CoreRef>,user:CurrentUser,meta:RequestMeta,path
  let fields=body["fields"].as_object().ok_or_else(||err(400,"invalid_application_fields"))?;
  if fields.iter().any(|(k,v)|!FIELDS.contains(&k.as_str())||(!v.is_null()&&!v.is_string())||v.as_str().is_some_and(|s|s.len()>4000)){return Err(err(400,"invalid_application_fields"))}
  let timing=body["invoiceTiming"].as_str().filter(|s|["unknown","before","later"].contains(s)).ok_or_else(||err(400,"invalid_invoice_timing"))?;
+ if body.get("voucherDueDate").is_some_and(|v|!v.is_null()&&!v.as_str().is_some_and(|s|crate::common::parse_day(s).is_some())){return Err(err(400,"invalid_voucher_due_date"))}
  let review=can_review(&ctx).await?;
  if action=="confirm"&&!review{return Err(err(403,"rent_review_group_required"))}
  let mut tx=core.pool.begin().await?;
@@ -92,7 +93,7 @@ pub async fn save(core:web::Data<CoreRef>,user:CurrentUser,meta:RequestMeta,path
  voucher_rows.sort_by_key(|r|r["id"].as_i64());voucher_rows.dedup_by_key(|r|r["id"].as_i64());raw["voucherAttachments"]=json!(voucher_rows);
  let mut merged=item["application"]["fields"].as_object().cloned().unwrap_or_default();merged.extend(fields.clone());
  let before=station["data"]["rentApplications"].as_array().cloned().unwrap_or_default();let mut drafts=before.clone();drafts.retain(|d|!same_cycle(d,&item));
- let saved=json!({"ruleId":item["ruleId"],"periodStart":item["periodStart"],"periodEnd":item["periodEnd"],"fields":merged,"sourceRevision":item["application"]["sourceRevision"],"draftRevision":item["application"]["draftRevision"].as_u64().unwrap_or(0)+1,"invoiceTiming":timing,"voucherAttachmentIds":ids,"voucherRevision":voucher_revision(&raw["voucherAttachments"]),"state":if action=="confirm"{"dataConfirmed"}else{"draft"},"confirmedBy":if action=="confirm"{json!(ctx.user_id())}else{Value::Null},"confirmedAt":if action=="confirm"{json!(ctx.now())}else{Value::Null},"updatedBy":ctx.user_id(),"updatedAt":ctx.now()});
+ let saved=json!({"ruleId":item["ruleId"],"periodStart":item["periodStart"],"periodEnd":item["periodEnd"],"fields":merged,"sourceRevision":item["application"]["sourceRevision"],"draftRevision":item["application"]["draftRevision"].as_u64().unwrap_or(0)+1,"voucherDueDate":body.get("voucherDueDate").cloned().unwrap_or_else(||item["application"]["voucherDueDate"].clone()),"invoiceTiming":timing,"voucherAttachmentIds":ids,"voucherRevision":voucher_revision(&raw["voucherAttachments"]),"state":if action=="confirm"{"dataConfirmed"}else{"draft"},"confirmedBy":if action=="confirm"{json!(ctx.user_id())}else{Value::Null},"confirmedAt":if action=="confirm"{json!(ctx.now())}else{Value::Null},"updatedBy":ctx.user_id(),"updatedAt":ctx.now()});
  drafts.push(saved.clone());
  sqlx::query("UPDATE tbl_energy_station SET data=jsonb_set(COALESCE(data,'{}'::jsonb),'{rentApplications}',$1,true),updated_at=clock_timestamp() WHERE id=$2 AND organization_id=$3").bind(json!(drafts)).bind(sid).bind(org).execute(&mut *tx).await?;
  audit::record(&mut tx,&ctx,AuditInput::new("station.rent_application_saved",sid,"儲存租金交接資料（非 EF 送出或付款核可）").payload(json!({"action":action,"before":before,"application":saved}))).await?;

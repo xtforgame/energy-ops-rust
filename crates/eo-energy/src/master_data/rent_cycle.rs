@@ -14,6 +14,19 @@ type Core=web::Data<CoreRef>;
 
 fn invalid(message:String)->eo_platform::error::ApiError {err_d(422,"rent_cycle_invalid",json!({"message":message}))}
 
+/// Once a station has reusable rules or verified station drafts, contract-only
+/// calculations must not create a second, disconnected payable amount.
+async fn canonical_station_ids(tx:&mut Tx<'_>,org:i64,id:i64)->ApiResult<Vec<i64>> {
+    Ok(sqlx::query_scalar("SELECT s.id FROM tbl_energy_station s JOIN mn_energy_contract_station cs ON cs.station_id=s.id WHERE cs.contract_id=$1 AND cs.deleted_at IS NULL AND s.organization_id=$2 AND s.deleted_at IS NULL AND (EXISTS(SELECT 1 FROM tbl_energy_station_rent_rule r WHERE r.station_id=s.id AND r.organization_id=$2) OR (jsonb_typeof(s.data->'rentPaymentDrafts')='array' AND s.data->'rentPaymentDrafts'<>'[]'::jsonb)) ORDER BY s.id")
+        .bind(id).bind(org).fetch_all(&mut **tx).await?)
+}
+async fn require_legacy_station(tx:&mut Tx<'_>,org:i64,id:i64,station:i64)->ApiResult<()> {
+    if canonical_station_ids(tx,org,id).await?.contains(&station) {
+        return Err(err_d(409,"rent_canonical_rules_required",json!({"stationId":station,"message":"此案場已有租金規則或已核對來源，請使用案場租金付款預覽；舊合約試算保留供查閱，不再另存付款草稿。"})));
+    }
+    Ok(())
+}
+
 async fn check_station(tx:&mut Tx<'_>,org:i64,id:i64,station:i64)->ApiResult<()> {
     let found:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM mn_energy_contract_station cs JOIN tbl_energy_station s ON s.id=cs.station_id WHERE cs.contract_id=$1 AND cs.station_id=$2 AND cs.deleted_at IS NULL AND s.deleted_at IS NULL AND s.organization_id=$3)")
         .bind(id).bind(station).bind(org).fetch_one(&mut **tx).await?;
@@ -35,7 +48,8 @@ pub async fn get(core:Core,user:CurrentUser,path:web::Path<(i64,i64)>)->ApiResul
     let (org,id)=path.into_inner();core.rbac.authorize_org(&user,org,gates::FLOW_VIEW).await?;
     let mut tx=core.pool.begin().await?;contract_in_org(&mut tx,org,id).await?;
     let data:Value=sqlx::query_scalar("SELECT data FROM tbl_energy_contract WHERE id=$1").bind(id).fetch_one(&mut *tx).await?;
-    Ok(HttpResponse::Ok().json(json!({"plan":data["rentCycleDraft"],"state":"draft","paymentAllowed":false})))
+    let canonical=canonical_station_ids(&mut tx,org,id).await?;
+    Ok(HttpResponse::Ok().json(json!({"plan":data["rentCycleDraft"],"canonicalStationIds":canonical,"state":"draft","paymentAllowed":false})))
 }
 #[derive(Deserialize)]
 #[serde(rename_all="camelCase")]
@@ -61,6 +75,7 @@ pub async fn save(core:Core,user:CurrentUser,meta:RequestMeta,path:web::Path<(i6
         return Err(err_d(422,"rent_kind_mismatch",json!({"rentCalcCode":c.rent_calc_code,"kind":body.kind})));
     }
     check_station(&mut tx,org,id,body.station_id).await?;
+    require_legacy_station(&mut tx,org,id,body.station_id).await?;
     check_dates(&c,&body,&body.anchor)?;
     let before:Value=sqlx::query_scalar("SELECT data FROM tbl_energy_contract WHERE id=$1 FOR UPDATE").bind(id).fetch_one(&mut *tx).await?;
     if let Some(from_station_id)=before["rentCycleDraft"]["stationId"].as_i64() {
@@ -103,6 +118,7 @@ pub struct Preview {start:String,receipts:Vec<Input>}
 /// 案場，交給 `eo_domain::rent_cycle::preview` 算。回傳 (這份計畫, 試算結果 JSON)。
 async fn compute(tx:&mut Tx<'_>,org:i64,id:i64,c:&ContractRow,start:&str,receipts:&[Input])->ApiResult<(Plan,Value)> {
     let p=saved_plan(tx,org,id).await?;
+    require_legacy_station(tx,org,id,p.station_id).await?;
     check_dates(c,&p,start)?;
     if receipts.len()>500 {return Err(err(422,"rent_too_many_bills"));}
     let ids:Vec<_>=receipts.iter().map(|r|r.bill_id).collect();
@@ -173,11 +189,19 @@ pub async fn payment_draft(core:Core,user:CurrentUser,meta:RequestMeta,path:web:
 /// 一期一張申請，R-0 合約（決定 4）不重算、直接進 `notPayable`，不計入任何一期。
 pub async fn station_application(core:Core,user:CurrentUser,path:web::Path<(i64,i64)>)->ApiResult<HttpResponse> {
     let (org,station_id)=path.into_inner();
-    core.rbac.authorize_org(&user,org,gates::FLOW_VIEW).await?;
+    let access=core.rbac.authorize_org(&user,org,gates::FLOW_VIEW).await?;
+    let ctx=Ctx::new(&core,access,&RequestMeta::default());
     let mut tx=core.pool.begin().await?;
     let station:Option<(String,Value)>=sqlx::query_as("SELECT name,data FROM tbl_energy_station WHERE id=$1 AND organization_id=$2 AND deleted_at IS NULL")
         .bind(station_id).bind(org).fetch_optional(&mut *tx).await?;
     let (station_name,station_data)=station.ok_or_else(||err(404,"station_not_found"))?;
+    let station=json!({"id":station_id,"name":station_name,"data":station_data});
+    // Keep canonical metadata identical to the current station endpoint.
+    let customer_number:Option<String>=sqlx::query_scalar("SELECT customer_number FROM tbl_energy_station WHERE id=$1 AND organization_id=$2")
+        .bind(station_id).bind(org).fetch_one(&mut *tx).await?;
+    let mut station=station;station["customerNumber"]=json!(customer_number);
+    let mut items=crate::ingest::rent_payment::station_items(&core,org,station_id,&station,None).await?;
+    crate::ingest::rent_cases::decorate_items(&ctx,station_id,&station,&mut items).await?;
     let defaults=&station_data["easyflowDefaults"];
     let company_code=defaults.get("companyCode").and_then(Value::as_str).filter(|s|!s.is_empty()).unwrap_or("待補").to_string();
     let company_name=defaults.get("companyName").and_then(Value::as_str).filter(|s|!s.is_empty()).unwrap_or("待補").to_string();
@@ -189,8 +213,21 @@ pub async fn station_application(core:Core,user:CurrentUser,path:web::Path<(i64,
 
     let mut not_payable=Vec::new();
     let mut unresolved=Vec::new();
+    let mut legacy_drafts=Vec::new();
     let mut periods:BTreeMap<(String,String),Vec<ApplicationEntryInput>>=BTreeMap::new();
     for c in &contracts {
+        let data:Value=sqlx::query_scalar("SELECT data FROM tbl_energy_contract WHERE id=$1").bind(c.id).fetch_one(&mut *tx).await?;
+        let drafts=data["rentPaymentDrafts"].as_object().cloned().unwrap_or_default();
+        if !items.is_empty() {
+            for (period_start,draft) in &drafts {
+                legacy_drafts.push(json!({"contractId":c.id,"contractNo":c.contract_no,"periodStart":period_start,"savedDraft":draft,"plan":data["rentCycleDraft"],"paymentAllowed":false}));
+                unresolved.push(json!({"contractId":c.id,"contractNo":c.contract_no,"periodStart":period_start,"reason":"此案場已有共用租金規則／來源；舊合約草稿僅供查閱，尚無可靠的規則對應，未重算或合併，請核對是否重複"}));
+            }
+            if c.rent_calc_code.as_deref()==Some("R-0") {
+                unresolved.push(json!({"contractId":c.id,"contractNo":c.contract_no,"reason":"舊合約標為 R-0；請核對與案場租金規則是否一致，以共用規則顯示的適用狀態為準"}));
+            }
+            continue;
+        }
         if c.rent_calc_code.as_deref()==Some("R-0") {
             not_payable.push(json!({"contractId":c.id,"contractNo":c.contract_no}));
             continue;
@@ -200,10 +237,13 @@ pub async fn station_application(core:Core,user:CurrentUser,path:web::Path<(i64,
                WHERE cl.contract_id=$1 AND cl.deleted_at IS NULL ORDER BY cl.id")
             .bind(c.id).fetch_all(&mut *tx).await?;
         if landowners.is_empty() {unresolved.push(json!({"contractId":c.id,"contractNo":c.contract_no,"reason":"缺少合約地主資料"}));continue;}
-        let data:Value=sqlx::query_scalar("SELECT data FROM tbl_energy_contract WHERE id=$1").bind(c.id).fetch_one(&mut *tx).await?;
-        let drafts=data["rentPaymentDrafts"].as_object().cloned().unwrap_or_default();
         for (period_start,draft) in drafts {
-            let receipts:Vec<Input>=serde_json::from_value(draft["receipts"].clone()).unwrap_or_default();
+            if data["rentCycleDraft"]["stationId"].as_i64()!=Some(station_id) {
+                unresolved.push(json!({"contractId":c.id,"contractNo":c.contract_no,"periodStart":period_start,"reason":"舊草稿試算設定屬於其他案場，未計入本案場"}));continue;
+            }
+            let receipts:Vec<Input>=match serde_json::from_value(draft["receipts"].clone()) {
+                Ok(v)=>v,Err(_)=>{unresolved.push(json!({"contractId":c.id,"contractNo":c.contract_no,"periodStart":period_start,"reason":"舊草稿來源格式損壞，請重新核對"}));continue;}
+            };
             let (p,result)=match compute(&mut tx,org,c.id,c,&period_start,&receipts).await {
                 Ok(v)=>v,
                 // 草稿存檔後合約效期或單據被改掉，重算失敗；整列算待確認，不讓整支 API 掛掉。
@@ -224,5 +264,5 @@ pub async fn station_application(core:Core,user:CurrentUser,path:web::Path<(i64,
     }
     let applications:Vec<Value>=periods.into_iter().map(|((ps,pe),entries)|
         rent_cycle::application(&station_name,&company_code,&company_name,&ps,&pe,&entries)).collect();
-    Ok(HttpResponse::Ok().json(json!({"applications":applications,"notPayable":not_payable,"unresolved":unresolved})))
+    Ok(HttpResponse::Ok().insert_header(("Cache-Control","no-store")).json(json!({"items":items,"applications":applications,"legacyDrafts":legacy_drafts,"notPayable":not_payable,"unresolved":unresolved,"paymentAllowed":false})))
 }

@@ -7,6 +7,15 @@ const plan={stationId:1,anchor:'2026-07-01',months:3,transfer:true,kind:'revenue
 const response=(data:any)=>({data,status:200,statusText:'OK',headers:{},config:{headers:{} as any}});
 describe('landlord rent cycle preparation',()=>{
   beforeEach(()=>vi.clearAllMocks());
+  it('routes existing canonical rules to shared preview even when legacy code says R-0',async()=>{
+    vi.mocked(energyHttp.get).mockResolvedValue(response({plan,canonicalStationIds:[1]}));
+    render(<RentCycle base="/api/test" contractId={2} stationId={1} rentCalcCode="R-0"/>);
+    fireEvent.click(screen.getByRole('button',{name:'租金週期試算'}));
+    expect(await screen.findByRole('button',{name:'預覽地主租金付款'})).toBeTruthy();
+    expect(screen.queryByTestId('rent-cycle-not-payable')).toBeNull();
+    expect(screen.queryByRole('button',{name:'儲存試算設定並載入單據'})).toBeNull();
+    expect(energyHttp.post).not.toHaveBeenCalled();
+  });
   it('loads bill income rather than net total, preserves zero, and invalidates stale results',async()=>{
     vi.mocked(energyHttp.get).mockResolvedValueOnce(response({plan})).mockResolvedValueOnce(response({items:[{billId:7,docType:'renewableSurplus',start:'2026-07-01',end:'2026-09-30',details:{purchaseEnergyFee:'0',electricityFeeTotal:'0',purchaseKwh:'0'},totalAmount:'-983'}]}));
     vi.mocked(energyHttp.post).mockResolvedValue(response({issues:[],sources:{taipower:{status:'received',amount:'0',kwh:'0'},transfer:{status:'missing',amount:null,kwh:null}},baseRent:null,periodStart:'2026-07-01',periodEnd:'2026-09-30'}));

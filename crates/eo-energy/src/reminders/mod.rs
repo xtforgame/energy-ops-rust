@@ -19,7 +19,7 @@ use std::sync::{Arc, Mutex};
 pub use check::run_check;
 
 /// 已知的提醒種類（規則表的 `kind`）。固定四種，不讓前端／客戶自己取名。
-pub const RULE_KINDS: [&str; 4] = ["installmentDue", "contractExpiry", "contractRenewal", "billExpected"];
+pub const RULE_KINDS: [&str; 7] = ["installmentDue", "contractExpiry", "contractRenewal", "billExpected", "rentCalculationReady", "rentPaymentDue", "rentVoucherDue"];
 
 pub struct RemindersPlugin {
     core: CoreRef,
@@ -37,6 +37,8 @@ crate::energy_plugin!(RemindersPlugin, "energy_reminders");
 #[async_trait::async_trait]
 impl AppPlugin for RemindersPlugin {
     fn configure_routes(&self, cfg: &mut RouteRegistrar<'_>, _self_arc: &Arc<dyn AppPlugin>) {
+        cfg.get(&path("/bill-reminder-schedules"), web::get().to(list_bill_schedules));
+        cfg.put(&path("/bill-reminder-schedules/{stationId}"), web::put().to(save_bill_schedule));
         cfg.get(&path("/reminder-rules"), web::get().to(list_rules_handler));
         cfg.put(&path("/reminder-rules"), web::put().to(put_rules_handler));
         cfg.get(&path("/holidays"), web::get().to(list_holidays_handler));
@@ -118,7 +120,8 @@ pub async fn put_rules(tx: &mut Tx<'_>, ctx: &Ctx, b: &Value) -> ApiResult<()> {
         let lead_days = vi32_opt(&item, "leadDays");
         let repeat_days = vi32_opt(&item, "repeatDays");
         let business_days = item.get("businessDays").and_then(Value::as_bool).unwrap_or(false);
-        let day_of_month = vi32_opt(&item, "dayOfMonth");
+        let day_of_month = if kind == "billExpected" { Some(25) } else { vi32_opt(&item, "dayOfMonth") };
+        if lead_days.is_some_and(|n| !(0..=3650).contains(&n)) || repeat_days.is_some_and(|n| !(1..=3650).contains(&n)) || day_of_month.is_some_and(|n| !(1..=31).contains(&n)) { return Err(err(400,"invalid_reminder_interval")); }
         let enabled = item.get("enabled").and_then(Value::as_bool).unwrap_or(false);
         sqlx::query(
             "INSERT INTO tbl_energy_reminder_rule (organization_id, kind, lead_days, repeat_days, business_days, day_of_month, enabled)
@@ -354,4 +357,27 @@ async fn run_check_handler(core: Core, user: CurrentUser, meta: RequestMeta, org
     let out = run_check(&mut tx, &ctx, as_of).await?;
     tx.commit().await?;
     Ok(HttpResponse::Ok().json(out))
+}
+
+async fn list_bill_schedules(core: Core, user: CurrentUser, org: web::Path<i64>) -> ApiResult<HttpResponse> {
+    let access=core.rbac.authorize_org(&user,org.into_inner(),gates::FLOW_VIEW).await?;
+    let rows:Vec<(i64,String,bool,Value)>=sqlx::query_as("SELECT id,name,enabled,data FROM tbl_energy_station WHERE organization_id=$1 AND deleted_at IS NULL ORDER BY name,id").bind(access.org_id()).fetch_all(&core.pool).await?;
+    Ok(HttpResponse::Ok().json(rows.into_iter().map(|(id,name,enabled,data)| json!({"id":id,"name":name,"enabled":enabled,"schedule":data.get("billReminderSchedule").cloned().unwrap_or(json!({"state":"disabled"}))})).collect::<Vec<_>>()))
+}
+async fn save_bill_schedule(core: Core,user:CurrentUser,path:web::Path<(i64,i64)>,body:web::Json<Value>)->ApiResult<HttpResponse>{
+    let (org,id)=path.into_inner();
+    core.rbac.authorize_org(&user,org,gates::MASTER_MANAGE).await?;
+    let b=body.into_inner();
+    if let Some(types)=b.get("expectedDocTypes") {
+        let types=types.as_array().ok_or_else(||err(400,"invalid_expected_doc_types"))?;
+        if types.iter().any(|t|!t.as_str().is_some_and(eo_domain::document_ingest::is_bill_doc_type)) {return Err(err(400,"invalid_expected_doc_types"));}
+    }
+    match b["state"].as_str(){
+        Some("active")=>{ let anchor=b["firstDueMonth"].as_str().and_then(|m| parse_day(&format!("{m}-01"))).ok_or_else(||err(400,"invalid_bill_schedule"))?; if check::bill_period(&b,anchor).is_none(){return Err(err(400,"invalid_bill_schedule"));} },
+        Some("disabled"|"noExpected")=>{},
+        _=>return Err(err(400,"invalid_bill_schedule")),
+    }
+    let n=sqlx::query("UPDATE tbl_energy_station SET data=jsonb_set(CASE WHEN data->'billReminderSchedule' IS DISTINCT FROM $3::jsonb THEN data-'billReminderCursor' ELSE data END,'{billReminderSchedule}',$3),updated_at=clock_timestamp() WHERE id=$1 AND organization_id=$2 AND deleted_at IS NULL").bind(id).bind(org).bind(b).execute(&core.pool).await?.rows_affected();
+    if n==0{return Err(err(404,"station_not_found"));}
+    Ok(HttpResponse::Ok().json(json!({"ok":true})))
 }

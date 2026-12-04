@@ -41,6 +41,7 @@ export const RESOURCE_PERMISSION_MAP: Record<string, string[]> = {
   energyReminderConsole: [RBAC, 'energy:flow:view', 'energy:flow:view-all', 'energy:master:manage'],
   energyNotificationConsole: [RBAC, 'energy:flow:view', 'energy:flow:view-all'],
   energyEfTasksConsole: ['energy:flow:admin'],
+  energyReportsConsole: [RBAC, 'energy:flow:view', 'energy:flow:view-all'],
 };
 
 /** 選單專用、比路由嚴的閘。 */

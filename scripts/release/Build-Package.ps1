@@ -1,4 +1,4 @@
-param([Parameter(Mandatory=$true)][string]$Binary,[Parameter(Mandatory=$true)][string]$Destination)
+﻿param([Parameter(Mandatory=$true)][string]$Binary,[Parameter(Mandatory=$true)][string]$Destination)
 $ErrorActionPreference='Stop'
 $repo=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..'))
 if(Test-Path -LiteralPath $Destination){throw 'Destination already exists; choose a new output folder.'}
@@ -14,11 +14,11 @@ foreach($name in $names){Copy-Item -LiteralPath (Join-Path $repo ('scripts\ef-au
 $intake=Join-Path $target 'mail-intake';New-Item -ItemType Directory -Path $intake|Out-Null
 foreach($name in @('ingest-folder.mjs','form-fields.generated.mjs')){Copy-Item -LiteralPath (Join-Path $repo ('scripts\mail-intake\'+$name)) -Destination (Join-Path $intake $name)}
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Update-Intake.ps1') -Destination $target
-Copy-Item -LiteralPath (Join-Path $repo 'docs\2026-12-03-交付部署與驗證.md') -Destination (Join-Path $target '部署與驗證說明.md')
+Copy-Item -LiteralPath (Join-Path $repo 'docs\2026-12-04-交付部署與驗證.md') -Destination (Join-Path $target '部署與驗證說明.md')
 # Windows PowerShell 5.1 reads UTF-8 without BOM as a legacy code page.
 Get-ChildItem $target -Filter '*.ps1' -File -Recurse|ForEach-Object {[IO.File]::WriteAllText($_.FullName,[IO.File]::ReadAllText($_.FullName),[Text.UTF8Encoding]::new($true))}
 $commit=(& git -C $repo rev-parse HEAD).Trim()
-$version=@{sourceCommit=$commit;image='local/energy-ops:20261203-delivery';baseImage='local/energy-ops:20261202-r3-csv';builtAt=(Get-Date).ToUniversalTime().ToString('o');customerDeployed=$false;efSaved=$false;efSubmitted=$false}
+$version=@{sourceCommit=$commit;image='local/energy-ops:20261204-delivery';baseImage='local/energy-ops:20261202-r3-csv';builtAt=(Get-Date).ToUniversalTime().ToString('o');customerDeployed=$false;efSaved=$false;efSubmitted=$false}
 [IO.File]::WriteAllText((Join-Path $target 'version.json'),($version|ConvertTo-Json),[Text.UTF8Encoding]::new($true))
 $manifest=@(Get-ChildItem $target -File -Recurse|ForEach-Object {@{path=$_.FullName.Substring($target.Length+1).Replace('\','/');sha256=(Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLower()}})
 [IO.File]::WriteAllText((Join-Path $target 'checksums.json'),($manifest|ConvertTo-Json -Depth 5),[Text.UTF8Encoding]::new($true))

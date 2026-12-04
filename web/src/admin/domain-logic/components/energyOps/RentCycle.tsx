@@ -2,6 +2,7 @@ import * as React from 'react';
 import {rentCycleDocument} from './rentCycleDocument';
 import { Alert, Button, Checkbox, Dialog, DialogActions, DialogContent, DialogTitle, MenuItem, Stack, Table, TableBody, TableCell, TableHead, TableRow, TextField, Typography } from '@mui/material';
 import { energyHttp } from '@/api/energy';
+import RentPaymentPreview from './RentPaymentPreview';
 
 type Plan = {stationId:number;anchor:string;months:number;transfer:boolean;kind:string;basis:string;sharePercent:string|null;area:string|null;unitPrice:string|null;unitPeriod:string;roundingPlaces:number;feeKind?:string|null;monthlyMinimum?:string|null;commercialOperationDate?:string|null;annualAmount?:string|null;ratePerKwh?:string|null};
 type Row = {billId:number;start:string|null;end:string|null;documentNo:string|null;attachmentId:number|null;source:string;untaxed:string;gross:string;kwh:string;selected:boolean};
@@ -18,6 +19,8 @@ export default function RentCycle({base,contractId,stationId,rentCalcCode}:{base
   // 合約改綁到別的案場時，試算原本設在哪個案場；null＝沒有衝突。確認過才能覆蓋存檔。
   const [rebindFrom,setRebindFrom]=React.useState<{id:number;name:string}|null>(null);
   const [confirmRebind,setConfirmRebind]=React.useState(false);
+  const [canonical,setCanonical]=React.useState(false);
+  const [loaded,setLoaded]=React.useState(false);
   const endpoint=`${base}/contracts/${contractId}/rent-cycle`;
   const change=(key:keyof Plan,value:any)=>{setPlan(p=>({...p,[key]:value}));setDirty(true);setResult(null);};
   const nameOfStation=async(id:number)=>{
@@ -26,8 +29,10 @@ export default function RentCycle({base,contractId,stationId,rentCalcCode}:{base
     }catch{return `#${id}`;}
   };
   const load=async()=>{
-    setOpen(true);setBusy(true);setError('');setResult(null);setRows([]);setDirty(true);setRebindFrom(null);setConfirmRebind(false);
-    try {const p=(await energyHttp.get(endpoint)).data.plan;
+    setOpen(true);setBusy(true);setError('');setResult(null);setRows([]);setDirty(true);setRebindFrom(null);setConfirmRebind(false);setCanonical(false);setDraftSaved(null);setLoaded(false);
+    try {const data=(await energyHttp.get(endpoint)).data;const p=data.plan;
+      setLoaded(true);
+      if(data.canonicalStationIds?.includes(stationId)){setCanonical(true);return;}
       if(p && p.stationId!==stationId) {setRebindFrom({id:p.stationId,name:await nameOfStation(p.stationId)});return;}
       if(p){setPlan(p);setTransferChoice(String(p.transfer));setStart(p.anchor);setDirty(false);}
     }catch(e){setError(message(e));}finally{setBusy(false);}
@@ -75,11 +80,14 @@ export default function RentCycle({base,contractId,stationId,rentCalcCode}:{base
     const a=document.createElement('a');a.href=url;a.download=`rent-${contractId}-${start}.html`;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
   };
   return <>
-    <Button size="small" onClick={()=>{if(rentCalcCode==='R-0'){setOpen(true);}else{load();}}}>租金週期試算</Button>
+    <Button size="small" onClick={load}>租金週期試算</Button>
     <Dialog open={open} onClose={()=>!busy&&setOpen(false)} fullWidth maxWidth="xl">
       <DialogTitle>地主租金週期試算</DialogTitle>
       <DialogContent>
-        {rentCalcCode==='R-0' ? (
+        {!loaded ? (error?<Alert severity="error">{error}</Alert>:<Typography>正在核對案場租金規則…</Typography>) : canonical ? <Stack spacing={2}>
+          <Alert severity="info">此案場已有共用租金規則或已核對來源，請在下方預覽計算、確認資料及下載表單。舊合約試算設定保留，不另產生付款草稿。</Alert>
+          <RentPaymentPreview base={base} stationId={stationId}/>
+        </Stack> : rentCalcCode==='R-0' ? (
           <Alert severity="info" data-testid="rent-cycle-not-payable">R-0 業主自建案：不需付款，不產出租金計算表與付款申請</Alert>
         ) : (
         <Stack spacing={2}>

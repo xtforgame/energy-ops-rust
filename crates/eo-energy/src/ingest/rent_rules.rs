@@ -64,6 +64,7 @@ pub async fn save(core:Core,user:CurrentUser,meta:RequestMeta,path:web::Path<(i6
 }
 /// Auto candidates never merge into manual historical worksheets.
 pub async fn append(core:&CoreRef,org:i64,sid:i64,station:&Value,items:&mut Vec<Value>,filter:Option<(chrono::NaiveDate,chrono::NaiveDate)>)->ApiResult<()>{
+ let scheduled:Vec<(i64,chrono::NaiveDate)>=sqlx::query_as("SELECT rule_id,period_start FROM tbl_energy_rent_schedule_period WHERE organization_id=$1 AND station_id=$2").bind(org).bind(sid).fetch_all(&core.pool).await?;
  let rules=load(core,org,sid).await?;
  let bills:Vec<BillRow>=sqlx::query_as(&format!("SELECT {BILL_COLS} FROM tbl_energy_bill b WHERE organization_id=$1 AND station_id=$2 AND deleted_at IS NULL AND (NOT EXISTS(SELECT 1 FROM tbl_energy_ingest_item i WHERE i.organization_id=b.organization_id AND i.bill_id=b.id) OR EXISTS(SELECT 1 FROM tbl_energy_ingest_item i WHERE i.organization_id=b.organization_id AND i.bill_id=b.id AND i.deleted_at IS NULL AND i.status<>'discarded')) ORDER BY billing_period_start,id")).bind(org).bind(sid).fetch_all(&core.pool).await?;
  let mut sources=Vec::new();
@@ -78,7 +79,7 @@ pub async fn append(core:&CoreRef,org:i64,sid:i64,station:&Value,items:&mut Vec<
  let sources=unique_document_sources(sources);
  for row in &rules{
  let rule=&row["rule"];let saved_dates=station["data"]["rentApplications"].as_array().into_iter().flatten().filter(|app|app["ruleId"]==row["id"]).filter_map(|app|app["periodStart"].as_str().and_then(|day|chrono::NaiveDate::parse_from_str(day,"%Y-%m-%d").ok()));
- let cycles=candidate_cycles(rule,bills.iter().filter_map(|bill|bill.billing_period_start).chain(saved_dates),filter);
+ let cycles=candidate_cycles(rule,bills.iter().filter_map(|bill|bill.billing_period_start).chain(saved_dates).chain(scheduled.iter().filter(|(rid,_)|Some(*rid)==row["id"].as_i64()).map(|(_,day)|*day)),filter);
  if cycles.is_empty(){let mut item=eo_domain::rent_rules::assess(rule,&json!({}));item["inputMode"]=json!("autoBills");item["inputMethod"]=json!("autoBills");item["sourceBlockers"]=if ["fixed","areaRate"].contains(&rule["calculationType"].as_str().unwrap_or("")){json!([])}else{json!(["尚無可組成完整週期的來源或週期錨點待確認"])};item["sourceContributions"]=eo_domain::rent_rules::source_contributions(rule,&sources.iter().filter(|s|filter.is_none_or(|(a,b)|s["start"].as_str().is_some_and(|x|x<=b.to_string().as_str())&&s["end"].as_str().is_some_and(|x|x>=a.to_string().as_str()))).cloned().collect::<Vec<_>>());decorate(&mut item,row,sid,station);items.push(item);continue}
  for(a,b)in cycles{
  let manual=station["data"]["rentPaymentDrafts"].as_array().is_some_and(|drafts|drafts.iter().any(|d|d["periodStart"].as_str().is_some_and(|x|x<=b.to_string().as_str())&&d["periodEnd"].as_str().is_some_and(|x|x>=a.to_string().as_str())));

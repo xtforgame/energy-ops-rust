@@ -2,6 +2,50 @@ use crate::support::TestApp;
 use serde_json::json;
 
 #[actix_web::test]
+async fn legacy_rental_pages_use_canonical_snapshot_and_preserve_old_drafts_without_double_counting() {
+    let app=TestApp::new().await;
+    let (admin,org)=app.energy_org("rent-canonical-compat").await;
+    let lo=app.landowner(org,"Canonical owner").await;
+    let station=app.station(org,lo,"11-72-8011-94-7","Canonical station").await;
+    let other=app.station(org,lo,"11-72-8011-95-0","Other station").await;
+    let c=expect_status!(app.post(&admin,&app.e(org,"/contracts"),json!({"contractNo":"CANONICAL-COMPAT","landownerId":lo,"validFrom":"2026-01-01","validTo":"2026-12-31","stationIds":[station,other]})).await,200);
+    let id=c["id"].as_i64().unwrap();
+    let path=app.e(org,&format!("/contracts/{id}/rent-cycle"));
+    let plan=json!({"stationId":station,"anchor":"2026-11-01","months":1,"transfer":false,"kind":"fixedAnnual","basis":"untaxed","annualAmount":"12000","unitPeriod":"month","roundingPlaces":0});
+    expect_status!(app.post(&admin,&path,plan.clone()).await,200);
+    let draft=json!({"start":"2026-11-01","receipts":[],"invoiceTiming":"later"});
+    expect_status!(app.post(&admin,&format!("{path}/payment-draft"),draft.clone()).await,200);
+    let legacy_url=app.e(org,&format!("/stations/{station}/rent-application"));
+    let before=expect_status!(app.get(&admin,&legacy_url).await,200);
+    assert_eq!(before["applications"].as_array().unwrap().len(),1);
+    let other_view=expect_status!(app.get(&admin,&app.e(org,&format!("/stations/{other}/rent-application"))).await,200);
+    assert_eq!(other_view["applications"],json!([]),"a multisite contract must not count the same draft at another station");
+    assert_eq!(other_view["unresolved"].as_array().unwrap().len(),1);
+    sqlx::query("UPDATE tbl_energy_contract SET data=jsonb_set(data,'{rentPaymentDrafts,2026-11-01,receipts}','{}'::jsonb) WHERE id=$1").bind(id).execute(&app.core.pool).await.unwrap();
+    let corrupt=expect_status!(app.get(&admin,&legacy_url).await,200);
+    assert_eq!(corrupt["applications"],json!([]),"corrupt receipts must not be treated as empty fixed-rent inputs");
+    assert_eq!(corrupt["unresolved"].as_array().unwrap().len(),1);
+    expect_status!(app.post(&admin,&format!("{path}/payment-draft"),draft.clone()).await,200);
+    let rule=json!({"status":"confirmed","validFrom":"2026-11-01","cycleAnchor":"2026-11-01","cycleMonths":1,"calculationType":"fixed","fixedAmount":"9000","fixedUnit":"month","taxPercent":"0","rounding":"total","payee":"Canonical owner","ruleSource":"test","leaseEvidence":{"status":"missing","attachmentIds":[]}});
+    expect_status!(app.post(&admin,&app.e(org,&format!("/stations/{station}/rent-rules")),rule).await,200);
+    app.bill(org,Some(station),"2026-11-01","2026-11-30",Some("100"),None).await;
+    let current=expect_status!(app.get(&admin,&app.e(org,&format!("/stations/{station}/rent-payment"))).await,200);
+    let legacy=expect_status!(app.get(&admin,&legacy_url).await,200);
+    assert_eq!(legacy["items"],current["items"],"old and new pages must share amount, status and source revision");
+    assert!(!legacy["items"].as_array().unwrap().is_empty());
+    assert_eq!(legacy["applications"],json!([]));
+    assert_eq!(legacy["legacyDrafts"][0]["contractId"],id);
+    assert_eq!(legacy["legacyDrafts"][0]["savedDraft"]["invoiceTiming"],"later");
+    assert_eq!(legacy["unresolved"].as_array().unwrap().len(),1);
+    assert_eq!(expect_status!(app.get(&admin,&path).await,200)["canonicalStationIds"],json!([station]));
+    let blocked=expect_status!(app.post(&admin,&format!("{path}/payment-draft"),draft).await,409);
+    assert_eq!(blocked["code"],"rent_canonical_rules_required");
+    expect_status!(app.post(&admin,&path,plan).await,409);
+    let count:i64=sqlx::query_scalar("SELECT count(*) FROM tbl_energy_payout_record WHERE organization_id=$1").bind(org).fetch_one(&app.core.pool).await.unwrap();
+    assert_eq!(count,0);
+}
+
+#[actix_web::test]
 async fn rent_cycle_persists_draft_and_validates_org_station_and_contract_dates() {
     let app=TestApp::new().await;
     let (admin,org)=app.energy_org("rent-cycle").await;

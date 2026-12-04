@@ -1,7 +1,8 @@
 import * as React from 'react';
+import { BILL_DOC_TYPES } from 'common/plugins/EnergyOpsCommonPlugin/documentIngest';
 import {
   Box, Card, CardContent, Typography, Table, TableHead, TableBody, TableRow, TableCell,
-  Stack, TextField, Button, Checkbox, IconButton, Tooltip,
+  Stack, TextField, Button, Checkbox, IconButton, Tooltip, MenuItem,
 } from '@mui/material';
 import RefreshIcon from '@mui/icons-material/Refresh';
 import AddIcon from '@mui/icons-material/Add';
@@ -26,6 +27,8 @@ const ReminderSettingsPage: React.FC = () => {
   const orgId = useSelection()?.organizationId;
   const base = energyBase(orgId);
 
+  const [schedules, setSchedules] = React.useState<any[]>([]);
+  const [savingSchedule, setSavingSchedule] = React.useState<number | null>(null);
   const [loading, setLoading] = React.useState(false);
   const [denied, setDenied] = React.useState(false);
   const [rules, setRules] = React.useState<RuleRow[]>([]);
@@ -36,13 +39,15 @@ const ReminderSettingsPage: React.FC = () => {
   const [addingHoliday, setAddingHoliday] = React.useState(false);
 
   const load = React.useCallback(async () => {
-    if (!orgId) { setRules([]); setHolidays([]); setDenied(false); return; }
+    if (!orgId) { setRules([]); setHolidays([]); setSchedules([]); setDenied(false); return; }
     setLoading(true); setDenied(false);
     try {
-      const [r, h] = await Promise.all([
+      const [r, h, s] = await Promise.all([
         energyHttp.get(`${base}/reminder-rules`),
         energyHttp.get(`${base}/holidays`),
+        energyHttp.get(`${base}/bill-reminder-schedules`),
       ]);
+      setSchedules(Array.isArray(s.data) ? s.data : []);
       setRules(Array.isArray(r.data) ? r.data : []);
       setHolidays(Array.isArray(h.data) ? h.data : []);
     } catch (e: any) {
@@ -98,6 +103,14 @@ const ReminderSettingsPage: React.FC = () => {
     }
   };
 
+  const patchSchedule = (id: number, patch: any) => setSchedules(rows => rows.map(r => r.id === id ? {...r, schedule: {...r.schedule, ...patch}} : r));
+  const saveSchedule = async (row: any) => {
+    setSavingSchedule(row.id);
+    try { await energyHttp.put(`${base}/bill-reminder-schedules/${row.id}`, row.schedule); notify('收單排程已儲存', {type:'info'}); }
+    catch(e: any) { notify(apiErrorCode(e) || '儲存失敗，請確認排程欄位', {type:'error'}); }
+    finally { setSavingSchedule(null); }
+  };
+  const kindLabels: Record<string,string> = {rentCalculationReady:'租金可開始計算',rentPaymentDue:'租金預定付款',rentVoucherDue:'租金憑證待補'};
   const numField = (v: number | null) => (v === null || v === undefined ? '' : String(v));
   const parseNum = (s: string): number | null => (s.trim() === '' ? null : Number(s));
 
@@ -131,7 +144,7 @@ const ReminderSettingsPage: React.FC = () => {
                 return (
                   <TableRow key={r.kind} data-testid="reminder-rule-row" data-kind={r.kind}>
                     <TableCell>
-                      {translate(`energy.calendarKind.${r.kind}`, { _: r.kind })}
+                      {kindLabels[r.kind] || translate(`energy.calendarKind.${r.kind}`, { _: r.kind })}
                       {isEmpty && (
                         <Typography variant="caption" color="text.secondary" display="block" data-testid="reminder-rule-not-set">
                           （{translate('energy.reminders.notSet')}）
@@ -140,7 +153,7 @@ const ReminderSettingsPage: React.FC = () => {
                     </TableCell>
                     <TableCell>
                       <TextField
-                        size="small" type="number" value={numField(r.leadDays)}
+                        size="small" type="number" disabled={r.kind === 'billExpected'} value={numField(r.leadDays)}
                         onChange={(e) => updateRule(r.kind, { leadDays: parseNum(e.target.value) })}
                         placeholder={translate('energy.reminders.notSet')}
                         inputProps={{ 'data-testid': `reminder-rule-lead-${r.kind}` }}
@@ -164,7 +177,7 @@ const ReminderSettingsPage: React.FC = () => {
                     </TableCell>
                     <TableCell>
                       <TextField
-                        size="small" type="number" value={numField(r.dayOfMonth)}
+                        size="small" type="number" disabled={r.kind === 'billExpected'} value={r.kind === 'billExpected' ? 25 : numField(r.dayOfMonth)}
                         onChange={(e) => updateRule(r.kind, { dayOfMonth: parseNum(e.target.value) })}
                         placeholder={translate('energy.reminders.notSet')}
                         inputProps={{ 'data-testid': `reminder-rule-dayofmonth-${r.kind}` }}
@@ -193,6 +206,26 @@ const ReminderSettingsPage: React.FC = () => {
         </CardContent>
       </Card>
 
+      <Card sx={{mb:2}}><CardContent>
+        <Typography variant="subtitle1">各案場預期收單排程</Typography>
+        <Typography variant="body2" color="text.secondary" mb={2}>每月 25 日檢查；僅系統內通知、不寄信。請依已確認的收單頻率及帳單期間填寫，未設定案場不自動推定。雙月排程由首次收單月份起算。</Typography>
+        {schedules.map(row => <Stack key={row.id} spacing={1} sx={{mb:2,p:1,border:'1px solid',borderColor:'divider'}}>
+          <Typography>{row.name}{!row.enabled ? '（案場停用，不產生提醒）' : ''}</Typography>
+          <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+            <TextField select size="small" label="收單狀態" value={row.schedule.state || 'disabled'} onChange={e=>patchSchedule(row.id,{state:e.target.value})} sx={{minWidth:140}}>
+              <MenuItem value="disabled">未啟用／暫停</MenuItem><MenuItem value="active">啟用</MenuItem><MenuItem value="noExpected">不預期收單</MenuItem>
+            </TextField>
+            <TextField select size="small" label="頻率" value={row.schedule.intervalMonths || ''} onChange={e=>patchSchedule(row.id,{intervalMonths:Number(e.target.value)})} sx={{minWidth:100}}><MenuItem value={1}>每月</MenuItem><MenuItem value={2}>每兩月</MenuItem></TextField>
+            <TextField size="small" type="month" label="首次收單月份" InputLabelProps={{shrink:true}} value={row.schedule.firstDueMonth || ''} onChange={e=>patchSchedule(row.id,{firstDueMonth:e.target.value})}/>
+            <TextField size="small" type="date" label="首次帳單期間起" InputLabelProps={{shrink:true}} value={row.schedule.firstPeriodStart || ''} onChange={e=>patchSchedule(row.id,{firstPeriodStart:e.target.value})}/>
+            <TextField size="small" type="date" label="首次帳單期間迄" InputLabelProps={{shrink:true}} value={row.schedule.firstPeriodEnd || ''} onChange={e=>patchSchedule(row.id,{firstPeriodEnd:e.target.value})}/>
+            <TextField select size="small" label="必須收齊的單據種類" value={row.schedule.expectedDocTypes || []} SelectProps={{multiple:true,displayEmpty:true,renderValue:(selected:any)=>selected.length ? selected.map((t:string)=>translate(`energy.docType.${t}`)).join('、') : '任一有效單據（未限定種類）'}} InputLabelProps={{shrink:true}} onChange={e=>patchSchedule(row.id,{expectedDocTypes:typeof e.target.value === 'string' ? e.target.value.split(',') : e.target.value})} helperText="多選時每一種都必須收齊；全部取消則不限定種類。" sx={{minWidth:300}}>
+              {[...BILL_DOC_TYPES,'electricityBill','consumptionBill'].map(t=><MenuItem key={t} value={t}>{translate(`energy.docType.${t}`)}</MenuItem>)}
+            </TextField>
+            <Button onClick={()=>saveSchedule(row)} disabled={savingSchedule===row.id}>儲存排程</Button>
+          </Stack>
+        </Stack>)}
+      </CardContent></Card>
       <Card>
         <CardContent>
           <Typography variant="subtitle1" mb={1}>{translate('energy.reminders.holidaysTitle')}</Typography>

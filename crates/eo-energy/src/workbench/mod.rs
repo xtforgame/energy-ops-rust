@@ -27,6 +27,8 @@ crate::energy_plugin!(WorkbenchPlugin, "energy_workbench");
 
 impl AppPlugin for WorkbenchPlugin {
     fn configure_routes(&self, cfg: &mut RouteRegistrar<'_>, _self_arc: &Arc<dyn AppPlugin>) {
+        cfg.get(&path("/reports"), web::get().to(reports::list));
+        cfg.get(&path("/reports.csv"), web::get().to(reports::export));
         cfg.get(&path("/dashboard"), web::get().to(dashboard_handler));
         cfg.get(&path("/calendar-events"), web::get().to(calendar_handler));
         cfg.post(&path("/calendar-events"), web::post().to(create_calendar_event_handler));
@@ -448,3 +450,5 @@ async fn workbench_handler(core: Core, user: CurrentUser, meta: RequestMeta, org
     let mut tx = core.pool.begin().await?;
     Ok(HttpResponse::Ok().json(workbench(&mut tx, &ctx, user.id).await?))
 }
+
+pub mod reports;

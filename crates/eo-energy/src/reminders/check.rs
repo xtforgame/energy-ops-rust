@@ -148,80 +148,92 @@ async fn generate_contract_renewal(tx: &mut Tx<'_>, org: i64) -> ApiResult<i64> 
     Ok(n)
 }
 
-/// `billExpected`：只在規則有 `dayOfMonth` 時，替每個啟用案場產生「這個月」當月一筆。
-async fn generate_bill_expected(tx: &mut Tx<'_>, org: i64, as_of: NaiveDate, rules: &HashMap<String, RuleRow>) -> ApiResult<i64> {
-    let Some(rule) = rules.get("billExpected").filter(|r| r.enabled) else { return Ok(0) };
-    let Some(dom) = rule.day_of_month else { return Ok(0) };
-    let last_day = NaiveDate::from_ymd_opt(as_of.year(), as_of.month(), 1)
-        .and_then(|d| d.checked_add_months(chrono::Months::new(1)))
-        .map(|d| d.pred_opt().unwrap())
-        .map(|d| d.day())
-        .unwrap_or(28);
-    let Some(event_date) = NaiveDate::from_ymd_opt(as_of.year(), as_of.month(), (dom as u32).min(last_day)) else { return Ok(0) };
-    let stations: Vec<(i64, String, Option<i64>)> =
-        sqlx::query_as("SELECT id, name, landowner_id FROM tbl_energy_station WHERE organization_id = $1 AND enabled = true AND deleted_at IS NULL")
-            .bind(org)
-            .fetch_all(&mut **tx)
-            .await?;
-    let mut n = 0i64;
-    for (station_id, name, landowner_id) in stations {
-        let exists: bool = sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM tbl_energy_calendar_event
-               WHERE organization_id = $1 AND kind = 'billExpected' AND station_id = $2 AND event_date = $3 AND deleted_at IS NULL)",
-        )
-        .bind(org)
-        .bind(station_id)
-        .bind(event_date)
-        .fetch_one(&mut **tx)
-        .await?;
-        if exists {
-            continue;
+/// Explicit anchors prevent guessing customer billing cadence or accounting periods.
+pub fn bill_period(schedule: &Value, month: NaiveDate) -> Option<(NaiveDate, NaiveDate)> {
+    if schedule["state"].as_str()? != "active" { return None; }
+    let interval = schedule["intervalMonths"].as_u64()?;
+    if interval != 1 && interval != 2 { return None; }
+    let anchor = NaiveDate::parse_from_str(&format!("{}-01", schedule["firstDueMonth"].as_str()?), "%Y-%m-%d").ok()?;
+    let delta = (month.year() - anchor.year()) * 12 + month.month() as i32 - anchor.month() as i32;
+    if delta < 0 || delta % interval as i32 != 0 { return None; }
+    let start = NaiveDate::parse_from_str(schedule["firstPeriodStart"].as_str()?, "%Y-%m-%d").ok()?;
+    let end = NaiveDate::parse_from_str(schedule["firstPeriodEnd"].as_str()?, "%Y-%m-%d").ok()?;
+    if end < start { return None; }
+    let shifted_start = start.checked_add_months(chrono::Months::new(delta as u32))?;
+    let mut shifted_end = end.checked_add_months(chrono::Months::new(delta as u32))?;
+    // Preserve an explicitly month-end accounting boundary across February/30-day months.
+    if end.succ_opt()?.month() != end.month() {
+        shifted_end = shifted_end.with_day(1)?.checked_add_months(chrono::Months::new(1))?.pred_opt()?;
+    }
+    Some((shifted_start, shifted_end))
+}
+
+async fn reconcile_sources(tx: &mut Tx<'_>, org: i64) -> ApiResult<()> {
+    sqlx::query("UPDATE tbl_energy_calendar_event e SET deleted_at=clock_timestamp() WHERE e.organization_id=$1 AND e.deleted_at IS NULL AND e.kind IN ('contractExpiry','contractRenewal') AND e.contract_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM tbl_energy_contract c WHERE c.id=e.contract_id AND c.organization_id=e.organization_id AND c.deleted_at IS NULL AND e.event_date=CASE WHEN e.kind='contractExpiry' THEN c.valid_to ELSE c.renewal_remind_on END)").bind(org).execute(&mut **tx).await?;
+    let rows: Vec<(i64, NaiveDate, Value, Option<Value>, Option<bool>)> = sqlx::query_as("SELECT e.id,e.event_date,e.data,s.data,s.enabled FROM tbl_energy_calendar_event e LEFT JOIN tbl_energy_station s ON s.id=e.station_id AND s.organization_id=e.organization_id AND s.deleted_at IS NULL WHERE e.organization_id=$1 AND e.kind='billExpected' AND e.deleted_at IS NULL").bind(org).fetch_all(&mut **tx).await?;
+    for (id,date,data,station,enabled) in rows {
+        let valid = station.as_ref().and_then(|s| bill_period(&s["billReminderSchedule"],date)).map(|(start,end)| enabled==Some(true) && date.day()==25 && data["periodStart"]==day(start) && data["periodEnd"]==day(end)).unwrap_or(false);
+        if !valid {
+            sqlx::query("UPDATE tbl_energy_station SET data=data-'billReminderCursor' WHERE organization_id=$2 AND id=(SELECT station_id FROM tbl_energy_calendar_event WHERE id=$1)").bind(id).bind(org).execute(&mut **tx).await?;
+            sqlx::query("UPDATE tbl_energy_calendar_event SET deleted_at=clock_timestamp() WHERE id=$1").bind(id).execute(&mut **tx).await?;
         }
-        sqlx::query(
-            "INSERT INTO tbl_energy_calendar_event (organization_id, landowner_id, station_id, event_date, kind, title, status)
-             VALUES ($1,$2,$3,$4,'billExpected',$5,'pending')",
-        )
-        .bind(org)
-        .bind(landowner_id)
-        .bind(station_id)
-        .bind(event_date)
-        .bind(format!("預期收到電費單（{name}）"))
-        .execute(&mut **tx)
-        .await?;
-        n += 1;
+    }
+    Ok(())
+}
+
+async fn generate_bill_expected(tx: &mut Tx<'_>, org: i64, as_of: NaiveDate, rules: &HashMap<String, RuleRow>) -> ApiResult<i64> {
+    if !rules.get("billExpected").is_some_and(|r| r.enabled) { return Ok(0); }
+    // Lock each source before reading its cursor: simultaneous manual/background runs cannot duplicate events.
+    let stations: Vec<(i64,String,Option<i64>,Value)> = sqlx::query_as("SELECT id,name,landowner_id,data FROM tbl_energy_station WHERE organization_id=$1 AND enabled=true AND deleted_at IS NULL ORDER BY id FOR UPDATE").bind(org).fetch_all(&mut **tx).await?;
+    let through = as_of.with_day(1).unwrap();
+    let mut n=0;
+    for (sid,name,owner,data) in stations {
+        let schedule=&data["billReminderSchedule"];
+        let Some(anchor)=schedule["firstDueMonth"].as_str().and_then(|m| NaiveDate::parse_from_str(&format!("{m}-01"),"%Y-%m-%d").ok()) else {continue;};
+        if bill_period(schedule,anchor).is_none() {continue;}
+        let cursor=&data["billReminderCursor"];
+        let mut month=if cursor["schedule"]==*schedule {
+            cursor["lastMonth"].as_str().and_then(|m| NaiveDate::parse_from_str(m,"%Y-%m-%d").ok()).and_then(|m|m.checked_add_months(chrono::Months::new(1))).unwrap_or(anchor)
+        } else {anchor};
+        let mut processed=None;
+        // Bounded catch-up; the committed cursor resumes the next batch on the next check.
+        // It advances over off-cycle months too, and is reset whenever the explicit schedule changes.
+        for _ in 0..120 {
+            if month>through {break;}
+            if let Some((start,end))=bill_period(schedule,month) {
+                let event_date=month.with_day(25).unwrap();
+                let exists:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM tbl_energy_calendar_event WHERE organization_id=$1 AND station_id=$2 AND kind='billExpected' AND event_date=$3 AND deleted_at IS NULL)").bind(org).bind(sid).bind(event_date).fetch_one(&mut **tx).await?;
+                if !exists {
+                    sqlx::query("INSERT INTO tbl_energy_calendar_event (organization_id,landowner_id,station_id,event_date,kind,title,status,data) VALUES ($1,$2,$3,$4,'billExpected',$5,'pending',$6)").bind(org).bind(owner).bind(sid).bind(event_date).bind(format!("預期收到電費單（{name}）")).bind(json!({"periodStart":day(start),"periodEnd":day(end)})).execute(&mut **tx).await?;
+                    n+=1;
+                }
+            }
+            processed=Some(month);
+            let Some(next)=month.checked_add_months(chrono::Months::new(1)) else {break;};
+            month=next;
+        }
+        if let Some(last)=processed {
+            sqlx::query("UPDATE tbl_energy_station SET data=jsonb_set(data,'{billReminderCursor}',$2) WHERE id=$1").bind(sid).bind(json!({"schedule":schedule,"lastMonth":day(last)})).execute(&mut **tx).await?;
+        }
     }
     Ok(n)
 }
 
-/// `billExpected` 事件：該案場當月已經有電費單了就自動記 `occurred_on`（視同完成，不用再提醒）。
 async fn auto_mark_bill_occurred(tx: &mut Tx<'_>, org: i64, as_of: NaiveDate) -> ApiResult<i64> {
-    let rows: Vec<(i64, i64, NaiveDate)> = sqlx::query_as(
-        "SELECT id, station_id, event_date FROM tbl_energy_calendar_event
-          WHERE organization_id = $1 AND kind = 'billExpected' AND status IN ('pending','overdue')
-            AND occurred_on IS NULL AND deleted_at IS NULL AND station_id IS NOT NULL",
-    )
-    .bind(org)
-    .fetch_all(&mut **tx)
-    .await?;
-    let mut n = 0i64;
-    for (id, station_id, event_date) in rows {
-        let found: bool = sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM tbl_energy_bill b WHERE b.organization_id = $1 AND b.station_id = $2 AND b.deleted_at IS NULL
-               AND (date_trunc('month', b.billing_period_start) = date_trunc('month', $3::date)
-                    OR date_trunc('month', b.issued_at) = date_trunc('month', $3::date)))",
-        )
-        .bind(org)
-        .bind(station_id)
-        .bind(event_date)
-        .fetch_one(&mut **tx)
-        .await?;
-        if found {
-            sqlx::query("UPDATE tbl_energy_calendar_event SET occurred_on = $2, status = 'done' WHERE id = $1 AND deleted_at IS NULL")
-                .bind(id)
-                .bind(as_of)
-                .execute(&mut **tx)
-                .await?;
-            n += 1;
+    // Recompute completion, including reopening when its only source bill is discarded.
+    use crate::ingest::bills::{BillRow,BILL_COLS};
+    let rows:Vec<(i64,i64,Option<NaiveDate>,Value,Value)>=sqlx::query_as("SELECT e.id,e.station_id,e.occurred_on,e.data,s.data FROM tbl_energy_calendar_event e JOIN tbl_energy_station s ON s.id=e.station_id AND s.organization_id=e.organization_id WHERE e.organization_id=$1 AND e.kind='billExpected' AND e.deleted_at IS NULL").bind(org).fetch_all(&mut **tx).await?;
+    let mut n=0;
+    for (id,sid,occurred,event_data,station_data) in rows {
+        let bills:Vec<BillRow>=sqlx::query_as(&format!("SELECT {BILL_COLS} FROM tbl_energy_bill b WHERE b.organization_id=$1 AND b.station_id=$2 AND b.deleted_at IS NULL AND b.billing_period_start::text=$3 AND b.billing_period_end::text=$4 AND (NOT EXISTS(SELECT 1 FROM tbl_energy_ingest_item i WHERE i.organization_id=b.organization_id AND i.bill_id=b.id) OR EXISTS(SELECT 1 FROM tbl_energy_ingest_item i WHERE i.organization_id=b.organization_id AND i.bill_id=b.id AND i.deleted_at IS NULL AND i.status<>'discarded'))")).bind(org).bind(sid).bind(event_data["periodStart"].as_str()).bind(event_data["periodEnd"].as_str()).fetch_all(&mut **tx).await?;
+        let expected=station_data["billReminderSchedule"]["expectedDocTypes"].as_array();
+        // Empty/unset retains the explicitly advertised any-valid-bill policy.
+        // Configured types are AND requirements, using the same manual override/OCR precedence as bill review.
+        let found=!bills.is_empty() && expected.is_none_or(|types| types.iter().all(|t|t.as_str().is_some_and(|kind|bills.iter().any(|b|b.effective_doc_type().as_str()==kind))));
+        if found && occurred.is_none() {
+            sqlx::query("UPDATE tbl_energy_calendar_event SET occurred_on=$2,status='done',data=data || '{\"autoCompleted\":true}'::jsonb WHERE id=$1").bind(id).bind(as_of).execute(&mut **tx).await?; n+=1;
+        } else if !found && occurred.is_some() {
+            sqlx::query("UPDATE tbl_energy_calendar_event SET occurred_on=NULL,status='pending',last_notified_on=NULL WHERE id=$1 AND data->>'autoCompleted'='true'").bind(id).execute(&mut **tx).await?;
         }
     }
     Ok(n)
@@ -260,11 +272,14 @@ struct EventRow {
 pub async fn run_check(tx: &mut Tx<'_>, ctx: &Ctx, as_of: NaiveDate) -> ApiResult<Value> {
     let org = ctx.org_id();
     let rules = load_rules(tx, org).await?;
+    let rent_periods_created = crate::ingest::rent_schedule::generate(tx, ctx, as_of).await?;
+    reconcile_sources(tx, org).await?;
     let generated = generate_contract_expiry(tx, org).await?
         + generate_contract_renewal(tx, org).await?
         + generate_bill_expected(tx, org, as_of, &rules).await?;
     let auto_done = auto_mark_bill_occurred(tx, org, as_of).await?;
 
+    sqlx::query("UPDATE tbl_energy_notification n SET deleted_at=clock_timestamp() FROM tbl_energy_calendar_event e WHERE n.event_id=e.id AND n.organization_id=$1 AND n.deleted_at IS NULL AND (e.deleted_at IS NOT NULL OR e.status='done' OR e.occurred_on IS NOT NULL)").bind(org).execute(&mut **tx).await?;
     let events: Vec<EventRow> = sqlx::query_as(
         "SELECT id, kind, event_date, status, title, last_notified_on FROM tbl_energy_calendar_event
           WHERE organization_id = $1 AND deleted_at IS NULL AND status IN ('pending','overdue') AND occurred_on IS NULL
@@ -289,6 +304,7 @@ pub async fn run_check(tx: &mut Tx<'_>, ctx: &Ctx, as_of: NaiveDate) -> ApiResul
         // 規則沒設定（或關掉）＝那一種提醒不發；狀態轉換已經做完，不受影響。
         let Some(rule) = rules.get(&ev.kind).filter(|r| r.enabled) else { continue };
 
+        if ev.kind == "billExpected" && ev.event_date > as_of { continue; }
         if ev.event_date > as_of {
             // 事前提醒：還沒到期，看 lead_days（工作天或日曆天），且這個事件**還沒發過** upcoming。
             if let Some(lead) = rule.lead_days {
@@ -335,7 +351,7 @@ pub async fn run_check(tx: &mut Tx<'_>, ctx: &Ctx, as_of: NaiveDate) -> ApiResul
     }
 
     Ok(json!({
-        "asOf": day(as_of), "generatedEvents": generated, "autoCompleted": auto_done,
+        "rentPeriodsCreated": rent_periods_created, "asOf": day(as_of), "generatedEvents": generated, "autoCompleted": auto_done,
         "overdueMarked": overdue_marked, "notifications": notifications,
     }))
 }
@@ -355,14 +371,27 @@ pub fn spawn_background(core: CoreRef, secs: u64) -> actix_web::rt::task::JoinHa
     })
 }
 
-async fn tick_all_orgs(core: &CoreRef) -> ApiResult<usize> {
-    let org_ids: Vec<i64> = sqlx::query_scalar("SELECT id FROM tbl_organization WHERE deleted_at IS NULL").fetch_all(&core.pool).await?;
+/// Each organization commits or rolls back independently. One invalid source must not starve other organizations.
+pub async fn tick_all_orgs(core: &CoreRef) -> ApiResult<usize> {
+    let org_ids: Vec<i64> = sqlx::query_scalar("SELECT id FROM tbl_organization WHERE deleted_at IS NULL ORDER BY id").fetch_all(&core.pool).await?;
     let today = core.clock.today();
-    for org_id in &org_ids {
-        let ctx = Ctx::system(core, *org_id);
-        let mut tx = core.pool.begin().await?;
-        run_check(&mut tx, &ctx, today).await?;
-        tx.commit().await?;
+    let mut checked = 0;
+    for org_id in org_ids {
+        let result: ApiResult<()> = async {
+            let ctx = Ctx::system(core, org_id);
+            let mut tx = core.pool.begin().await?;
+            if let Err(error) = run_check(&mut tx, &ctx, today).await {
+                // Explicit rollback releases locks before the next organization starts.
+                tx.rollback().await?;
+                return Err(error);
+            }
+            tx.commit().await?;
+            Ok(())
+        }.await;
+        match result {
+            Ok(()) => checked += 1,
+            Err(error) => log::error!("[energy][reminders] organization {org_id} failed; continuing other organizations: {error}"),
+        }
     }
-    Ok(org_ids.len())
+    Ok(checked)
 }

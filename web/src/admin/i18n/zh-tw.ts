@@ -1266,6 +1266,7 @@ const customChineseTWMessages: TranslationMessages = {
     energyReminderConsole: { name: '提醒設定' },
     energyNotificationConsole: { name: '通知' },
     energyEfTasksConsole: { name: 'EasyFlow 交接' },
+    energyReportsConsole: { name: '發電與租金報表' },
     energyAuditConsole: { name: '稽核紀錄' },
     usage: { name: '用量' },
     integrations: { name: '整合綁定' },

@@ -42,6 +42,7 @@ import CalendarPage from './energyOps/CalendarPage';
 import ReminderSettingsPage from './energyOps/ReminderSettingsPage';
 import NotificationsPage from './energyOps/NotificationsPage';
 import EfTasksPage from './energyOps/EfTasksPage';
+import EnergyReportsPage from './energyOps/EnergyReportsPage';
 // 權限閘（RESOURCE_PERMISSION_MAP／MENU_PERMISSION_MAP）集中在 @/platform/permissions。
 export { canAccessResource, canSeeInMenu, RESOURCE_PERMISSION_MAP, MENU_PERMISSION_MAP } from '@/platform/permissions';
 
@@ -88,6 +89,7 @@ const getResources = (permissions?: string[] | null) => {
     <Resource key="energyReminderConsole" name="energyReminderConsole" list={ReminderSettingsPage} />,
     <Resource key="energyNotificationConsole" name="energyNotificationConsole" list={NotificationsPage} />,
     <Resource key="energyEfTasksConsole" name="energyEfTasksConsole" list={EfTasksPage} />,
+    <Resource key="energyReportsConsole" name="energyReportsConsole" list={EnergyReportsPage} />,
     <Resource key="energyAuditConsole" name="energyAuditConsole" list={AuditPage} />,
   ];
   return all.filter((r) => canAccessResource((r as any).props.name, permissions));

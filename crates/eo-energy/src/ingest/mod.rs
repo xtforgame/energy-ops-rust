@@ -8,6 +8,7 @@ pub mod handlers;
 pub mod recognition;
 pub mod rent_payment;
 pub mod rent_cases;
+pub mod rent_schedule;
 pub mod rent_rules;
 pub mod route;
 pub mod service;
