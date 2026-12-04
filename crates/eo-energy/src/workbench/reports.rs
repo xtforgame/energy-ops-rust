@@ -31,9 +31,44 @@ fn csv_cell(value:&str)->String {
 fn unique_generation(rows:Vec<Value>)->Vec<Value>{
  let mut seen=std::collections::HashSet::new();
  rows.into_iter().filter(|r|{
-  if !r["sourceHash"].as_str().is_some_and(|h|!h.is_empty())||!r["page"].as_i64().is_some_and(|p|p>0){return true;}
-  seen.insert(json!([r["sourceHash"],r["page"],r["docType"],r["periodStart"],r["periodEnd"],r["generationKwh"]]).to_string())
+  let meter=generation_meter(r);
+  if meter.is_none()||!r["sourceHash"].as_str().is_some_and(|h|!h.is_empty())||!r["page"].as_i64().is_some_and(|p|p>0){return true;}
+  seen.insert(json!([r["stationId"],meter,r["sourceHash"],r["page"],r["docType"],r["periodStart"],r["periodEnd"],r["generationKwh"]]).to_string())
  }).collect()
+}
+fn generation_meter(row:&Value)->Option<String>{
+ row["stationMeterId"].as_i64().map(|id|format!("meter:{id}"))
+  .or_else(||eo_domain::business_key::normalize_customer_number(row["customerNumber"].as_str()).map(|n|format!("customer:{n}")))
+}
+fn same_generation_meter(a:&Value,b:&Value)->bool{
+ if let (Some(a),Some(b))=(a["stationMeterId"].as_i64(),b["stationMeterId"].as_i64()){return a==b;}
+ let raw=|r:&Value|eo_domain::business_key::normalize_customer_number(r["customerNumber"].as_str());
+ match (raw(a),raw(b)){(Some(a),Some(b))=>a==b,_=>generation_meter(a).is_some()&&generation_meter(b).is_some()}
+}
+/// Multiple documents for the same meter/type/period may be revisions or different
+/// sources. Without conclusive source identity, preserve them for review, never sum.
+fn reconcile_generation(rows:Vec<Value>)->Vec<Value>{
+ let mut rows=unique_generation(rows);
+ let mut periods:std::collections::HashMap<String,Vec<usize>>=std::collections::HashMap::new();
+ for(i,row)in rows.iter().enumerate(){
+  if row["periodStart"].as_str().and_then(crate::common::parse_day).is_some()&&row["periodEnd"].as_str().and_then(crate::common::parse_day).is_some(){
+   periods.entry(json!([row["stationId"],row["docType"],row["periodStart"],row["periodEnd"]]).to_string()).or_default().push(i);
+  }
+ }
+ for indices in periods.values(){
+  for &i in indices{
+   let meter=generation_meter(&rows[i]);
+   let conflicts:Vec<_>=indices.iter().copied().filter(|&j|j!=i&&(meter.is_none()||same_generation_meter(&rows[i],&rows[j]))).collect();
+   if conflicts.is_empty(){continue;}
+   rows[i]["generationKwhReference"]=rows[i]["generationKwh"].clone();rows[i]["generationKwh"]=Value::Null;
+   let ids:Vec<_>=std::iter::once(i).chain(conflicts).map(|j|rows[j]["billId"].clone()).collect();
+   let labels=ids.iter().filter_map(Value::as_i64).map(|id|format!("#{id}")).collect::<Vec<_>>().join("、");
+   rows[i]["conflictingBillIds"]=json!(ids);
+   let original=rows[i]["generationKwhReference"].as_str().unwrap_or("未提供");
+   rows[i]["issues"]=json!([format!("{}；原值 {original} kWh，未計入發電量合計（來源單據 {labels}）",if meter.is_some(){"同電號、單據類型與期間有多筆來源，尚未確認是否重複或換版"}else{"同期間存在其他來源且本筆電號不明；請確認電號及是否重複"})]);
+  }
+ }
+ rows
 }
 #[cfg(test)] mod tests {
  use super::*;
@@ -59,9 +94,33 @@ fn unique_generation(rows:Vec<Value>)->Vec<Value>{
   assert_eq!(csv_cell("123.20"),"\"123.20\"");
  }
  #[test] fn repeated_pdf_page_once_but_distinct_page_or_revision_preserved(){
-  let row=json!({"sourceHash":"abc","page":1,"periodStart":"2026-10-01","periodEnd":"2026-10-31","generationKwh":"1.20","docType":"generation"});
+  let row=json!({"customerNumber":"M1","sourceHash":"abc","page":1,"periodStart":"2026-10-01","periodEnd":"2026-10-31","generationKwh":"1.20","docType":"generation"});
   let mut next=row.clone();next["page"]=json!(2);let mut revision=row.clone();revision["generationKwh"]=json!("1.30");
   assert_eq!(unique_generation(vec![row.clone(),row,next,revision]).len(),3);
+ }
+ #[test] fn same_meter_period_candidates_are_excluded_but_distinct_meters_and_types_survive(){
+  let row=json!({"billId":2,"stationId":1,"customerNumber":"11-00","sourceHash":"same","page":null,"periodStart":"2026-10-01","periodEnd":"2026-10-31","generationKwh":"28394","docType":"retailerSale"});
+  let mut repeated=row.clone();repeated["billId"]=json!(13);repeated["customerNumber"]=json!("1100");
+  let mut other_meter=row.clone();other_meter["billId"]=json!(15);other_meter["customerNumber"]=json!("2200");
+  let mut other_type=row.clone();other_type["billId"]=json!(3);other_type["docType"]=json!("renewableSurplus");other_type["generationKwh"]=json!("1085");
+  let result=reconcile_generation(vec![row,repeated,other_meter,other_type]);
+  assert_eq!(result.len(),4);assert!(result[0]["generationKwh"].is_null());assert!(result[1]["generationKwh"].is_null());
+  assert_eq!(result[0]["generationKwhReference"],"28394");assert!(result[0]["issues"][0].as_str().unwrap().contains("#13"));
+  assert_eq!(exact_summary(&result,"generationKwh").unwrap()["knownTotal"],"29479");
+ }
+ #[test] fn exact_source_dedup_respects_meters_and_unknown_or_revised_sources_need_review(){
+  let row=json!({"billId":1,"stationId":1,"customerNumber":"M1","sourceHash":"abc","page":1,"periodStart":"2026-10-01","periodEnd":"2026-10-31","generationKwh":"100","docType":"generation"});
+  let mut other=row.clone();other["billId"]=json!(2);other["customerNumber"]=json!("M2");
+  let result=reconcile_generation(vec![row.clone(),row.clone(),other]);assert_eq!(result.len(),2);assert_eq!(exact_summary(&result,"generationKwh").unwrap()["knownTotal"],"200");
+  let mut revision=row.clone();revision["billId"]=json!(3);revision["sourceHash"]=json!("different");revision["generationKwh"]=json!("101");
+  let result=reconcile_generation(vec![row.clone(),revision]);assert!(result.iter().all(|r|r["generationKwh"].is_null()));
+  let mut unknown=row.clone();unknown["billId"]=json!(4);unknown["customerNumber"]=Value::Null;
+  let result=reconcile_generation(vec![row,unknown]);assert_eq!(result[0]["generationKwh"],"100");assert!(result[1]["generationKwh"].is_null());
+  let mut a=json!({"billId":5,"stationId":1,"stationMeterId":10,"customerNumber":"M1","sourceHash":"abc","page":1,"periodStart":"2026-10-01","periodEnd":"2026-10-31","generationKwh":"100","docType":"generation"});
+  let mut b=a.clone();b["billId"]=json!(6);b["stationMeterId"]=json!(11);
+  let result=reconcile_generation(vec![a.clone(),b]);assert_eq!(exact_summary(&result,"generationKwh").unwrap()["knownTotal"],"200","explicitly distinct meter IDs remain separate");
+  let mut missing_id=a.clone();missing_id["stationMeterId"]=Value::Null;missing_id["billId"]=json!(7);a["page"]=Value::Null;
+  assert!(reconcile_generation(vec![a,missing_id]).iter().all(|r|r["generationKwh"].is_null()),"a missing meter ID cannot evade same-customer ambiguity");
  }
 }
 
@@ -86,9 +145,9 @@ async fn report(core:&CoreRef,user:&CurrentUser,org:i64,f:&Filters)->ApiResult<V
   for b in bills {
    let start=b.billing_period_start.map(|d|d.to_string());if !f.matches_period(start.as_deref()){continue;}
    let page=eo_domain::taipower_extractor::as_canonical_record(&b.ocr_raw).and_then(|r|r.fields.get("generationKwh").and_then(|v|v.evidence.as_ref()).and_then(|e|e.page_number));
-   generation.push(json!({"kind":"generation","billId":b.id,"stationId":sid,"stationName":s["name"],"companyId":s["companyId"],"companyName":s["companyName"],"periodStart":start,"periodEnd":b.billing_period_end,"generationKwh":b.generation_kwh.map(|v|v.to_string()),"systemRentAmount":null,"actualPaidAmount":null,"paymentState":"unknown","sourceHash":b.source_attachment_id.and_then(|id|hashes.get(&id)),"page":page,"docType":b.effective_doc_type().as_str()}));
+   generation.push(json!({"kind":"generation","billId":b.id,"customerNumber":b.customer_number_raw,"stationMeterId":b.station_meter_id,"attachmentId":b.source_attachment_id,"stationId":sid,"stationName":s["name"],"companyId":s["companyId"],"companyName":s["companyName"],"periodStart":start,"periodEnd":b.billing_period_end,"generationKwh":b.generation_kwh.map(|v|v.to_string()),"systemRentAmount":null,"actualPaidAmount":null,"paymentState":"unknown","sourceHash":b.source_attachment_id.and_then(|id|hashes.get(&id)),"page":page,"docType":b.effective_doc_type().as_str()}));
   }
-  rows.extend(unique_generation(generation));
+  rows.extend(reconcile_generation(generation));
   let mut rental=crate::ingest::rent_payment::station_items(core,org,sid,s,None).await?;
   // Fixed contracts may have no bills. Explicit month anchors discover their
   // cycles; de-duplication below prevents repeating quarterly/yearly rent.

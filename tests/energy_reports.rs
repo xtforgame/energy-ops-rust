@@ -2,6 +2,25 @@ use crate::support::TestApp;
 use serde_json::{json,Value};
 
 #[actix_web::test]
+async fn report_preserves_ambiguous_generation_sources_without_double_counting_distinct_meters(){
+ let app=TestApp::new().await;let(admin,org)=app.energy_org("report-meter-ambiguity").await;
+ let owner=app.landowner(org,"Meter owner").await;let sid=app.station(org,owner,"METER-REPORT","Meter report").await;
+ let mut ids=Vec::new();
+ for(meter,kind,kwh)in [("11-00","renewableSurplus","100"),("1100","renewableSurplus","100"),("2200","renewableSurplus","100"),("1100","retailerSale","50")]{
+  let id=app.bill(org,Some(sid),"2026-10-01","2026-10-31",None,Some(kwh)).await;ids.push(id);
+  sqlx::query("UPDATE tbl_energy_bill SET customer_number_raw=$1,doc_type=$2 WHERE id=$3").bind(meter).bind(kind).bind(id).execute(&app.core.pool).await.unwrap();
+ }
+ let path=app.e(org,&format!("/reports?stationId={sid}&year=2026&month=10"));
+ let report=expect_status!(app.get(&admin,&path).await,200);
+ assert_eq!(report["summary"]["generationKwh"]["knownTotal"],"150.000");assert_eq!(report["summary"]["generationKwh"]["missingCount"],2);
+ let rows=report["items"].as_array().unwrap();assert_eq!(rows.len(),4,"ambiguous documents stay available for review");
+ for id in &ids[..2]{let row=rows.iter().find(|r|r["billId"]==*id).unwrap();assert!(row["generationKwh"].is_null());assert_eq!(row["generationKwhReference"],"100.000");assert_eq!(row["conflictingBillIds"].as_array().unwrap().len(),2);assert!(!row["issues"].as_array().unwrap().is_empty());}
+ assert_eq!(rows.iter().find(|r|r["billId"]==ids[2]).unwrap()["customerNumber"],"2200");
+ let csv=app.req(Some(&admin),reqwest::Method::GET,&app.e(org,&format!("/reports.csv?stationId={sid}&year=2026&month=10"))).send().await.unwrap().text().await.unwrap();
+ assert_eq!(csv.matches("\"100.000\"").count(),1);assert!(csv.contains(&format!("#{}",ids[0])));assert!(csv.contains(&format!("#{}",ids[1])));
+}
+
+#[actix_web::test]
 async fn undated_fixed_rule_reference_never_adds_to_manual_rental_period(){
  let app=TestApp::new().await;let(admin,org)=app.energy_org("report-manual-reference").await;
  let owner=app.landowner(org,"Reference owner").await;let sid=app.station(org,owner,"MANUAL-REFERENCE","Manual reference station").await;

@@ -15,6 +15,7 @@ $intake=Join-Path $target 'mail-intake';New-Item -ItemType Directory -Path $inta
 foreach($name in @('ingest-folder.mjs','form-fields.generated.mjs')){Copy-Item -LiteralPath (Join-Path $repo ('scripts\mail-intake\'+$name)) -Destination (Join-Path $intake $name)}
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Update-Intake.ps1') -Destination $target
 Copy-Item -LiteralPath (Join-Path $repo 'docs\2026-12-04-交付部署與驗證.md') -Destination (Join-Path $target '部署與驗證說明.md')
+Copy-Item -LiteralPath (Join-Path $repo 'docs\2026-12-04-本地交付驗證結果.md') -Destination (Join-Path $target '本地交付驗證結果.md')
 # Windows PowerShell 5.1 reads UTF-8 without BOM as a legacy code page.
 Get-ChildItem $target -Filter '*.ps1' -File -Recurse|ForEach-Object {[IO.File]::WriteAllText($_.FullName,[IO.File]::ReadAllText($_.FullName),[Text.UTF8Encoding]::new($true))}
 $commit=(& git -C $repo rev-parse HEAD).Trim()
