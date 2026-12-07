@@ -25,7 +25,7 @@ try {
             & $node $collector run
             if($LASTEXITCODE -ne 0){Write-Warning '本輪收信未全部成功；仍匯入已下載完成的檔案，請查看收信工具紀錄。'}
         }
-        if(Test-Path -LiteralPath $ready){
+        if($true){ # Also service platform-only manual uploads when the mail folder is absent.
             & $node (Join-Path $PSScriptRoot 'ingest-folder.mjs') --folder $ready --metadata (Join-Path $config.outputDirectory 'metadata') --state $StateDirectory --base-url $BaseUrl --org-id $OrgId
             if($LASTEXITCODE -ne 0){Write-Warning '平台匯入有未完成項目，請查看 last-run.json。'}
         }

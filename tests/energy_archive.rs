@@ -1,0 +1,43 @@
+use crate::{support::TestApp,energy_recognition::upload_as};
+use serde_json::{json,Value};
+#[actix_web::test]
+async fn manual_pdf_archive_claim_report_retry_and_org_isolation(){
+ let app=TestApp::new().await;let(owner,org)=app.energy_org("archive").await;
+ let cfg=app.e(org,"/archive/config");
+ let mut c=app.get(&owner,&cfg).await.1["config"].clone();assert_eq!(c["enabled"],false);
+ c["enabled"]=json!(true);c["root"]=json!("relative");assert_eq!(app.post(&owner,&cfg,c.clone()).await.0.as_u16(),400);
+ c["root"]=json!("\\\\fileserver\\案場電費單據");let(s,saved)=app.post(&owner,&cfg,c.clone()).await;assert_eq!(s.as_u16(),200,"{saved}");
+ assert_eq!(app.post(&owner,&cfg,c).await.0.as_u16(),409);
+ let b=app.post(&owner,&app.e(org,"/ingest-batches"),json!({"fileCount":1})).await.1;
+ let(s,a)=upload_as(&app,&owner,&app.e(org,&format!("/ingest-batches/{}/attachments",b["id"])),"123456.pdf","application/pdf",b"%PDF-1.4\nmanual".to_vec()).await;assert_eq!(s,200,"{a}");
+ let id=a["attachmentId"].as_i64().or(a["id"].as_i64()).expect("attachment id");
+ let base=app.e(org,&format!("/archive/tasks/{id}"));
+ let(s,t)=app.post(&owner,&format!("{base}/claim"),json!({})).await;assert_eq!(s.as_u16(),200,"{t}");let t=t["task"].clone();
+ assert_eq!(t["payload"]["originalFilename"],"123456.pdf");assert_eq!(t["payload"]["documents"],json!([]));
+ assert_eq!(app.post(&owner,&format!("{base}/claim"),json!({})).await.1["task"],Value::Null);
+ let mut r=json!({"status":"retry","reason":"ENOENT","token":t["token"],"revision":t["revision"]});
+ assert_eq!(app.post(&owner,&format!("{base}/report"),r.clone()).await.0.as_u16(),200);
+ assert_eq!(app.post(&owner,&format!("{base}/claim"),json!({})).await.1["task"],Value::Null);
+ sqlx::query("UPDATE tbl_energy_archive_task SET retry_at=clock_timestamp()-interval '1 second' WHERE organization_id=$1").bind(org).execute(&app.core.pool).await.unwrap();
+ let t2=app.post(&owner,&format!("{base}/claim"),json!({})).await.1["task"].clone();assert_ne!(t2["token"],t["token"]);
+ assert_eq!(app.post(&owner,&format!("{base}/report"),r.clone()).await.0.as_u16(),409);
+ r["token"]=t2["token"].clone();r["status"]=json!("needs_metadata");r["reason"]=json!("missing_bills");
+ assert_eq!(app.post(&owner,&format!("{base}/report"),r).await.0.as_u16(),200);
+ let list=app.get(&owner,&app.e(org,"/archive/tasks")).await.1;assert_eq!(list["items"][0]["state"],"needs_metadata");
+ let owner_id=app.landowner(org,"測試地主").await;let sid=app.station(org,owner_id,"123456","手動案場").await;
+ let bill=app.bill(org,None,"2026-10-01","2026-10-31",Some("100"),Some("20")).await;
+ sqlx::query("UPDATE tbl_energy_bill SET source_attachment_id=$2,station_id=$3,review_status='reviewed',doc_type='renewableSurplus' WHERE id=$1").bind(bill).bind(id).bind(sid).execute(&app.core.pool).await.unwrap();
+ sqlx::query("UPDATE tbl_energy_ingest_item SET status='extracted',bill_id=$2 WHERE attachment_id=$1").bind(id).bind(bill).execute(&app.core.pool).await.unwrap();
+ let t3=app.post(&owner,&format!("{base}/claim"),json!({})).await.1["task"].clone();
+ assert_eq!(t3["payload"]["documents"][0]["bill"]["station"]["name"],"手動案場");
+ assert_eq!(t3["payload"]["documents"][0]["bill"]["docType"],"renewableSurplus");
+ let good=json!({"status":"archived","token":t3["token"],"revision":t3["revision"],"hash":t3["payload"]["hash"],"destination":"\\\\fileserver\\案場電費單據\\台電電費單\\2026\\10\\公司\\123456.pdf"});
+ assert_eq!(app.post(&owner,&format!("{base}/report"),good).await.0.as_u16(),200);
+ assert_eq!(app.post(&owner,&format!("{base}/claim"),json!({})).await.1["task"],Value::Null);
+ sqlx::query("UPDATE tbl_energy_bill SET billing_period_end='2026-11-30' WHERE id=$1").bind(bill).execute(&app.core.pool).await.unwrap();
+ assert_eq!(app.post(&owner,&format!("{base}/claim"),json!({})).await.1["reason"],"classification_changed_needs_review");
+ let(other,other_org)=app.energy_org("otherarchive").await;
+ assert_eq!(app.get(&other,&cfg).await.0.as_u16(),403);
+ assert_eq!(app.post(&other,&app.e(other_org,&format!("/archive/tasks/{id}/claim")),json!({})).await.1["task"],Value::Null);
+ assert_eq!(app.get(&other,&app.e(other_org,"/archive/tasks")).await.1["items"],json!([]));
+}

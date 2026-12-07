@@ -3,6 +3,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { createHash } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
+import {archivePlatform} from './platform-archive.mjs';
 import {archiveBatch} from './share-archive.mjs';
 import {applicationFieldRows,paymentFormHtml,rentApplicationHtml,rentPreviewFields,rentCalculationDescription,rentDocumentChecklistHtml} from './form-fields.generated.mjs';
 
@@ -12,7 +13,8 @@ const fieldNames={applicant:'申請人',department:'申請部門',paymentDate:'�
 function rentGaps(r){return [...new Set([...(r.issues??[]),...(r.sourceBlockers??[]),...(r.requirements??[]),...(r.warnings??[]),...(r.application?.missingFields??[]).map(k=>`尚缺${fieldNames[k]??k}`)])];}
 async function files(root) {
   const result = [];
-  for (const entry of await fs.readdir(root, { withFileTypes:true })) {
+  const entries=await fs.readdir(root,{withFileTypes:true}).catch(e=>{if(e.code==='ENOENT')return [];throw e;});
+  for (const entry of entries) {
     const name = path.join(root, entry.name);
     if (entry.isDirectory()) result.push(...await files(name));
     else if (entry.isFile() && /\.pdf$/i.test(entry.name)) result.push(name);
@@ -60,7 +62,7 @@ export async function ingestFolder(config, fetcher = fetch) {
     const report=[];
     const receipts=[];
     if(config.metadataDirectory){
-      for(const file of await fs.readdir(config.metadataDirectory)){
+      for(const file of await fs.readdir(config.metadataDirectory).catch(e=>{if(e.code==='ENOENT')return [];throw e;})){
         if(!file.endsWith('.json'))continue;
         try{
           const r=JSON.parse(await fs.readFile(path.join(config.metadataDirectory,file),'utf8'));
@@ -160,7 +162,21 @@ export async function ingestFolder(config, fetcher = fetch) {
     }
     // Archive is an independent, read-only platform pass: failures never undo uploads.
     let archiveReport=[];
-    if(config.archive?.enabled){
+    if(!config.skipPlatformArchive){
+      try{
+        const download=async id=>{
+          const r=await fetcher(base.origin+prefix+`/attachments/${id}/download`,{headers:{cookie},redirect:'error',signal:AbortSignal.timeout(60000)});
+          if(!r.ok)throw Error(`attachment_download_${r.status}`);
+          const reader=r.body.getReader(),chunks=[];let size=0;
+          try{for(;;){const {done,value}=await reader.read();if(done)break;size+=value.byteLength;if(size>100*1024*1024)throw Error('source_too_large');chunks.push(value);}}finally{await reader.cancel();}
+          return Buffer.concat(chunks);
+        };
+        archiveReport=await archivePlatform({request,download,stateDir:path.join(config.stateDir,'platform-archive')});
+        if(archiveReport.length)report.push({status:'archive_summary',items:archiveReport});
+      }catch(e){report.push({status:'archive_error',message:e.message});}
+    }
+
+    if(config.skipPlatformArchive&&config.archive?.enabled){
       try{
         const jobs=[];
         for(const entry of Object.values(state.files)){

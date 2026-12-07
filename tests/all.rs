@@ -31,3 +31,5 @@ mod energy_station_rent_rules;
 mod energy_rent_cases;
 mod energy_rent_schedule;
 mod energy_reports;
+
+mod energy_archive;

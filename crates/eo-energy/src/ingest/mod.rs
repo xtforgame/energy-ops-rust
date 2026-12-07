@@ -2,6 +2,7 @@
 //! 開機時另外負責示範資料（`EO_DEMO_SEED=1`）。
 
 pub mod bills;
+pub mod archive;
 pub mod ef_tasks;
 mod station_names;
 pub mod handlers;
@@ -49,6 +50,11 @@ impl eo_platform::azldi::Plugin for IngestPlugin {
 #[async_trait::async_trait]
 impl AppPlugin for IngestPlugin {
     fn configure_routes(&self, cfg: &mut RouteRegistrar<'_>, _self_arc: &Arc<dyn AppPlugin>) {
+        cfg.get(&path("/archive/config"), web::get().to(archive::get_config));
+        cfg.post(&path("/archive/config"), web::post().to(archive::save_config));
+        cfg.get(&path("/archive/tasks"), web::get().to(archive::list));
+        cfg.post(&path("/archive/tasks/{attachmentId}/claim"), web::post().to(archive::claim));
+        cfg.post(&path("/archive/tasks/{attachmentId}/report"), web::post().to(archive::report));
         cfg.get(&path("/ef-tasks"), web::get().to(ef_tasks::list));
         cfg.post(&path("/ef-tasks/claim"), web::post().to(ef_tasks::claim));
         cfg.post(&path("/ef-tasks/{taskId}/resolve"), web::post().to(ef_tasks::resolve));
