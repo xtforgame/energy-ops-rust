@@ -3,6 +3,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { createHash } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
+import {archiveBatch} from './share-archive.mjs';
 import {applicationFieldRows,paymentFormHtml,rentApplicationHtml,rentPreviewFields,rentCalculationDescription,rentDocumentChecklistHtml} from './form-fields.generated.mjs';
 
 const escape = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -83,6 +84,7 @@ export async function ingestFolder(config, fetcher = fetch) {
         if(sources.some(r=>r.sha256!==hash)){report.push({name,status:'receipt_content_mismatch'});continue;}
       }
       let entry=state.files[hash];
+      if(entry){entry.archiveSource=name;await persist();}
       const provenance=sources.map(({messageId,sourceUrl,subject,name,key})=>({messageId,sourceUrl,subject,name,key}));
       if(entry&&provenance.length){entry.sources=[...new Map([...(entry.sources??[]),...provenance].map(r=>[r.key||r.messageId,r])).values()];await persist();}
       if(entry?.status==='ready'&&entry.formsVersion===2&&!config.refreshForms){report.push({name,status:'already_prepared',billId:entry.billId,reviewUrl:entry.reviewUrl,bills:entry.bills,rentForms:entry.rentForms});continue;}
@@ -156,7 +158,31 @@ export async function ingestFolder(config, fetcher = fetch) {
       } catch(e) {report.push({name,status:'error',batchId:entry?.batchId,message:e.message});}
       } catch(e) {report.push({name,status:'error',message:e.message});}
     }
-    await fs.writeFile(path.join(config.stateDir,'last-run.json'),JSON.stringify({at:new Date().toISOString(),report},null,2));
+    // Archive is an independent, read-only platform pass: failures never undo uploads.
+    let archiveReport=[];
+    if(config.archive?.enabled){
+      try{
+        const jobs=[];
+        for(const entry of Object.values(state.files)){
+          if(!entry.bills?.length)continue;
+          const originalNames=[...new Set((entry.sources??[]).map(s=>s.name).filter(Boolean))];
+          const job={source:entry.archiveSource??entry.name,hash:entry.hash,originalFilename:originalNames.length===1?originalNames[0]:path.basename(entry.name),documents:[]};
+          try{
+            if(entry.status!=='ready')throw Error('incomplete_pdf_requires_review');
+            for(const b of entry.bills){
+              const bill=await request('GET',`/bills/${b.billId}`);
+              const application=await request('GET',`/bills/${b.billId}/easyflow-application`);
+              job.documents.push({bill,application});
+            }
+          }catch(e){job.error=e.message;job.documents=[];}
+          jobs.push(job);
+        }
+        archiveReport=await archiveBatch(jobs,config.archive,path.join(config.stateDir,'archive'));
+      }catch(e){archiveReport=[{status:'archive_error',reason:e.message}];}
+      const counts={};for(const item of archiveReport)counts[item.status]=(counts[item.status]??0)+1;
+      report.push({status:'archive_summary',counts,reportPath:path.join(config.stateDir,'archive','archive-last-run.json'),issues:archiveReport.filter(r=>['archive_error','needs_metadata','retry','retry_wait','classification_changed_needs_review','archived_conflict'].includes(r.status))});
+    }
+    await fs.writeFile(path.join(config.stateDir,'last-run.json'),JSON.stringify({at:new Date().toISOString(),report,archiveReport},null,2));
     return report;
   } finally {await lock.close();await fs.unlink(lockPath);}
 }
@@ -165,7 +191,10 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(path.resolve(process.argv[1]
   const args=process.argv.slice(2),get=k=>args[args.indexOf(k)+1];
   const required=['--folder','--state','--base-url','--org-id'];
   if(required.some(k=>!args.includes(k)))throw Error('用法：node ingest-folder.mjs --folder <ready目錄> --state <狀態目錄> --base-url <平台網址> --org-id <組織ID>');
-  ingestFolder({folder:get('--folder'),stateDir:get('--state'),baseUrl:get('--base-url'),orgId:Number(get('--org-id')),metadataDirectory:args.includes('--metadata')?get('--metadata'):undefined,refreshForms:args.includes('--refresh-forms'),username:process.env.EO_INTAKE_USER,password:process.env.EO_INTAKE_PASSWORD})
+  let archive;
+  try{archive=JSON.parse((await fs.readFile(args.includes('--archive-config')?get('--archive-config'):new URL('./archive-config.json',import.meta.url),'utf8')).replace(/^\uFEFF/,''));}
+  catch(e){if(e.code!=='ENOENT')console.error('公槽設定無法讀取，本輪不歸檔，平台匯入繼續：'+e.message);}
+  ingestFolder({archive,folder:get('--folder'),stateDir:get('--state'),baseUrl:get('--base-url'),orgId:Number(get('--org-id')),metadataDirectory:args.includes('--metadata')?get('--metadata'):undefined,refreshForms:args.includes('--refresh-forms'),username:process.env.EO_INTAKE_USER,password:process.env.EO_INTAKE_PASSWORD})
     .then(r=>{console.log(JSON.stringify(r,null,2));if(r.some(x=>['error','needs_reconciliation','failed','unclassified','too_large','not_pdf','needs_rule','partial','invalid_receipt','receipt_content_mismatch'].includes(x.status)))process.exitCode=1;})
     .catch(e=>{console.error(e.message);process.exitCode=1;});
 }

@@ -67,3 +67,6 @@ node .\ingest-folder.mjs --folder 'C:\EnergyOps\WebMailInbox\ready' --state 'C:\
 - 已下載 HTML 是當時快照；審核請回到平台讀取最新來源與狀態。
 
 人工確認後若要更新已下載快照，加 `--refresh-forms`。只重讀既有批次與表單，不重新上傳 PDF。
+# 公槽歸檔
+
+可選歸檔已接入原匯入循環，預設停用；設定與限制見 [SHARE-ARCHIVE.md](SHARE-ARCHIVE.md)。更新時必須一起帶入 `share-archive.mjs`，不能只替換 `ingest-folder.mjs`。

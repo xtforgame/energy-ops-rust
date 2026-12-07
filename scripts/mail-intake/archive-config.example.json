@@ -1,0 +1,8 @@
+{
+  "enabled": false,
+  "root": "",
+  "dateField": "",
+  "yearFormat": "gregorian",
+  "retryMinutes": 30,
+  "timeoutMs": 30000
+}

@@ -1,0 +1,130 @@
+import fs from 'node:fs/promises';
+import {constants} from 'node:fs';
+import path from 'node:path';
+import {createHash} from 'node:crypto';
+import {fork} from 'node:child_process';
+import {fileURLToPath} from 'node:url';
+
+const digest=b=>createHash('sha256').update(b).digest('hex');
+const dates=['billingPeriodStart','billingPeriodEnd','issuedAt'];
+const taipower=new Set(['renewableSurplus','renewableNoSurplus','consumptionDevice','consumptionDeviceRental','electricityBill','consumptionBill']);
+function component(v,label){
+ if(typeof v!=='string'||!v.trim())throw Error(`missing_${label}`);
+ if(v!==v.trim()||/[<>:"/\\|?*\x00-\x1f]/.test(v)||/[. ]$/.test(v)||/^(con|prn|aux|nul|com[0-9]|lpt[0-9])(?:\.|$)/i.test(v)||v==='.'||v==='..')throw Error(`unsafe_${label}`);
+ return v;
+}
+export function classifyArchive(documents,config){
+ if(!dates.includes(config.dateField))throw Error('missing_or_invalid_dateField');
+ if(!['gregorian','roc'].includes(config.yearFormat))throw Error('invalid_yearFormat');
+ if(!documents?.length)throw Error('missing_bills');
+ const routes=documents.map(({bill,application})=>{
+  if(!bill?.stationId)throw Error('missing_stationId');
+  if(bill.reviewStatus!=='reviewed')throw Error('awaiting_review');
+  const company=component(application?.fields?.find(f=>f.key==='companyName')?.value,'companyName');
+  const station=component(bill.station?.name,'stationName');
+  const day=bill[config.dateField];
+  if(typeof day!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(day)||!Number.isFinite(Date.parse(day))||new Date(day).toISOString().slice(0,10)!==day)throw Error('missing_or_invalid_date');
+  const year=Number(day.slice(0,4))-(config.yearFormat==='roc'?1911:0);
+  if(year<1)throw Error('invalid_year');
+  const ym=[String(year),day.slice(5,7)];
+  const parts=taipower.has(bill.docType)?['台電電費單',...ym,company]:bill.docType==='retailerSale'?['轉供電費單',company,station,...ym]:null;
+  if(!parts)throw Error('unknown_docType');
+  return {stationId:bill.stationId,parts};
+ });
+ if(new Set(routes.map(r=>JSON.stringify(r))).size!==1)throw Error('mixed_pdf_requires_split');
+ return routes[0].parts;
+}
+async function hashFile(file){return digest(await fs.readFile(file));}
+async function directory(dir){const st=await fs.lstat(dir);if(!st.isDirectory()||st.isSymbolicLink())throw Error('unsafe_directory');}
+async function ensurePath(root,parts){
+ // The configured share must exist. Do not manufacture a missing drive or UNC root.
+ await directory(root);
+ let current=root;
+ for(const part of parts){current=path.join(current,component(part,'directory'));await fs.mkdir(current).catch(e=>{if(e.code!=='EEXIST')throw e;});await directory(current);}
+ return current;
+}
+export async function archiveFile(job,config){
+ if(!/^[a-f0-9]{64}$/.test(job.hash))throw Error('invalid_source_hash');
+ if(!config.root||!path.isAbsolute(config.root))throw Error('invalid_root');
+ const original=component(job.originalFilename,'filename');
+ if(!/\.pdf$/i.test(original))throw Error('unsupported_filename');
+ const parts=classifyArchive(job.documents,config);
+ const root=path.resolve(config.root);
+ const stat=await fs.lstat(job.source);if(!stat.isFile()||stat.isSymbolicLink()||stat.size>100*1024*1024)throw Error('unsafe_source');
+ if(await hashFile(job.source)!==job.hash)throw Error('source_hash_changed');
+ const dir=await ensurePath(root,parts);
+ // This also discovers pre-existing manually archived identical PDFs in the same category.
+ for(const e of await fs.readdir(dir,{withFileTypes:true})){
+  if(e.isFile()&&/\.pdf$/i.test(e.name)){
+   const candidate=path.join(dir,e.name);
+   if((await fs.stat(candidate)).size===stat.size&&await hashFile(candidate)===job.hash)return {status:'duplicate',destination:candidate};
+  }
+ }
+ let target=path.join(dir,original),conflict=false;
+ try {await fs.lstat(target);conflict=true;}catch(e){if(e.code!=='ENOENT')throw e;}
+ if(conflict){target=path.join(await ensurePath(root,[...parts,'_同名不同內容',job.hash]),original);}
+ try{await fs.copyFile(job.source,target,constants.COPYFILE_EXCL);}
+ catch(e){
+  if(e.code!=='EEXIST')throw e;
+  const targetStat=await fs.lstat(target);
+  if(targetStat.isFile()&&!targetStat.isSymbolicLink()&&await hashFile(target)===job.hash)return {status:'duplicate',destination:target};
+  throw Error('destination_conflict_requires_review');
+ }
+ if(await hashFile(target)!==job.hash||await hashFile(job.source)!==job.hash)throw Error('copy_verification_failed');
+ return {status:conflict?'archived_conflict':'archived',destination:target};
+}
+
+// Bound stalled SMB operations to a child process; no Promise.race with a copy still writing.
+export function runArchiveWorker(job,config,{workerUrl=import.meta.url}={}){
+ return new Promise((resolve,reject)=>{
+  const child=fork(fileURLToPath(workerUrl),['--copy-worker'],{stdio:['ignore','ignore','ignore','ipc'],env:{SystemRoot:process.env.SystemRoot,PATH:process.env.PATH,TEMP:process.env.TEMP}});
+  let answer,timedOut=false;
+  const timer=setTimeout(()=>{timedOut=true;child.kill();},Math.max(100,Math.min(config.timeoutMs??30000,120000)));
+  child.on('message',v=>{answer=v;});
+  child.on('error',e=>{clearTimeout(timer);reject(e);});
+  child.on('exit',()=>{clearTimeout(timer);if(timedOut)reject(Error('archive_timeout'));else if(answer?.ok)resolve(answer.result);else reject(Error(answer?.error??'archive_worker_failed'));});
+  child.send({job,config});
+ });
+}
+if(process.argv.includes('--copy-worker')){
+ process.once('disconnect',()=>process.exit(1));
+ process.once('message',async({job,config})=>{
+ try{const result=await archiveFile(job,config);process.send({ok:true,result},()=>process.exit(0));}
+ catch(e){process.send({ok:false,error:e.code??e.message},()=>process.exit(1));}
+ });
+}
+
+export async function archiveBatch(jobs,config,stateDir,{now=Date.now(),run=runArchiveWorker}={}){
+ if(!config?.enabled)return [];
+ await fs.mkdir(stateDir,{recursive:true});
+ const lockPath=path.join(stateDir,'archive.lock');
+ const lock=await fs.open(lockPath,'wx').catch(()=>{throw Error('archive_locked: confirm prior process stopped before recovery');});
+ await lock.writeFile(JSON.stringify({pid:process.pid,at:new Date().toISOString()}));
+ try{
+  const statePath=path.join(stateDir,'archive-state.json');let state;
+  try{state=JSON.parse(await fs.readFile(statePath,'utf8'));}catch(e){if(e.code!=='ENOENT')throw e;state={version:1,jobs:{}};}
+  const report=[],started=Date.now();
+  const save=async()=>{await fs.writeFile(statePath+'.tmp',JSON.stringify(state,null,2));await fs.rename(statePath+'.tmp',statePath);};
+  for(const job of jobs){
+   const key=job.hash;
+   let parts;
+   try{parts=classifyArchive(job.documents,config);component(job.originalFilename,'filename');if(!config.root)throw Error('missing_root');}
+   catch(e){report.push({source:job.source,hash:key,status:'needs_metadata',reason:job.error??e.message});continue;}
+   const route=JSON.stringify([config.root,...parts]);
+   const prior=state.jobs[key];
+   if(prior?.complete){report.push({...prior,status:prior.route===route?'already_archived':'classification_changed_needs_review'});continue;}
+   if(prior?.nextRetryAt>now&&prior.route===route){report.push({...prior,status:'retry_wait'});continue;}
+   if(Date.now()-started>120000){report.push({source:job.source,status:'pending_next_scan',reason:'本輪歸檔已達兩分鐘，下輪繼續'});continue;}
+   const entry={source:job.source,hash:key,originalFilename:job.originalFilename,route,attempts:(prior?.attempts??0)+1,status:'copying',updatedAt:now};
+   state.jobs[key]=entry;await save();
+   try{Object.assign(entry,await run(job,config),{complete:true});}
+   catch(e){entry.status='retry';entry.reason=e.code??e.message;entry.nextRetryAt=now+Math.min(360,Math.max(1,config.retryMinutes??30)*2**Math.min(entry.attempts-1,10))*60000;}
+   await save();report.push({...entry});
+  }
+  await fs.writeFile(path.join(stateDir,'archive-last-run.json'),JSON.stringify({at:now,report},null,2));
+  const labels={archived:'已歸檔',archived_conflict:'已隔離同名不同內容，請核對',duplicate:'相同內容，未重複複製',already_archived:'先前已歸檔',needs_metadata:'待分類／補資料',retry:'待重試',retry_wait:'等待下次重試',pending_next_scan:'下輪繼續',classification_changed_needs_review:'已歸檔分類變更，請人工核對'};
+  const reasons={awaiting_review:'平台單據尚未校對',missing_stationId:'尚未對應案場',missing_companyName:'平台申請資料缺公司名稱',missing_stationName:'平台缺案場名稱',missing_or_invalid_dateField:'尚未設定年份月份依據',missing_or_invalid_date:'選定日期缺值或無效',mixed_pdf_requires_split:'同一 PDF 涉及不同案場或分類，需要拆分',missing_root:'尚未設定公槽根路徑',unknown_docType:'此單別不屬於已支援的電費單分類',ENOENT:'公槽或來源路徑不存在／未連線',EACCES:'沒有讀寫權限',EPERM:'作業系統拒絕讀寫',archive_timeout:'公槽讀寫逾時，下輪到期重試',source_hash_changed:'來源檔內容已變更，請核對原始下載紀錄',destination_conflict_requires_review:'目的檔已存在但內容不同，請核對',copy_verification_failed:'複製後內容核對失敗，未標記成功'};
+  await fs.writeFile(path.join(stateDir,'archive-last-run.txt'),report.map(r=>`${labels[r.status]??r.status}\n來源：${r.source??''}\n位置：${r.destination??''}\n原因：${reasons[r.reason]??r.reason??''}\n下次重試：${r.nextRetryAt?new Date(r.nextRetryAt).toISOString():''}\n`).join('\n'),'utf8');
+  return report;
+ }finally{await lock.close();await fs.unlink(lockPath);}
+}

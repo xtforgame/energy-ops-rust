@@ -5,6 +5,28 @@ import os from 'node:os';
 import path from 'node:path';
 import {ingestFolder,readableForm} from './ingest-folder.mjs';
 
+test('archive rechecks reviewed metadata on already uploaded files, offline share never causes a second upload',async t=>{
+ const c=await setup(t),s=server();let reviewed=false;
+ c.archive={enabled:true,root:path.join(c.folder,'..','share'),dateField:'billingPeriodEnd',yearFormat:'gregorian',retryMinutes:30,timeoutMs:5000};
+ const fetcher=async(url,o)=>{
+  const p=new URL(url).pathname;
+  if(p.endsWith('/bills/10'))return new Response(JSON.stringify({id:10,stationId:2,station:{name:'麻豆'},docType:'renewableSurplus',reviewStatus:reviewed?'reviewed':'pendingReview',billingPeriodEnd:'2026-10-31'}));
+  if(p.endsWith('/easyflow-application'))return new Response(JSON.stringify({fields:[{key:'companyName',value:'京承能源'}],attachments:[],pending:[]}));
+  return s.fetch(url,o);
+ };
+ await ingestFolder(c,fetcher);
+ let result=JSON.parse(await fs.readFile(path.join(c.stateDir,'archive','archive-last-run.json')));
+ assert.equal(result.report[0].status,'needs_metadata');
+ reviewed=true;await ingestFolder(c,fetcher);
+ result=JSON.parse(await fs.readFile(path.join(c.stateDir,'archive','archive-last-run.json')));assert.equal(result.report[0].status,'retry');
+ await fs.mkdir(c.archive.root);
+ const statePath=path.join(c.stateDir,'archive','archive-state.json'),state=JSON.parse(await fs.readFile(statePath));for(const j of Object.values(state.jobs))j.nextRetryAt=0;await fs.writeFile(statePath,JSON.stringify(state));
+ await ingestFolder(c,fetcher);
+ assert.equal(await fs.readFile(path.join(c.archive.root,'台電電費單','2026','10','京承能源','bill.pdf'),'utf8'),'%PDF-1.4\ntest');
+ assert.equal(s.calls.filter(([m,p])=>m==='POST'&&p.endsWith('/attachments')).length,1);
+ assert.ok(!s.calls.some(([,p])=>/\/submit$|\/actions$/.test(p)));
+});
+
 test('split PDF exports every bill and one rental cycle, never auto-approves',async t=>{
  const c=await setup(t),s=server();
  const fetch=async(url,o)=>{
