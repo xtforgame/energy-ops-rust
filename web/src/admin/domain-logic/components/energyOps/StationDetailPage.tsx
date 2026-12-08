@@ -16,7 +16,7 @@ import { useParams, useNavigate } from 'react-router-dom';
 import { useSelection } from '@/platform/selection/store';
 import { apiErrorCode } from '../../../dataProvider/apiError';
 import {
-  EnergyPageFrame, EmptyRow, StatusChip, Money, Period, jvTokens,
+  EnergyPageFrame, EmptyRow, StatusChip, Money, Period, jvTokens, useCanManageMasters,
 } from './shared';
 import { billListRoute, billRoute, executionListRoute, landownerRoute, myWorkRoute } from './routes';
 // 綁定的三個具名動作（`FRONTEND.md §2.84`）——這一頁是動作的家。
@@ -47,6 +47,8 @@ function localDateTime(iso: string): string {
 
 /** 卡 20261118-0427-a S2：電號區（一對多，有效期重疊回 409 `meter_overlap`）。 */
 const MetersSection: React.FC<{ orgId?: number | null; stationId: number; onDone?: () => void }> = ({ orgId, stationId, onDone }) => {
+  // 卡 20261209-0450：寫入要主檔維護權限；沒有的人不畫按鈕（按了只會 403）。
+  const canManage = useCanManageMasters();
   const notify = useNotify();
   const translate = useTranslate();
   const base = energyBase(orgId);
@@ -95,9 +97,11 @@ const MetersSection: React.FC<{ orgId?: number | null; stationId: number; onDone
       <CardContent>
         <Stack direction="row" alignItems="center" justifyContent="space-between" mb={1}>
           <Typography variant="subtitle1">{translate('energy.meters.title')}</Typography>
-          <Button size="small" startIcon={<AddIcon />} onClick={() => { setOverlap(false); setOpen(true); }} data-testid="meter-add">
-            {translate('energy.meters.add')}
-          </Button>
+          {canManage && (
+            <Button size="small" startIcon={<AddIcon />} onClick={() => { setOverlap(false); setOpen(true); }} data-testid="meter-add">
+              {translate('energy.meters.add')}
+            </Button>
+          )}
         </Stack>
         <Table size="small" data-testid="meter-list">
           <TableHead>
@@ -184,6 +188,7 @@ const MetersSection: React.FC<{ orgId?: number | null; stationId: number; onDone
 
 /** 卡 20261118-0427-a S4：地主分配區（比例／固定金額／依土地面積）＋異動紀錄。 */
 const AllocationsSection: React.FC<{ orgId?: number | null; stationId: number }> = ({ orgId, stationId }) => {
+  const canManage = useCanManageMasters();
   const notify = useNotify();
   const translate = useTranslate();
   const base = energyBase(orgId);
@@ -263,6 +268,7 @@ const AllocationsSection: React.FC<{ orgId?: number | null; stationId: number }>
       <CardContent>
         <Stack direction="row" alignItems="center" justifyContent="space-between" mb={1}>
           <Typography variant="subtitle1">{translate('energy.allocations.title')}</Typography>
+          {canManage && (
           <Button
             size="small" startIcon={<AddIcon />} data-testid="allocation-add"
             onClick={() => {
@@ -273,6 +279,7 @@ const AllocationsSection: React.FC<{ orgId?: number | null; stationId: number }>
           >
             {translate('energy.allocations.add')}
           </Button>
+          )}
         </Stack>
         <Table size="small" data-testid="allocation-list">
           <TableHead>
@@ -296,7 +303,7 @@ const AllocationsSection: React.FC<{ orgId?: number | null; stationId: number }>
                 <TableCell>{a.validFrom ?? '—'}</TableCell>
                 <TableCell>{a.validTo ?? translate('energy.stations.openEnded')}</TableCell>
                 <TableCell>
-                  {a.active && (
+                  {a.active && canManage && (
                     <>
                       <Button size="small" onClick={() => openEdit(a)} data-testid="allocation-edit">
                         {translate('ra.action.edit')}
