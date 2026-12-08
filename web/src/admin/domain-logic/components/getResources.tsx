@@ -25,6 +25,7 @@ import LandownersPage from './energyOps/LandownersPage';
 import StationDetailPage from './energyOps/StationDetailPage';
 // 卡 20261118-0427-a S1：案場清單頁（新增案場、算專案編號）。
 import StationsPage from './energyOps/StationsPage';
+import OnboardingHomePage from './energyOps/OnboardingHomePage';
 // 卡 20261118-0810-a2 S1：合約清單頁（新增編輯、合約檔上傳）。
 import ContractsPage from './energyOps/ContractsPage';
 import IngestConsolePage from './energyOps/IngestConsolePage';
@@ -82,6 +83,7 @@ const getResources = (permissions?: string[] | null) => {
     // P11 案場詳情；卡 20261118-0427-a 起加 `list`（案場清單頁，進選單）。
     // 這裡是**陣列字面值** —— 不可以用 `{/* */}` 註解，
     // 那會變成一個空物件被塞進 resources（React render 時才炸）。
+    <Resource key="energyOnboardingConsole" name="energyOnboardingConsole" list={OnboardingHomePage} />,
     <Resource key="energyStationConsole" name="energyStationConsole" list={StationsPage} show={StationDetailPage} />,
     <Resource key="energyContractConsole" name="energyContractConsole" list={ContractsPage} />,
     <Resource key="energyWorkflowConsole" name="energyWorkflowConsole" list={WorkflowOverviewPage} />,

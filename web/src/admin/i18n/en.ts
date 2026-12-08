@@ -1171,6 +1171,7 @@ const customEnglishMessages: TranslationMessages = {
         energyBillConsole: { name: 'Bill |||| Bills' },
         energyExecutionConsole: { name: 'Workflow item |||| Workflow items' },
         energyLandownerConsole: { name: 'Payees' },
+        energyOnboardingConsole: { name: 'Onboarding' },
         energyStationConsole: { name: 'Station' },
         energyContractConsole: { name: 'Contracts' },
         energyIngestConsole: { name: 'Submission |||| Submissions' },

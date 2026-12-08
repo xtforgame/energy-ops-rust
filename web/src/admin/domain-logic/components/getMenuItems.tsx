@@ -100,6 +100,8 @@ const GROUPS: Array<{ key: string; labelKey: string; icon: React.ReactElement; e
       ['energyReportsConsole', <PendingActionsIcon />],
       // 案場詳情（P11）本身不進選單；卡 20261118-0427-a 起案場**清單**進選單
       // （主檔維護：新增案場、算專案編號）。地主詳情同理，不進選單。
+      // 卡 20261209-0450：建檔首頁（我能處理的建檔事項）放在案場前面。
+      ['energyOnboardingConsole', <AssignmentIcon />],
       ['energyLandownerConsole', <SolarPowerIcon />],
       ['energyStationConsole', <SolarPowerIcon />],
       // 卡 20261118-0810-a2：合約維護（清單、新增編輯、合約檔）進選單。
