@@ -15,7 +15,15 @@ export default function EasyFlowApplication({base,billId,autoOpen=false}:{base:s
  const accept=(d:Application)=>{setData(d);setValues(Object.fromEntries(d.fields.filter(f=>editable.includes(f.key)).map(f=>[f.key,f.value??''])));setDirty(false);};
  const load=async()=>{setOpen(true);setLoading(true);setData(null);setError('');try{accept((await energyHttp.get(endpoint)).data);}catch{setError('無法取得申請資料，請重試。');}finally{setLoading(false);}};
  React.useEffect(()=>{if(autoOpen)void load();},[autoOpen,billId,base]);
- const save=async(action:'save'|'confirm')=>{if(!data?.sourceRevision)return;setSaving(true);setError('');try{accept((await energyHttp.post(endpoint,{sourceRevision:data.sourceRevision,draftRevision:data.draftRevision,action,values})).data);}catch(e:any){setError(e?.response?.status===409?'原單、主檔或草稿已被更新，請關閉後重新開啟表單核對。':'無法儲存。請確認案場、金額及來源附件齊全，或稍後重試。');}finally{setSaving(false);}};
+ const save=async(action:'save'|'confirm')=>{if(!data?.sourceRevision)return;setSaving(true);setError('');try{accept((await energyHttp.post(endpoint,{sourceRevision:data.sourceRevision,draftRevision:data.draftRevision,action,values})).data);}catch(e:any){const status=e?.response?.status,body=e?.response?.data;
+ const missing=body?.details?.missingFields;
+ if(status===422&&body?.code==='application_source_incomplete'&&Array.isArray(missing)){
+  const labels=missing.map((k:string)=>data.fields.find(f=>f.key===k)?.label??({sourceAttachment:'來源附件'} as Record<string,string>)[k]??k);
+  setError(`尚未確認申請：${labels.join('、')}尚未取得。其他已帶入資料仍保留，可先儲存草稿。`);
+ }else if(status===409)setError('原單、主檔或草稿已被更新，請關閉後重新開啟表單核對。');
+ else if(status===401)setError('登入已過期，請重新登入；尚未確認本次申請。');
+ else if(status===403)setError('目前沒有修改此申請的權限，請確認處理人與審核狀態。');
+ else setError(`申請尚未儲存：${status?`HTTP ${status}`:'連線失敗'}${body?.code?`（${body.code}）`:''}。請保留此訊息供管理人員查詢，不必重新上傳單據。`);}finally{setSaving(false);}};
  React.useEffect(()=>{if(!open||!data?.efTask||!['queued','claimed'].includes(data.efTask.state)||dirty)return;const t=setInterval(()=>{energyHttp.get(endpoint).then(r=>setData(r.data)).catch(()=>setError('狀態暫時無法更新，申請內容已保留。'));},3000);return()=>clearInterval(t);},[open,data?.efTask?.state,dirty,endpoint]);
  const title=data?.applicationType==='invoice'?'開立發票申請單':data?.applicationType==='payment'?'付款申請單':'申請類型待確認';
  const find=(k:string)=>data?.fields.find(f=>f.key===k);

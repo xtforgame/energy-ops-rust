@@ -178,6 +178,14 @@ pub fn build_application(bill: &Value, station: &Value, attachments: &Value) -> 
         let note=known("paymentNote").unwrap_or_default();
         let method=if note.contains("匯款至")||note.contains("匯款到"){Some("匯款（請附存摺影本）".to_string())}else if proxy{Some("自動扣款".to_string())}else{barcode.map(|yes|if yes{"匯款（請附存摺影本）"}else{"自動扣款"}.to_string())};
         let voucher=invoice.map(|n|format!("有，電表租費發票{n}")).or_else(||if barcode==Some(false)||(proxy&&bill["ocrRaw"]["record"]["fields"]["rentalInvoiceNumber"]["status"]=="not_applicable"){Some("無，後補".to_string())}else{None});
+        // 客戶電費單超強表格「電費單付款」F21：購電金額 0，匯款／無，後補。
+        // Only a known zero on a renewable payment bill; missing is never zero.
+        let zero_purchase = bill["docType"]=="renewableNoSurplus" && amount(&detail["purchaseEnergyFee"])
+            .and_then(|v|Decimal::from_str(&v).ok()).is_some_and(|v|v==Decimal::ZERO);
+        let zero_method = zero_purchase && method.is_none();
+        let zero_voucher = zero_purchase && voucher.is_none();
+        let method=method.or_else(||zero_purchase.then(||"匯款（請附存摺影本）".to_string()));
+        let voucher=voucher.or_else(||zero_purchase.then(||"無，後補".to_string()));
         let summary=line_items.iter().filter_map(|l|l["description"].as_str()).collect::<Vec<_>>().join("、");
         let rules=[
           ("contractOption",if inverter{Some("無合約".to_string())}else if bill["docType"]=="renewableNoSurplus"{Some("有合約／簽呈".to_string())}else{None}),
@@ -186,7 +194,7 @@ pub fn build_application(bill: &Value, station: &Value, attachments: &Value) -> 
           ("voucherStatus",voucher),
           ("summary",if summary.is_empty(){None}else{Some(summary)}),
         ];
-        for (key,value) in rules {if text(&station["easyflowDefaults"][key]).is_none(){if let Some(value)=value{if let Some(f)=fields.iter_mut().find(|f|f["key"]==key){f["value"]=json!(value);f["status"]=json!("available");f["source"]=json!("2026-11-25 客戶 EF 填寫規則；原單付款說明、代繳帳號、發票或已確認付款條碼及費用明細");}}}}
+        for (key,value) in rules {if text(&station["easyflowDefaults"][key]).is_none(){if let Some(value)=value{if let Some(f)=fields.iter_mut().find(|f|f["key"]==key){f["value"]=json!(value);f["status"]=json!("available");f["source"]=json!(if (key=="paymentMethod"&&zero_method)||(key=="voucherStatus"&&zero_voucher) {"客戶電費單超強表格／電費單付款 F21：已知購電金額為 0，匯款／無，後補；保留原單發票與明確付款依據"} else {"2026-11-25 客戶 EF 填寫規則；原單付款說明、代繳帳號、發票或已確認付款條碼及費用明細"});}}}}
     }
     let line_sum: Decimal = line_items.iter().filter_map(|x|x["amount"].as_str().and_then(|s|Decimal::from_str(s).ok())).sum();
     let total=payment_total.as_deref().and_then(|s|Decimal::from_str(s).ok());

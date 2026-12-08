@@ -71,7 +71,7 @@ fn payment_exports_positive_total_without_guessing_missing_or_unknown_fields() {
     assert_eq!(value(&p,"amount"), "983");
     assert_eq!(value(&p,"purchaseEnergyFee"), "0");
     assert_eq!(value(&p,"companyName"), Value::Null);
-    assert_eq!(value(&p,"paymentMethod"), Value::Null);
+    assert_eq!(value(&p,"paymentMethod"), "匯款（請附存摺影本）");
     let unknown = build_application(&json!({"docType":"unclassified", "totalAmount":"100"}), &json!(null), &json!([]));
     assert_eq!(unknown["applicationType"], "unconfirmed");
     assert_eq!(value(&unknown,"amount"), Value::Null);
@@ -256,4 +256,29 @@ fn known_taipower_invoice_uses_seven_weekdays_and_keeps_overrides(){
  let mut other=eo_domain::easyflow::build_application(&json!({"docType":"retailerSale"}),&json!({}),&json!([]));
  eo_domain::easyflow::fill_date_defaults(&mut other,chrono::NaiveDate::from_ymd_opt(2026,12,8).unwrap(),None);
  assert!(value(&other,"expectedReceiptDate").is_null());
+}
+
+#[test]
+fn zero_purchase_uses_customer_workbook_payment_rule_without_inventing_barcode(){
+ let mut b=json!({"docType":"renewableNoSurplus","detailFields":{"purchaseEnergyFee":0,"payableTotal":132},"ocrRaw":{"record":{"fields":{"paymentNote":{"status":"missing","value":null},"rentalInvoiceNumber":{"status":"not_applicable","value":null},"proxyAccount":{"status":"not_applicable","value":null}}}}});
+ let station=json!({"name":"雲林口湖呂永清"});
+ let p=build_application(&b,&station,&json!([]));
+ assert_eq!(value(&p,"paymentMethod"),"匯款（請附存摺影本）");
+ assert_eq!(value(&p,"voucherStatus"),"無，後補");
+ assert_eq!(b["detailFields"]["hasPaymentBarcode"],Value::Null);
+ b["detailFields"]["invoiceNumber"]=json!("UJ28211985");
+ assert_eq!(value(&build_application(&b,&station,&json!([])),"voucherStatus"),"有，電表租費發票UJ28211985");
+ b["detailFields"]["invoiceNumber"]=Value::Null;
+ b["detailFields"]["purchaseEnergyFee"]=Value::Null;
+ assert_eq!(value(&build_application(&b,&station,&json!([])),"paymentMethod"),Value::Null);
+ b["detailFields"].as_object_mut().unwrap().remove("purchaseEnergyFee");
+ b["ocrRaw"]["record"]["fields"]["purchaseEnergyFee"]=json!({"status":"extracted","value":0});
+ assert_eq!(value(&build_application(&b,&station,&json!([])),"paymentMethod"),"匯款（請附存摺影本）");
+ b["docType"]=json!("consumptionDevice");
+ assert_eq!(value(&build_application(&b,&station,&json!([])),"paymentMethod"),Value::Null);
+ b["docType"]=json!("renewableNoSurplus");
+ let configured=json!({"name":"案場","easyflowDefaults":{"paymentMethod":"已確認付款方式","voucherStatus":"已確認憑證"}});
+ let p=build_application(&b,&configured,&json!([]));
+ assert_eq!(value(&p,"paymentMethod"),"已確認付款方式");
+ assert_eq!(value(&p,"voucherStatus"),"已確認憑證");
 }

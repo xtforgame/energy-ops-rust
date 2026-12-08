@@ -5,6 +5,14 @@ import { energyHttp } from '@/api/energy';
 vi.mock('@/api/energy', () => ({ energyHttp: { get: vi.fn(), post:vi.fn() } }));
 
 describe('EasyFlow application preparation', () => {
+  it('shows the actual missing fields instead of blaming attachments and amount',async()=>{
+    vi.mocked(energyHttp.get).mockResolvedValue({data:{applicationType:'payment',canReview:true,sourceRevision:'s',draftRevision:'d',fields:[{key:'paymentMethod',label:'付款方式',value:null},{key:'voucherStatus',label:'憑證狀態',value:null}],pending:[],attachments:[{id:1,originalFilename:'real.pdf'}]}} as any);
+    vi.mocked(energyHttp.post).mockRejectedValue({response:{status:422,data:{code:'application_source_incomplete',details:{missingFields:['paymentMethod','voucherStatus']}}}});
+    render(<EasyFlowApplication base="/api/test" billId={54} autoOpen/>);
+    fireEvent.click(await screen.findByText('確認申請內容（未送 EF）'));
+    expect(await screen.findByText('尚未確認申請：付款方式、憑證狀態尚未取得。其他已帶入資料仍保留，可先儲存草稿。')).toBeTruthy();
+    expect(screen.queryByText(/請確認案場、金額及來源附件齊全/)).toBeNull();
+  });
   it('shows signed inverter charges and the explicit rounding explanation',async()=>{
     vi.mocked(energyHttp.get).mockResolvedValue({data:{applicationType:'payment',fields:[],pending:[],attachments:[],lineItems:[{key:'discount',description:'電子帳單優惠減收金額',amount:'-10'}],lineItemsReconciled:true,reconciliation:{lineSum:'5034.9',roundedLineSum:'5035',roundingDifference:'0.1',taxBreakdownReconciled:true,message:'營業稅不重複加入明細。'}}} as any);
     render(<EasyFlowApplication base="/api/test" billId={45} autoOpen/>);
