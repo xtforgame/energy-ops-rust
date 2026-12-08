@@ -27,7 +27,7 @@ async function titleCard(page: Page, seg: string, what: string, why: string, ms 
     const d = document.createElement('div');
     d.id = '__title_card__';
     d.style.cssText = 'position:fixed;inset:0;z-index:99999;background:rgba(20,10,40,.96);color:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;font-family:sans-serif;text-align:center;padding:48px;';
-    d.innerHTML = `<div style="font-size:18px;opacity:.75;margin-bottom:14px;">${s}</div><div style="font-size:34px;font-weight:700;margin-bottom:20px;line-height:1.35;">${w}</div><div style="font-size:22px;opacity:.92;line-height:1.5;">${y}</div>`;
+    d.innerHTML = `<div style="font-size:18px;opacity:.75;margin-bottom:14px;">${s}</div><div style="font-size:clamp(22px,5vw,34px);font-weight:700;margin-bottom:20px;line-height:1.35;">${w}</div><div style="font-size:clamp(16px,3.6vw,22px);opacity:.92;line-height:1.5;">${y}</div>`;
     document.body.appendChild(d);
   }, seg, what, why);
   await sleep(ms);
@@ -40,7 +40,7 @@ async function caption(page: Page, text: string) {
     if (!d) {
       d = document.createElement('div');
       d.id = '__caption__';
-      d.style.cssText = 'position:fixed;left:0;right:0;top:0;z-index:99998;pointer-events:none;background:rgba(0,0,0,.82);color:#fff;font-size:22px;line-height:1.4;padding:12px 24px;font-family:sans-serif;';
+      d.style.cssText = 'position:fixed;left:0;right:0;top:0;z-index:99998;pointer-events:none;background:rgba(0,0,0,.82);color:#fff;font-size:clamp(15px,3.6vw,22px);line-height:1.4;padding:12px 24px;font-family:sans-serif;';
       document.body.appendChild(d);
     }
     d.textContent = t;
@@ -106,6 +106,23 @@ export async function run() {
     await pointAndClick(page, await inRow(page, BENCH, '[data-testid="lane-rent"]'), n++, '租金格變成「規則待確認」，按鈕變「續作租金規則」', { skipClick: true, caption: (t) => caption(page, t) });
     mark('B 建規則草稿');
 
+    // B2：補電費代號只改代號（驗收 1）
+    await titleCard(page, '第 2 段（續）', '補電費代號：只改代號', '合約的其他欄位、掛的案場與地主都不動；如果別人剛改過代號，這次不存並提示重開。');
+    await pointAndClick(page, await inRow(page, BENCH, '[data-testid="station-name-link"]'), n++, '點案場名進詳情', { caption: (t) => caption(page, t) });
+    await need('[data-testid="station-lanes"] [data-testid="site-action-billCode"]');
+    await pointAndClick(page, '[data-testid="station-lanes"] [data-testid="site-action-billCode"]', n++, '頁首同一份兩條線；點「補電費代號」', { caption: (t) => caption(page, t) });
+    await need('[data-testid="bill-code-E-A"]');
+    await pointAndClick(page, '[data-testid="task-purpose"]', n++, '現行送審不需要代號；代號決定自動建立哪種工作流綁定', { skipClick: true, caption: (t) => caption(page, t) });
+    await pointAndClick(page, '[data-testid="bill-code-E-A"]', n++, '勾 E-A（測試值）', { caption: (t) => caption(page, t) });
+    await pointAndClick(page, '[data-testid="bill-code-save"]', n++, '只存代號', { caption: (t) => caption(page, t) });
+    await sleep(1500);
+    await pointAndClick(page, '[data-testid="task-after"]', n++, '存完：其他合約欄位與案場、地主關聯不變', { skipClick: true, caption: (t) => caption(page, t) });
+    await shot('V-B2-補電費代號.png');
+    await pointAndClick(page, '[data-testid="bill-code-done"]', n++, '完成', { caption: (t) => caption(page, t) });
+    await pointAndClick(page, '[data-testid="menu-energyStationConsole"]', n++, '回左側「案場」', { caption: (t) => caption(page, t) });
+    await need('[data-testid="station-row"]');
+    mark('B2 補電費代號');
+
     // C：首次建檔分步存與續作
     await titleCard(page, '第 3 段', '新案場分步建檔：案場 → 地主 → 合約', '每一步各自存；中途離開，列表會顯示「建檔第 N 步」，點了接著做。');
     await pointAndClick(page, '[data-testid="station-new"]', n++, '點「新增案場（分步建檔）」', { caption: (t) => caption(page, t) });
@@ -160,6 +177,48 @@ export async function run() {
   }
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+/** 手機片（驗收 3）：390 寬，每個案場先看一句話與下一步，細節展開才看。 */
+export async function runMobile() {
+  const browser = await launch();
+  const page = hardenPage(await browser.newPage());
+  await page.setViewport({ width: 390, height: 844, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
+  const recorder: any = await (page as any).screencast({ path: OUT, format: 'mp4', ffmpegPath: '/opt/homebrew/bin/ffmpeg' });
+  const shot = async (name: string) => page.screenshot({ path: path.join(path.dirname(OUT), name) });
+  const need = async (sel: string) => { if (!await waitFor(page, sel, 15000)) { await shot(`V-ERR-m-${sel.replace(/[^a-z-]/g, '')}.png`); throw new Error(`等不到 ${sel}`); } };
+  let n = 1;
+  try {
+    await loginAs(page, EMAIL, PASSWORD);
+    if (!await selectOrg(page, ORG_ID)) throw new Error(`選不到組織 ${ORG_ID}`);
+    (page as any).goto = async () => { throw new Error('登入後不准用網址換頁，要點選單或清單列'); };
+    await titleCard(page, '手機', '手機：每個案場先看一句話與下一步', '受款雙方名單、交接缺件細目收在「展開說明」。<br>測試資料，個人姓名已遮蔽。', 4500);
+    const menuBtn = await page.evaluateHandle(() => document.querySelector('header button'));
+    await pointAndClick(page, menuBtn.asElement() as ElementHandle<Element>, n++, '打開選單', { caption: (t) => caption(page, t) });
+    await need('[data-testid="menu-energyStationConsole"]');
+    await pointAndClick(page, '[data-testid="menu-energyStationConsole"]', n++, '點「案場」', { caption: (t) => caption(page, t) });
+    await need('[data-testid="station-row"]');
+    const first = '仁武特殊教育學校第1期';
+    await pointAndClick(page, await inRow(page, first, '[data-testid="mobile-bill"]'), n++, '電費一句話：可收單送審；交接缺 5 項', { skipClick: true, caption: (t) => caption(page, t) });
+    await pointAndClick(page, await inRow(page, first, '[data-testid="mobile-rent"]'), n++, '租金一句話：受款人待核實，等資產管理', { skipClick: true, caption: (t) => caption(page, t) });
+    await pointAndClick(page, await inRow(page, first, '[data-testid^="site-action-"]'), n++, '我的下一步就在這裡', { skipClick: true, caption: (t) => caption(page, t) });
+    await shot('V-M-手機列表.png');
+    await pointAndClick(page, await inRow(page, first, '[data-testid="mobile-details"] > summary'), n++, '要看細節才展開', { caption: (t) => caption(page, t) });
+    await sleep(600);
+    await pointAndClick(page, await inRow(page, first, '[data-testid="mobile-details"] [data-flag="payeeUnverified"]'), n++, '受款雙方名單在這裡', { skipClick: true, caption: (t) => caption(page, t) });
+    await shot('V-M-展開說明.png');
+    await pointAndClick(page, await inRow(page, first, '[data-testid^="site-action-"]'), n++, '點下一步，直接開任務', { caption: (t) => caption(page, t) });
+    await need('[data-testid="task-known"]');
+    await pointAndClick(page, '[data-testid="task-known"]', n++, '已帶入的資料不必再選', { skipClick: true, caption: (t) => caption(page, t) });
+    await shot('V-M-任務.png');
+    await titleCard(page, '結尾', '手機版看完了', '先看一句話與下一步，細節再展開。', 3000);
+    log(`手機片完成 narrateEvents=${narrateEvents.length}`);
+  } finally {
+    await recorder.stop();
+    await browser.close();
+  }
+}
+
+if (import.meta.url === `file://${process.argv[1]}` && process.env.DEMO_MOBILE === '1') {
+  runMobile().then(() => { log('手機片錄影完成'); process.exit(0); }).catch((e) => { console.error(e); process.exit(1); });
+} else if (import.meta.url === `file://${process.argv[1]}`) {
   run().then(() => { log('錄影完成'); process.exit(0); }).catch((e) => { console.error(e); process.exit(1); });
 }
