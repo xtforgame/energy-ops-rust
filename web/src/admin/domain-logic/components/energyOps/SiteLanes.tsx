@@ -172,3 +172,49 @@ export function matchFilter(item: SiteReadiness, filter: SiteFilter, perms: { ca
   if (filter === 'mine') return myActions(item, perms).length > 0;
   return item.bill.state === filter || item.rent.state === filter;
 }
+
+/** 手機用的一句話（卡 20261209-0450 驗收 3）：先講結果，細節收進「展開說明」。 */
+export function laneSentence(lane: Lane, kind: 'bill' | 'rent'): string {
+  if (kind === 'bill') {
+    if (lane.collect?.state === 'waitBill') return '等第一張電費單';
+    const n = lane.handoff?.missing.length ?? 0;
+    return n ? `可收單送審；交接缺 ${n} 項` : '可收單送審，交接資料齊';
+  }
+  if (lane.flags.some((f) => f.key === 'payeeUnverified') && lane.state === 'waitOthers') return '受款人待核實，等資產管理';
+  return lane.text.replace(/。$/, '');
+}
+
+/** 手機每個案場一段：案場名 → 電費／租金各一句話 → 輪到誰與我的下一步 → 展開說明（完整缺件、受款雙方名單）。 */
+export const MobileSiteRow: React.FC<{
+  item: SiteReadiness; header: React.ReactNode; actions: SiteAction[]; onAction: (a: SiteAction) => void;
+}> = ({ item, header, actions, onAction }) => {
+  const payee = item.rent.flags.some((f) => f.key === 'payeeUnverified');
+  const line = (kind: 'bill' | 'rent', lane: Lane) => (
+    <Stack direction="row" gap={1} alignItems="center" data-testid={`mobile-${kind}`} data-state={lane.state} sx={{ minWidth: 0 }}>
+      <Typography variant="body2" sx={{ width: 32, flexShrink: 0, color: 'text.secondary' }}>{kind === 'bill' ? '電費' : '租金'}</Typography>
+      <LaneChip state={lane.state} label={lane.label} />
+      <Typography variant="body2" sx={{ minWidth: 0 }}>{laneSentence(lane, kind)}</Typography>
+    </Stack>
+  );
+  return (
+    <Box>
+      {header}
+      <Stack gap={0.5} mt={0.75}>
+        {line('bill', item.bill)}
+        {line('rent', item.rent)}
+        {payee && item.rent.state !== 'waitOthers' && (
+          <Typography variant="body2" data-flag="payeeUnverified" sx={{ color: jvTokens.primary, pl: 5 }}>受款人待核實</Typography>
+        )}
+      </Stack>
+      <Typography variant="body2" fontWeight={600} mt={0.75} data-testid="site-turn">輪到：{turnText(item)}</Typography>
+      {actions.length > 0 && <Box mt={0.5}><ActionButtons actions={actions} onAction={onAction} /></Box>}
+      <Box component="details" data-testid="mobile-details" sx={{ mt: 0.75, '& > summary': { cursor: 'pointer', color: jvTokens.primary, typography: 'body2' } }}>
+        <summary>展開說明{payee ? '（含受款雙方名單）' : ''}</summary>
+        <Stack gap={1} sx={{ pt: 0.75 }}>
+          <Box><Typography variant="caption" color="text.secondary">電費</Typography><LaneDetail lane={item.bill} kind="bill" testId="lane-bill" /></Box>
+          <Box><Typography variant="caption" color="text.secondary">租金</Typography><LaneDetail lane={item.rent} kind="rent" testId="lane-rent" /></Box>
+        </Stack>
+      </Box>
+    </Box>
+  );
+};

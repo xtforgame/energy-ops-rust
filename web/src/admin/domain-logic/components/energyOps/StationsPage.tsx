@@ -20,7 +20,7 @@ import { billListRoute, stationRoute } from './routes';
 import CoreTableImportDialog from './CoreTableImportDialog';
 import { SiteTaskPanel } from './siteTasks/SiteTaskPanel';
 import {
-  ActionButtons, FILTER_LABEL, LaneChip, LaneDetail, LaneSummaryLine, matchFilter, myActions, turnText, useSiteReadiness,
+  ActionButtons, FILTER_LABEL, LaneChip, LaneDetail, MobileSiteRow, LaneSummaryLine, matchFilter, myActions, turnText, useSiteReadiness,
   type SiteAction, type SiteFilter, type SiteReadiness,
 } from './SiteLanes';
 
@@ -336,15 +336,7 @@ const StationsPage: React.FC = () => {
                 const acts = it ? myActions(it, perms) : [];
                 return (
                   <Box key={r.id} component="section" data-testid="station-row" data-station-id={r.id} sx={{ py: 1.5, borderTop: 1, borderColor: 'divider' }}>
-                    {nameBlock(r)}
-                    {it && (
-                      <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr', columnGap: 1.5, mt: 1 }}>
-                        <Box><Typography variant="caption" color="text.secondary">電費</Typography><LaneDetail lane={it.bill} kind="bill" testId="lane-bill" /></Box>
-                        <Box><Typography variant="caption" color="text.secondary">租金</Typography><LaneDetail lane={it.rent} kind="rent" testId="lane-rent" /></Box>
-                      </Box>
-                    )}
-                    {it && <Typography variant="body2" fontWeight={600} mt={1} data-testid="site-turn">輪到：{turnText(it)}</Typography>}
-                    {it && acts.length > 0 && <Box mt={0.75}><ActionButtons actions={acts} onAction={(a) => openTask(it, a)} /></Box>}
+                    {it ? <MobileSiteRow item={it} header={nameBlock(r)} actions={acts} onAction={(a) => openTask(it, a)} /> : nameBlock(r)}
                   </Box>
                 );
               }) : <Typography variant="body2" color="text.secondary">{loading ? '載入中…' : '沒有資料'}</Typography>}

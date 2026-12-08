@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { energyHttp } from '@/api/energy';
-import { LaneDetail, myActions, turnText, type SiteReadiness } from './SiteLanes';
+import { LaneDetail, MobileSiteRow, laneSentence, myActions, turnText, type SiteReadiness } from './SiteLanes';
 import { RentRuleTask } from './siteTasks/RentRuleTask';
 import { ContractTask } from './siteTasks/ContractTask';
 import { BillCodeTask, billCodesBody } from './siteTasks/BillCodeTask';
@@ -124,5 +124,26 @@ describe('首次建檔分步存與續作', () => {
     expect(await screen.findByTestId('task-landowner')).toBeTruthy();
     expect(changed).toHaveBeenCalled();
     expect(energyHttp.post).toHaveBeenCalledWith('/api/test/stations', { name: '新案場' });
+  });
+});
+
+describe('手機：一句話狀態、下一步在前，細節可展開', () => {
+  it('受款人待核實留在一句話，雙方名單收在展開說明；動作按鈕在展開說明之前', () => {
+    const it0 = site({ rent: lane({ state: 'waitOthers', label: '等別人', text: '受款人待核實：合約出租方與土地所有權人不是同一批人。', actions: [],
+      next: { owner: 'asset', task: null, taskLabel: null }, flags: [{ key: 'payeeUnverified', label: '受款人待核實', detail: '合約出租方：甲方名單；分配表土地所有權人：乙方名單。' }] }) as any });
+    const acts = myActions(it0, { canManage: true, canAct: true });
+    render(<MobileSiteRow item={it0} header={<b>標竿案場</b>} actions={acts} onAction={() => {}} />);
+    expect(screen.getByTestId('mobile-bill').textContent).toContain('可收單送審');
+    expect(screen.getByTestId('mobile-rent').textContent).toContain('受款人待核實，等資產管理');
+    const details = screen.getByTestId('mobile-details');
+    expect(details.textContent).toContain('甲方名單');
+    expect(screen.getByTestId('mobile-rent').textContent).not.toContain('甲方名單');
+    const button = screen.getByTestId('site-action-easyflow');
+    expect(button.compareDocumentPosition(details) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+  it('一句話：等第一張單、交接缺幾項、租金沿用判定文字', () => {
+    expect(laneSentence(lane({ collect: { state: 'waitBill', label: '', text: '' } }) as any, 'bill')).toBe('等第一張電費單');
+    expect(laneSentence(lane({ collect: { state: 'ready', label: '', text: '' }, handoff: { state: 'todo', label: '', text: '', missing: [{ key: 'a', label: 'a' }, { key: 'b', label: 'b' }] } }) as any, 'bill')).toBe('可收單送審；交接缺 2 項');
+    expect(laneSentence(lane() as any, 'rent')).toBe('建立案場租金規則（合約 R-B）');
   });
 });
