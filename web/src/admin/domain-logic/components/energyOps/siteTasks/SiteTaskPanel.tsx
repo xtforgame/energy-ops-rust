@@ -27,9 +27,11 @@ export const SiteTaskPanel: React.FC<{
     return data?.items?.[0] ?? null;
   };
   const close = () => { setCurrent(null); onClose(); };
+  /** 任務存完只回報「完成」；接下一步或關閉由這裡決定（任務自己不關，免得先卸掉面板）。 */
   const done = async () => {
     onChanged();
-    if (!current?.chain) return;
+    if (current?.task === 'billCode') return; // 補電費代號停在原畫面顯示綁定結果，按「完成」才關
+    if (!current?.chain) { close(); return; }
     const fresh = await fetchItem(current.item.stationId).catch(() => null);
     if (fresh?.onboarding) setCurrent({ item: fresh, task: fresh.onboarding.task, chain: true });
     else close();

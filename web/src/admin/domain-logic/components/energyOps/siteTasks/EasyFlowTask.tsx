@@ -52,7 +52,7 @@ export const EasyFlowTask: React.FC<{ base: string; item: SiteReadiness; open: b
         body[k] = raw === '' ? null : k === 'expectedReceiptDays' ? Number(raw) : raw;
       }
       await energyHttp.put(endpoint, body);
-      onDone(); onClose();
+      onDone();
     } catch (e: any) {
       setError(apiMessage(e, 'EasyFlow 預設沒有存進去'));
     } finally { setSaving(false); }

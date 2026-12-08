@@ -70,7 +70,7 @@ export const LandownerTask: React.FC<{ base: string; item: SiteReadiness; open: 
           await energyHttp.post(`${base}/stations/${item.stationId}/allocations`, { landownerId: id, method: m, [key]: value });
         }
       }
-      onDone(); onClose();
+      onDone();
     } catch (e: any) {
       setError(apiMessage(e, '沒有存進去，請核對後再試'));
     } finally { setSaving(false); }

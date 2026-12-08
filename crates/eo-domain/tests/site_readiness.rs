@@ -136,3 +136,14 @@ fn self_built_and_r0_are_not_applicable_and_disabled_is_off() {
     assert_eq!(off["rent"]["state"], "off");
     assert_eq!(off["bill"]["collect"]["state"], "ready", "停用不影響電費配對");
 }
+
+/// 首次建檔第 3 步填了未來起日的合約：不再要求補合約，可以先建規則（生效後才排期）。
+#[test]
+fn upcoming_contract_counts_as_contracted_and_allows_rule_first() {
+    let out = assess(&facts(base(json!({"allocations":[{"landownerId":10,"hasShare":true}],
+        "upcomingContracts":[{"id":5,"contractNo":"C-NEW","validFrom":"2027-01-01","rentCalcCode":"R-A","landownerIds":[10]}]}))));
+    assert!(out["onboarding"].is_null());
+    assert_eq!(out["rent"]["next"]["task"], "rentRule");
+    assert!(out["rent"]["text"].as_str().unwrap().contains("2027-01-01 起生效"));
+    assert_eq!(out["context"]["contract"]["id"], 5);
+}

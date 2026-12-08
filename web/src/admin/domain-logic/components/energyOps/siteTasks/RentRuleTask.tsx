@@ -76,7 +76,7 @@ export const RentRuleTask: React.FC<{ base: string; item: SiteReadiness; open: b
         validFrom: num(form.validFrom), validTo: num(form.validTo), cycleAnchor: num(form.cycleAnchor),
         ...(editing ? { id: editing.id, expectedVersion: editing.version } : {}),
       });
-      onDone(); onClose();
+      onDone();
     } catch (e: any) {
       setError(e?.response?.data?.details?.message ?? apiMessage(e, '規則沒有存進去，請核對欄位後再試'));
     } finally { setSaving(false); }

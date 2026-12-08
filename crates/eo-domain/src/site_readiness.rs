@@ -64,6 +64,8 @@ pub struct SiteFacts {
     /// 掛在案場上、迄日早於基準日的合約份數，與其中最晚的迄日。
     pub expired_contracts: i64,
     pub latest_expired_to: Option<NaiveDate>,
+    /// 起日在基準日之後的合約（已簽、還沒生效）。
+    pub upcoming_contracts: Vec<ContractFact>,
     /// 基準日有效的地主分配。
     pub allocations: Vec<AllocationFact>,
     /// 最新版的案場租金規則（沒有就是 None）。
@@ -110,7 +112,7 @@ pub fn assess(f: &SiteFacts) -> Value {
     let rent = rent_lane(f);
     let onboarding = onboarding_step(f);
     let owner_ids: Vec<i64> = f.allocations.iter().map(|a| a.landowner_id).collect();
-    let contract = f.active_contracts.last();
+    let contract = f.active_contracts.last().or(f.upcoming_contracts.first());
     json!({
         "stationId": f.station_id, "name": f.name, "projectCode": f.project_code, "enabled": f.enabled,
         "bill": bill, "rent": rent, "onboarding": onboarding,
@@ -286,6 +288,12 @@ pub fn rent_lane(f: &SiteFacts) -> Value {
     }
 
     if f.active_contracts.is_empty() {
+        if let Some(c) = f.upcoming_contracts.first() {
+            // 合約已建、起日在未來：今天還不能排期，但可以先依這份合約建規則（規則生效日起才排）。
+            let from = c.valid_from.map(|d| d.to_string()).unwrap_or_default();
+            return lane("todo", "要補", format!("合約 {from} 起生效；可先建立租金規則（合約 {}），生效後才排期。", c.rent_calc_code.as_deref().unwrap_or("租金代號空")),
+                "builder", vec![action("builder", "rentRule", "建立租金規則")]);
+        }
         let mut out = if f.expired_contracts > 0 {
             let to = f.latest_expired_to.map(|d| d.to_string()).unwrap_or_default();
             lane("todo", "要補", format!("合約 {to} 到期，沒有接續合約。"), "builder", vec![action("builder", "contract", "補接續合約")])
@@ -315,7 +323,7 @@ pub fn rent_lane(f: &SiteFacts) -> Value {
 
 /// 首次建檔進度：只對「從沒有過合約」的案場給（有合約的案場已經走完建檔，缺什麼由兩條線講）。
 pub fn onboarding_step(f: &SiteFacts) -> Value {
-    if !f.active_contracts.is_empty() || f.expired_contracts > 0 {
+    if !f.active_contracts.is_empty() || f.expired_contracts > 0 || !f.upcoming_contracts.is_empty() {
         return Value::Null;
     }
     if f.allocations.is_empty() {

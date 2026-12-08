@@ -119,6 +119,7 @@ pub async fn site_facts(tx: &mut Tx<'_>, org: i64, today: NaiveDate, only: Optio
             let active: Vec<ContractFact> =
                 mine.iter().filter(|l| covers(Some(l.3), l.4, today) && covers(l.8, l.9, today)).map(|l| fact(l)).collect();
             let expired: Vec<&&LinkRow> = mine.iter().filter(|l| l.4.is_some_and(|t| t < today)).collect();
+            let upcoming: Vec<ContractFact> = mine.iter().filter(|l| l.3 > today).map(|l| fact(l)).collect();
             let rule = rules.get(&sid).map(|(id, version, status, rule, lease)| RuleFact {
                 id: *id,
                 version: *version as i64,
@@ -150,6 +151,7 @@ pub async fn site_facts(tx: &mut Tx<'_>, org: i64, today: NaiveDate, only: Optio
                 active_contracts: active,
                 expired_contracts: expired.len() as i64,
                 latest_expired_to: expired.iter().filter_map(|l| l.4).max(),
+                upcoming_contracts: upcoming,
                 allocations: allocations
                     .iter()
                     .filter(|a| a.0 == sid && covers(a.3, a.4, today))

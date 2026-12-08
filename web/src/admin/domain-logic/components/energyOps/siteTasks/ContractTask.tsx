@@ -68,7 +68,7 @@ export const ContractTask: React.FC<{ base: string; item: SiteReadiness; open: b
         const fd = new FormData(); fd.append('file', file, file.name);
         await energyHttp.post(`${base}/contracts/${id}/attachments`, fd);
       }
-      onDone(); onClose();
+      onDone();
     } catch (e: any) {
       setError(apiMessage(e, '合約沒有存進去，請核對欄位後再試'));
     } finally { setSaving(false); }
