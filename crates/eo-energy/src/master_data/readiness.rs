@@ -4,7 +4,7 @@ use crate::common::{Ctx, RequestMeta, Tx};
 use crate::gates;
 use actix_web::{web, HttpResponse};
 use chrono::NaiveDate;
-use eo_domain::site_readiness::{assess, AllocationFact, ContractFact, RuleFact, SiteFacts};
+use eo_domain::site_readiness::{assess, AllocationFact, ContractFact, OwnerFact, RuleFact, SiteFacts};
 use eo_platform::auth::CurrentUser;
 use eo_platform::core::CoreRef;
 use eo_platform::error::ApiResult;
@@ -76,6 +76,17 @@ pub async fn site_facts(tx: &mut Tx<'_>, org: i64, today: NaiveDate, only: Optio
     .bind(&ids)
     .fetch_all(&mut **tx)
     .await?;
+    let owner_ids: Vec<i64> = crate::common::uniq(contract_owners.iter().map(|o| o.1).chain(allocations.iter().map(|a| a.1)));
+    let owners: HashMap<i64, (String, bool)> = sqlx::query_as::<_, (i64, String, bool)>(
+        "SELECT id, name, NULLIF(btrim(tax_id),'') IS NOT NULL FROM tbl_energy_landowner WHERE organization_id = $1 AND id = ANY($2)",
+    )
+    .bind(org)
+    .bind(&owner_ids)
+    .fetch_all(&mut **tx)
+    .await?
+    .into_iter()
+    .map(|r| (r.0, (r.1, r.2)))
+    .collect();
     // 每個案場取最新一條規則（id 最大）；規則本身的欄位在 rule jsonb。
     let rules: HashMap<i64, (i64, i32, String, Value, Value)> = sqlx::query_as::<_, (i64, i64, i32, String, Value, Value)>(
         "SELECT DISTINCT ON (station_id) station_id, id, version, status, rule, lease_evidence FROM tbl_energy_station_rent_rule
@@ -118,7 +129,14 @@ pub async fn site_facts(tx: &mut Tx<'_>, org: i64, today: NaiveDate, only: Optio
                 cycle_anchor: rule["cycleAnchor"].as_str().and_then(crate::common::parse_day),
                 lease_status: lease["status"].as_str().map(String::from),
             });
+            let mut ids: Vec<i64> = active.iter().flat_map(|c| c.landowner_ids.iter().copied()).collect();
+            ids.extend(allocations.iter().filter(|a| a.0 == sid).map(|a| a.1));
+            let site_owners: Vec<OwnerFact> = crate::common::uniq(ids)
+                .into_iter()
+                .filter_map(|id| owners.get(&id).map(|(name, tax)| OwnerFact { id, name: name.clone(), has_tax_id: *tax }))
+                .collect();
             SiteFacts {
+                owners: site_owners,
                 station_id: sid,
                 name: s.1,
                 project_code: s.2,
