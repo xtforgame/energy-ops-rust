@@ -274,7 +274,7 @@ async function run() {
         const ws = document.querySelector(`[data-testid="ingest-workspace"][data-item="${id}"]`);
         return Array.from(ws?.querySelectorAll('[data-testid="ingest-field-row"]') ?? []).map((row) => ({
           field: row.getAttribute('data-field') ?? '',
-          final: (row.querySelector('input') as HTMLInputElement | null)?.value ?? '',
+          final: row.querySelector(`[data-testid="ingest-field-${row.getAttribute('data-field')}"]`)?.textContent?.trim() ?? '',
           label: row.querySelector('td')?.textContent?.trim() ?? '',
         }));
       }, item.id);

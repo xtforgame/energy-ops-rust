@@ -139,7 +139,7 @@ it('待補清單、讀值與編輯欄位用同一個欄名（沒有只在一處�
  render(<RentalApplicationPanel base="/energy" r={r} onSaved={()=>{}} onDirty={()=>{}}/>);
  const pendingName=(k:string)=>screen.getByTestId('pending-list').querySelector(`[data-pending=${k}] span`)?.textContent;
  const readName=(k:string)=>screen.getByTestId('rent-application-fields').querySelector(`[data-field=${k}] dt`)?.firstChild?.textContent;
- for(const [k,name] of [['companyCode','公司代碼'],['paymentDate','指定付款日']]){expect(pendingName(k)).toBe(name);expect(readName(k)).toBe(name);}
+ for(const [k,name] of [['companyCode','公司代碼'],['paymentDate','指定付款日']]){expect(pendingName(k)).toBe(name);expect(readName(k)).toBeUndefined();}
  expect(readName('companyName')).toBe('公司名稱（負責付款公司）');
  expect(screen.getByTestId('rent-application-fields').textContent).not.toMatch(/\d+\.\s/);
  fireEvent.click(screen.getByRole('button',{name:'修改本期申請'}));

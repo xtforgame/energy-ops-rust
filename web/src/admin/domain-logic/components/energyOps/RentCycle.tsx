@@ -1,6 +1,6 @@
 import * as React from 'react';
 import {rentCycleDocument} from './rentCycleDocument';
-import { Alert, Button, Checkbox, Dialog, DialogActions, DialogContent, DialogTitle, MenuItem, Stack, Table, TableBody, TableCell, TableHead, TableRow, TextField, Typography } from '@mui/material';
+import { Alert, Box, Button, Checkbox, Dialog, DialogActions, DialogContent, DialogTitle, MenuItem, Stack, Table, TableBody, TableCell, TableHead, TableRow, TextField, Typography } from '@mui/material';
 import { energyHttp } from '@/api/energy';
 import RentPaymentPreview from './RentPaymentPreview';
 
@@ -11,6 +11,7 @@ const text=(v:unknown)=>v==null?'':String(v);
 
 /** Separate rent-cycle preparation, never invokes the per-bill payout workflow. */
 export default function RentCycle({base,contractId,stationId,rentCalcCode}:{base:string;contractId:number;stationId:number;rentCalcCode?:string|null}) {
+  const [editBill, setEditBill] = React.useState<number | null>(null);
   const [open,setOpen]=React.useState(false),[busy,setBusy]=React.useState(false),[error,setError]=React.useState('');
   const [plan,setPlan]=React.useState<Plan>({stationId,anchor:'',months:3,transfer:false,kind:'revenueShare',basis:'untaxed',sharePercent:null,area:null,unitPrice:null,unitPeriod:'month',roundingPlaces:0});
   const [transferChoice,setTransferChoice]=React.useState('');
@@ -29,7 +30,7 @@ export default function RentCycle({base,contractId,stationId,rentCalcCode}:{base
     }catch{return `#${id}`;}
   };
   const load=async()=>{
-    setOpen(true);setBusy(true);setError('');setResult(null);setRows([]);setDirty(true);setRebindFrom(null);setConfirmRebind(false);setCanonical(false);setDraftSaved(null);setLoaded(false);
+    setOpen(true);setBusy(true);setError('');setResult(null);setRows([]);setEditBill(null);setDirty(true);setRebindFrom(null);setConfirmRebind(false);setCanonical(false);setDraftSaved(null);setLoaded(false);
     try {const data=(await energyHttp.get(endpoint)).data;const p=data.plan;
       setLoaded(true);
       if(data.canonicalStationIds?.includes(stationId)){setCanonical(true);return;}
@@ -38,7 +39,7 @@ export default function RentCycle({base,contractId,stationId,rentCalcCode}:{base
     }catch(e){setError(message(e));}finally{setBusy(false);}
   };
   const loadBills=async()=>{
-    setBusy(true);setError('');setResult(null);setRows([]);
+    setBusy(true);setError('');setResult(null);setRows([]);setEditBill(null);
     try {
       if(dirty) {
         const url=confirmRebind?`${endpoint}?confirmStationChange=true`:endpoint;
@@ -105,12 +106,12 @@ export default function RentCycle({base,contractId,stationId,rentCalcCode}:{base
           )}
           <Stack direction="row" spacing={2} flexWrap="wrap" useFlexGap>
             <TextField select label="費用性質" value={plan.feeKind??'rent'} onChange={e=>change('feeKind',e.target.value)}><MenuItem value="rent">租金</MenuItem><MenuItem value="management">管理費</MenuItem></TextField>
-            <TextField label="第一期起日（每月一日）" type="date" inputProps={{'data-testid':'rent-cycle-anchor-date'}} InputLabelProps={{shrink:true}} value={plan.anchor} onChange={e=>{change('anchor',e.target.value);setStart(e.target.value);}}/>
-            <TextField label="每幾個月付款" type="number" value={plan.months} inputProps={{min:1,max:12}} onChange={e=>change('months',Number(e.target.value))}/>
-            <TextField select data-testid="rent-cycle-transfer-select" label="此期間是否已轉供" sx={{minWidth:170}} value={transferChoice} onChange={e=>{setTransferChoice(e.target.value);change('transfer',e.target.value==='true');}}>
+            <TextField required label="第一期起日（每月一日）" type="date" inputProps={{'data-testid':'rent-cycle-anchor-date'}} InputLabelProps={{shrink:true}} value={plan.anchor} onChange={e=>{change('anchor',e.target.value);setStart(e.target.value);}}/>
+            <TextField required label="每幾個月付款" type="number" value={plan.months} inputProps={{min:1,max:12}} onChange={e=>change('months',Number(e.target.value))}/>
+            <TextField select data-testid="rent-cycle-transfer-select" required label="此期間是否已轉供" sx={{minWidth:170}} value={transferChoice} onChange={e=>{setTransferChoice(e.target.value);change('transfer',e.target.value==='true');}}>
               <MenuItem value="false">未轉供</MenuItem><MenuItem value="true">已轉供</MenuItem>
             </TextField>
-            <TextField select data-testid="rent-cycle-kind-select" label="租金方式" value={plan.kind} onChange={e=>{change('kind',e.target.value);if(e.target.value!=='revenueShare')change('monthlyMinimum',null);}}>
+            <TextField select data-testid="rent-cycle-kind-select" required label="租金方式" value={plan.kind} onChange={e=>{change('kind',e.target.value);if(e.target.value!=='revenueShare')change('monthlyMinimum',null);}}>
               <MenuItem value="fixedArea">面積 × 固定單價</MenuItem>
               <MenuItem value="revenueShare">電費收入 × 比例</MenuItem>
               <MenuItem value="fixedAnnual">整組年額（不分面積）</MenuItem>
@@ -118,37 +119,43 @@ export default function RentCycle({base,contractId,stationId,rentCalcCode}:{base
               <MenuItem value="kwhRate">度數 × 每度費率 × 比例</MenuItem>
             </TextField>
             {plan.kind==='fixedArea'&&<>
-              <TextField label="面積" value={plan.area??''} onChange={e=>change('area',e.target.value)}/>
-              <TextField label="每單位面積租金" value={plan.unitPrice??''} onChange={e=>change('unitPrice',e.target.value)}/>
-              <TextField select label="單價週期" value={plan.unitPeriod} onChange={e=>change('unitPeriod',e.target.value)}><MenuItem value="month">每月</MenuItem><MenuItem value="cycle">整個付款週期</MenuItem></TextField>
+              <TextField required label="面積" value={plan.area??''} onChange={e=>change('area',e.target.value)}/>
+              <TextField required label="每單位面積租金" value={plan.unitPrice??''} onChange={e=>change('unitPrice',e.target.value)}/>
+              <TextField select required label="單價週期" value={plan.unitPeriod} onChange={e=>change('unitPeriod',e.target.value)}><MenuItem value="month">每月</MenuItem><MenuItem value="cycle">整個付款週期</MenuItem></TextField>
             </>}
-            {plan.kind==='revenueShare'&&<TextField label="租金比例（%）" value={plan.sharePercent??''} onChange={e=>change('sharePercent',e.target.value)}/>}
-            {plan.kind==='fixedAnnual'&&<TextField label="整組年額" inputProps={{'data-testid':'rent-cycle-annual-amount'}} value={plan.annualAmount??''} onChange={e=>change('annualAmount',e.target.value)}/>}
+            {plan.kind==='revenueShare'&&<TextField required label="租金比例（%）" value={plan.sharePercent??''} onChange={e=>change('sharePercent',e.target.value)}/>}
+            {plan.kind==='fixedAnnual'&&<TextField required label="整組年額" inputProps={{'data-testid':'rent-cycle-annual-amount'}} value={plan.annualAmount??''} onChange={e=>change('annualAmount',e.target.value)}/>}
             {plan.kind==='annualTiered'&&<>
-              <TextField label="年度基準（經營年租金）" value={plan.annualAmount??''} onChange={e=>change('annualAmount',e.target.value)}/>
-              <TextField label="售電回饋百分比（%）" value={plan.sharePercent??''} onChange={e=>change('sharePercent',e.target.value)}/>
+              <TextField required label="年度基準（經營年租金）" value={plan.annualAmount??''} onChange={e=>change('annualAmount',e.target.value)}/>
+              <TextField required label="售電回饋百分比（%）" value={plan.sharePercent??''} onChange={e=>change('sharePercent',e.target.value)}/>
             </>}
             {plan.kind==='kwhRate'&&<>
-              <TextField label="每度費率" value={plan.ratePerKwh??''} onChange={e=>change('ratePerKwh',e.target.value)}/>
-              <TextField label="比例（%）" value={plan.sharePercent??''} onChange={e=>change('sharePercent',e.target.value)}/>
+              <TextField required label="每度費率" value={plan.ratePerKwh??''} onChange={e=>change('ratePerKwh',e.target.value)}/>
+              <TextField required label="比例（%）" value={plan.sharePercent??''} onChange={e=>change('sharePercent',e.target.value)}/>
             </>}
             <TextField select label="收入金額基底" value={plan.basis} onChange={e=>change('basis',e.target.value)}><MenuItem value="untaxed">未稅電費收入</MenuItem><MenuItem value="gross">含稅電費收入</MenuItem></TextField>
+          </Stack>
+          <Box component="details">
+            <Box component="summary" sx={{ cursor: 'pointer', py: 1 }}>起算與保底條款{plan.monthlyMinimum != null ? ` · 每月保底 ${plan.monthlyMinimum} 元` : ''}{plan.commercialOperationDate ? ` · 併聯日 ${plan.commercialOperationDate}` : ''}</Box>
+            <Stack direction="row" spacing={2} flexWrap="wrap" useFlexGap>
             {plan.kind==='revenueShare'&&<TextField label="每月最低金額（無保底留空）" value={plan.monthlyMinimum??''} onChange={e=>change('monthlyMinimum',e.target.value.trim()||null)}/>}
             <TextField label="正式併聯發電日（起算條款適用時）" type="date" InputLabelProps={{shrink:true}} value={plan.commercialOperationDate??''} onChange={e=>change('commercialOperationDate',e.target.value||null)}/>
-          </Stack>
+            </Stack>
+          </Box>
           {plan.monthlyMinimum!=null&&<Alert severity="warning">每月保底需明確月別收入及正式併聯日期；先逐月取「收入 × 比例」與保底的較大值，再合計並依設定進位。整期併聯前不計費；首期不足月、跨月收入拆分及正式進位方式待確認，不自動推算。</Alert>}
           <Stack direction="row" spacing={2}>
-            <TextField label="本次計算起日" type="date" InputLabelProps={{shrink:true}} value={start} onChange={e=>{setStart(e.target.value);setRows([]);setResult(null);}}/>
+            <TextField required label="本次計算起日" type="date" InputLabelProps={{shrink:true}} value={start} onChange={e=>{setStart(e.target.value);setRows([]);setEditBill(null);setResult(null);}}/>
             <Button disabled={busy||!transferChoice||!start||!plan.anchor||(rebindFrom!=null&&!confirmRebind)} onClick={loadBills}>儲存試算設定並載入單據</Button>
           </Stack>
           <Typography variant="body2">請勾選本期收入單據並確認來源。收入使用購電電費／電費合計，不使用扣除電表租費後的淨額。缺值保持空白；可在此補入已確認數字，原始 OCR 不會被覆寫。跨期、重疊或多電號情況需先釐清，不自動分攤。</Typography>
-          <Table size="small"><TableHead><TableRow>{['選用','單據／原檔','帳期','來源','未稅收入','含稅收入','度數'].map(x=><TableCell key={x}>{x}</TableCell>)}</TableRow></TableHead>
+          <Table size="small"><TableHead><TableRow>{['選用','單據／原檔','帳期','來源','未稅收入','含稅收入','度數','操作'].map(x=><TableCell key={x}>{x}</TableCell>)}</TableRow></TableHead>
             <TableBody>{rows.map(r=><TableRow key={r.billId}>
               <TableCell><Checkbox checked={r.selected} onChange={e=>updateRow(r.billId,'selected',e.target.checked)} inputProps={{'aria-label':`選用單據 ${r.billId}`}}/></TableCell>
               <TableCell>{r.documentNo||`#${r.billId}`} {r.attachmentId&&<a href={`${base}/attachments/${r.attachmentId}/download`} target="_blank" rel="noreferrer">原檔</a>}</TableCell>
               <TableCell>{r.start||'缺起日'}～{r.end||'缺迄日'}</TableCell>
-              <TableCell><TextField select size="small" value={r.source} sx={{minWidth:100}} onChange={e=>updateRow(r.billId,'source',e.target.value)}><MenuItem value="">待確認</MenuItem><MenuItem value="taipower">台電</MenuItem><MenuItem value="transfer">轉供</MenuItem></TextField></TableCell>
-              {(['untaxed','gross','kwh'] as const).map(k=><TableCell key={k}><TextField size="small" value={r[k]} onChange={e=>updateRow(r.billId,k,e.target.value)} inputProps={{'aria-label':`${r.billId} ${k}`}}/></TableCell>)}
+              <TableCell>{editBill !== r.billId ? (r.source === 'taipower' ? '台電' : r.source === 'transfer' ? '轉供' : '待確認') : <TextField select size="small" SelectProps={{ inputProps: { 'aria-label': '單據來源' } }} value={r.source} sx={{minWidth:100}} onChange={e=>updateRow(r.billId,'source',e.target.value)}><MenuItem value="">待確認</MenuItem><MenuItem value="taipower">台電</MenuItem><MenuItem value="transfer">轉供</MenuItem></TextField>}</TableCell>
+              {(['untaxed','gross','kwh'] as const).map(k=><TableCell key={k}>{editBill !== r.billId ? (r[k] || '待確認') : <TextField size="small" value={r[k]} onChange={e=>updateRow(r.billId,k,e.target.value)} inputProps={{'aria-label':`${r.billId} ${k}`}}/>}</TableCell>)}
+              <TableCell><Button size="small" onClick={() => setEditBill(editBill === r.billId ? null : r.billId)}>{editBill === r.billId ? '收合' : '修改單據'}</Button></TableCell>
             </TableRow>)}</TableBody>
           </Table>
           <Button disabled={busy||dirty||!start} variant="contained" onClick={calculate}>檢查收齊狀態並試算</Button>

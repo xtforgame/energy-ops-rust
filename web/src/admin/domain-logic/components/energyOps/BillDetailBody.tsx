@@ -1466,6 +1466,7 @@ const BillDetailBody: React.FC<BillDetailBodyProps> = ({ billId, onBack, queue }
               onSaved={load}
             />
             <FieldDiffGrid
+              key={billId}
               fields={reviewFields}
               templateId={bill?.templateId}
               // 哪些欄位在紙上找得到位置 —— 色點實心／空心靠它。
@@ -1507,21 +1508,25 @@ const BillDetailBody: React.FC<BillDetailBodyProps> = ({ billId, onBack, queue }
             />
             {/* 卡 B S3：電費單明細 19 欄（整併版「電費單明細」DB-088～DB-107 加契約編號／區處），
                 可校對；跟上面 7 欄同一個元件、同一套「辨識值 vs 最終值」規則，只是 fields 換一張表。 */}
-            <Divider sx={{ my: 2 }} />
-            <Typography variant="subtitle2" gutterBottom>{translate('energy.bills.detailTitle')}</Typography>
-            <FieldDiffGrid
-              fields={BILL_DETAIL_FIELD_KEYS}
-              ocrExtracted={bill?.ocrExtracted}
-              ocrRaw={bill?.ocrRaw}
-              changedFields={bill?.detailChangedFields}
-              draft={detailDraft as any}
-              onChange={(f, v) => setDetailDraft({ ...detailDraft, [f]: v })}
-              editable={!!bill?.canEditSubject}
-              rowTestId="review-detail-field"
-              inputTestId={(f) => `final-detail-${f}`}
-              ocrTestId="ocr-detail-value"
-              notExtractedLabel={translate('energy.review.notExtracted')}
-            />
+            <Box component="details" sx={{ mt: 2 }}>
+              <Box component="summary" sx={{ cursor: 'pointer', py: 1, fontWeight: 600 }}>
+                {translate('energy.bills.detailTitle')}（{BILL_DETAIL_FIELD_KEYS.length}）
+              </Box>
+              <FieldDiffGrid
+                key={billId}
+                fields={BILL_DETAIL_FIELD_KEYS}
+                ocrExtracted={bill?.ocrExtracted}
+                ocrRaw={bill?.ocrRaw}
+                changedFields={bill?.detailChangedFields}
+                draft={detailDraft as any}
+                onChange={(f, v) => setDetailDraft({ ...detailDraft, [f]: v })}
+                editable={!!bill?.canEditSubject}
+                rowTestId="review-detail-field"
+                inputTestId={(f) => `final-detail-${f}`}
+                ocrTestId="ocr-detail-value"
+                notExtractedLabel={translate('energy.review.notExtracted')}
+              />
+            </Box>
           </CardContent>
         </Card>
       </Box>

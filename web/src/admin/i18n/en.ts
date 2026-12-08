@@ -294,6 +294,7 @@ const customEnglishMessages: TranslationMessages = {
         compareHint: 'Left is what OCR read, right is what will actually be used. Edited fields are flagged — the extracted value is always kept so you can tell how accurate OCR is.',
         field: 'Field',
         ocrValue: 'Extracted',
+        collapseFields: 'Collapse',
         finalValue: 'Final',
         notExtracted: '(not extracted)',
         save: 'Save final values',

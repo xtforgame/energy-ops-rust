@@ -110,11 +110,15 @@ describe('欄位分級：電費 EF 付款預覽', () => {
     const list=await screen.findByTestId('pending-list');
     expect(list.textContent).toContain('還缺什麼（2 項）');
     expect(list.querySelector('[data-pending=companyName] a')?.getAttribute('href')).toBe('#/energyStationConsole/4/show?focus=easyflow-defaults');
-    // 待補清單與申請資料用同一個欄名。
+    // 待補欄只有一處；展開後交給同名輸入欄。
     const fields=screen.getByTestId('ef-application-fields');
-    for(const k of ['companyCode','companyName'])expect(list.querySelector(`[data-pending=${k}] span`)?.textContent).toBe(fields.querySelector(`[data-field=${k}] dt`)?.firstChild?.textContent);
+    for(const k of ['companyCode','companyName']) {
+      expect(list.querySelector(`[data-pending=${k}]`)).toBeTruthy();
+      expect(fields.querySelector(`[data-field=${k}]`)).toBeNull();
+    }
     fireEvent.click(within(list.querySelector('[data-pending=companyCode]') as HTMLElement).getByRole('button',{name:'填寫'}));
     await waitFor(()=>expect(document.activeElement?.id).toBe('ef-field-companyCode'));
+    expect(list.querySelector('[data-pending=companyCode]')).toBeNull();
     expect(fields.querySelectorAll('input,select,textarea')).toHaveLength(1);
     expect(fields.querySelectorAll('fieldset')).toHaveLength(0);
     expect(fields.querySelector('[data-field=paymentMethod] dd')?.textContent).toBe('匯款');

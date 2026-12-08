@@ -20,7 +20,7 @@ export default function ArchivePage(){
   {manage&&!draft&&<Button onClick={()=>setDraft({...config})} disabled={!config}>設定路徑與日期分類</Button>}
   {draft&&<Stack spacing={2} my={2}>
    <FormControlLabel label="啟用公槽歸檔" control={<Switch checked={draft.enabled} onChange={e=>setDraft({...draft,enabled:e.target.checked})}/>}/>
-   <TextField label="公槽根路徑" value={draft.root} onChange={e=>setDraft({...draft,root:e.target.value})} helperText="例如 \\檔案伺服器\共用資料夾\案場電費單據；工具的 Windows 帳號須有讀寫權限"/>
+   <TextField required={draft.enabled} label="公槽根路徑" value={draft.root} onChange={e=>setDraft({...draft,root:e.target.value})} helperText="例如 \\檔案伺服器\共用資料夾\案場電費單據；工具的 Windows 帳號須有讀寫權限"/>
    <TextField select label="年份月份依據" value={draft.dateField} onChange={e=>setDraft({...draft,dateField:e.target.value})}>{[['billingPeriodStart','計費期間起日'],['billingPeriodEnd','計費期間迄日'],['issuedAt','單據開立日期']].map(([k,v])=><MenuItem key={k} value={k}>{v}</MenuItem>)}</TextField>
    <TextField select label="年份格式" value={draft.yearFormat} onChange={e=>setDraft({...draft,yearFormat:e.target.value})}><MenuItem value="gregorian">西元年（2026）</MenuItem><MenuItem value="roc">民國年（115）</MenuItem></TextField>
    <Typography>台電：台電電費單／年／月／公司；轉供：轉供電費單／公司／案場／年／月。變更設定不會搬動已歸檔檔案。</Typography>

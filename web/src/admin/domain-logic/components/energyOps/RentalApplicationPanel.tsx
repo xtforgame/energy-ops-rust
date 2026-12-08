@@ -3,7 +3,7 @@ import {Alert,Autocomplete,Box,Button,MenuItem,Stack,TextField,Typography} from 
 import {energyHttp} from '@/api/energy';
 import {rentalFieldName,rentalEditable,type RentalApplication} from './rentalFormFields';
 import {changedValues,classifyRentSource,money,valueState} from './fieldTiers';
-import {EditableFieldGroup,FieldList,PendingList,fieldDomId,focusFieldLater,openField, type FieldEditScope, type PendingItem,type TierRow} from './FieldTierViews';
+import {EditableFieldGroup,FieldList,PendingList,fieldDomId,focusFieldLater,openField, editingFieldKeys, type FieldEditScope, type PendingItem,type TierRow} from './FieldTierViews';
 import {stationRoute} from './routes';
 type Case={efTask?:{state:string};availableVoucherAttachments?:{id:number;originalFilename:string}[];voucherAttachments?:{id:number;originalFilename:string}[];handoff?:{state:string;reason?:string;components?:number};payee?:string;paymentDeadline?:string;formulaSummary?:string;stationId:number;ruleId?:number;periodStart:string;periodEnd:string;grossRent:string|null;baseRent?:string|null;tax?:string|null;taxMode?:string|null;application?:RentalApplication;invoiceTiming?:string};
 /** ③ 申請資料：依 EF 租金付款單順序；收款人、金額、幣別、小計、費用說明是計算結果，放首屏與計算說明，不做成輸入框。 */
@@ -31,7 +31,7 @@ export default function RentalApplicationPanel({base,r,onSaved,onDirty}:{base:st
  }catch(e:any){setError(e?.response?.status===409?'來源或草稿已更新，請重新開啟表單，避免覆蓋他人修改。':e?.response?.status===403?'目前帳號沒有租金覆核權限。':'未儲存，請核對計算缺項、選取的附件與權限。');}finally{setBusy(false);}};
  const missing=new Set(a.missingFields??[]);
  const rows:TierRow[]=appKeys.map(k=>({key:k,label:rentalFieldName(k),value:a.fields[k],state:valueState(a.fields[k],{required:missing.has(k)}),source:a.fields[k]==null||a.fields[k]===''?(a.fieldSources?.[k]==='stationDefault'?'stationDefault':undefined):classifyRentSource(a.fieldSources?.[k]),wide:k==='summary',input:k==='paymentDate'||k==='applicationDate'?'date':k==='summary'?'multiline':'text'}));
- const pending:PendingItem[]=[...(a.missingFields??[]).map(k=>({key:k,label:rentalFieldName(k),...(canEdit?{actionLabel:'填寫',onAction:()=>startEdit(k)}:{reason:'需由承辦補上'})})),...(a.confirmationBlockers??[]).map((b,i)=>({key:`blocker-${i}`,label:b,reason:'確認前須處理'}))];
+ const pending:PendingItem[]=[...(a.missingFields??[]).map(k=>({key:k,label:rentalFieldName(k),...(canEdit&&appKeys.includes(k)&&editableKeys.includes(k)?{actionLabel:'填寫',onAction:()=>startEdit(k)}:{reason:'需由承辦補上'})})),...(a.confirmationBlockers??[]).map((b,i)=>({key:`blocker-${i}`,label:b,reason:'確認前須處理'}))];
  const fileName=(id:number)=>r.voucherAttachments?.find(x=>x.id===id)?.originalFilename??r.availableVoucherAttachments?.find(x=>x.id===id)?.originalFilename??'已關聯附件（檔名暫無法讀取）';
  const arrangeRows:TierRow[]=[
   {key:'invoiceTiming',label:'發票方式',value:timingLabels[timing]??timing,state:timing==='unknown'?'uncertain':'filled'},
@@ -56,7 +56,7 @@ export default function RentalApplicationPanel({base,r,onSaved,onDirty}:{base:st
  {r.handoff?.state==='queued'&&<Alert severity="info" sx={{mb:2}}>本期 {r.handoff.components??1} 筆租金已合成一張 EF 交接任務；確認後系統會自動開啟 EF 並填入，無須下載 CSV。</Alert>}
  {r.efTask&&<Alert severity={r.efTask.state==='needs_attention'?'warning':'info'} sx={{mb:2}}>{({queued:'已排入自動填表，請稍候。',claimed:'正在登入並填寫 EF。',awaiting_manual_submit:'EF 已填好，請查看自動開啟的 EF 視窗；尚未儲存、未送出。',needs_attention:'自動填表需要協助，請通知管理人員。'} as Record<string,string>)[r.efTask.state]??'本次填表已結束；未代為送出。'}</Alert>}
  {/* ② 還缺什麼 */}
- <PendingList items={pending} doneText="交接必填資料已齊；仍須租金審核人員確認，尚未送出 EasyFlow。"/>
+ <PendingList items={pending} editingKeys={editingFieldKeys(rows,editableKeys,canEdit?editing:null)} doneText="交接必填資料已齊；仍須租金審核人員確認，尚未送出 EasyFlow。"/>
  {/* ③ 已帶入、可修正（只影響本期） */}
  <EditableFieldGroup title="申請資料" testId="rent-application-fields" idPrefix="rent" rows={rows} editableKeys={editableKeys} canEdit={canEdit} editing={editing} disabled={busy}
   onStartEdit={()=>startEdit()} onCancel={reset} values={values} onChange={(k,v)=>{setValues(x=>({...x,[k]:v}));touch();}} editLabel="修改本期申請"

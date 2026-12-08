@@ -133,9 +133,8 @@ const AcceptInvitationPage: React.FC = () => {
           {pending && !session && summary.inviteeRegistered && (
             <Stack gap={1} mt={2}>
               <Typography variant="body2">{translate('tc.accept.loginFirst')}</Typography>
-              <TextField label="Email" value={summary.inviteeEmail} InputProps={{ readOnly: true }} size="small" />
               <TextField
-                label={translate('ra.auth.password')}
+                required label={translate('ra.auth.password')}
                 type="password"
                 size="small"
                 value={password}
@@ -147,16 +146,15 @@ const AcceptInvitationPage: React.FC = () => {
           {pending && !session && !summary.inviteeRegistered && (
             <Stack gap={1} mt={2}>
               <Typography variant="body2">{translate('eo.accept.registerFirst')}</Typography>
-              <TextField label="Email" value={summary.inviteeEmail} InputProps={{ readOnly: true }} size="small" />
               <TextField
-                label={translate('eo.common.name')}
+                required label={translate('eo.common.name')}
                 size="small"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 inputProps={{ 'data-testid': 'accept-register-name' }}
               />
               <TextField
-                label={translate('ra.auth.password')}
+                required label={translate('ra.auth.password')}
                 type="password"
                 size="small"
                 helperText={translate('eo.common.passwordHelp')}
@@ -165,7 +163,7 @@ const AcceptInvitationPage: React.FC = () => {
                 inputProps={{ 'data-testid': 'accept-register-password' }}
               />
               <TextField
-                label={translate('eo.profile.confirmPassword')}
+                required label={translate('eo.profile.confirmPassword')}
                 type="password"
                 size="small"
                 value={password2}

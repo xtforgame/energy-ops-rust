@@ -43,7 +43,7 @@ houseDarkTheme.sidebar = { ...houseDarkTheme.sidebar, width: sidebarWidth };
 chiptuneTheme.sidebar = { ...chiptuneTheme.sidebar, width: sidebarWidth };
 // jv（1C）刻意用設計稿的窄側欄 238px，不吃上面的 280
 
-export const themes: Theme[] = [
+const palettes: Theme[] = [
     // JV 1C（設計稿 temp/JV控股管理平台設計；只有亮色）
     { name: 'jv', light: jvLightTheme },
     { name: 'soft', light: softLightTheme, dark: softDarkTheme },
@@ -53,3 +53,23 @@ export const themes: Theme[] = [
     { name: 'house', light: houseLightTheme, dark: houseDarkTheme },
     { name: 'chiptune', light: chiptuneTheme },
 ];
+
+// Keep the same field hierarchy when switching between light, dark and alternate palettes.
+function withFormDefaults(theme: RaThemeOptions): RaThemeOptions {
+    const components = theme.components;
+    return {
+        ...theme,
+        components: {
+            ...components,
+            MuiTextField: { ...components?.MuiTextField, defaultProps: { ...components?.MuiTextField?.defaultProps, variant: 'standard' } },
+            MuiSelect: { ...components?.MuiSelect, defaultProps: { ...components?.MuiSelect?.defaultProps, variant: 'standard' } },
+            MuiFormControl: { ...components?.MuiFormControl, defaultProps: { ...components?.MuiFormControl?.defaultProps, variant: 'standard' } },
+        },
+    };
+}
+
+export const themes: Theme[] = palettes.map(theme => ({
+    ...theme,
+    light: withFormDefaults(theme.light),
+    dark: theme.dark && withFormDefaults(theme.dark),
+}));

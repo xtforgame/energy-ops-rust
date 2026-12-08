@@ -1,8 +1,9 @@
+import { FormDisclosure } from './FieldTierViews';
 import * as React from 'react';
 import {
-  Card, CardContent, Typography, Table, TableHead, TableBody, TableRow, TableCell,
+  Box, Card, CardContent, Typography, Table, TableHead, TableBody, TableRow, TableCell,
   Stack, Tooltip, IconButton, TextField, Button, Dialog, DialogTitle, DialogContent, DialogActions,
-  MenuItem, Select, InputLabel, FormControl, Autocomplete, Divider, List, ListItem, ListItemText,
+  MenuItem, Select, InputLabel, FormControl, Autocomplete, List, ListItem, ListItemText,
 } from '@mui/material';
 import RefreshIcon from '@mui/icons-material/Refresh';
 import AddIcon from '@mui/icons-material/Add';
@@ -285,17 +286,21 @@ const ContractsPage: React.FC = () => {
         <DialogTitle>{form.id ? translate('ra.action.edit') : translate('energy.contracts.newContract')}</DialogTitle>
         <DialogContent>
           <Stack gap={2} mt={1}>
+            <Typography variant="body2" color="text.secondary">標 * 為必填；其餘可先留空，之後再補。</Typography>
             <TextField label={translate('energy.contracts.no')} value={form.contractNo} onChange={(e) => setForm({ ...form, contractNo: e.target.value })} data-testid="contract-form-no" required />
-            <Autocomplete
-              freeSolo
-              options={CONTRACT_TYPE_SUGGESTIONS}
-              value={form.contractType}
-              onInputChange={(_, v) => setForm({ ...form, contractType: v })}
-              renderInput={(params) => <TextField {...params} label={translate('energy.contracts.type')} data-testid="contract-form-type" />}
-            />
+            <Stack direction={{ xs: 'column', sm: 'row' }} gap={2}>
+              <TextField
+                fullWidth label={translate('energy.stations.validFrom')} type="date" value={form.validFrom}
+                onChange={(e) => setForm({ ...form, validFrom: e.target.value })} InputLabelProps={{ shrink: true }} data-testid="contract-form-validfrom" required
+              />
+              <TextField
+                fullWidth label={translate('energy.stations.validTo')} type="date" value={form.validTo}
+                onChange={(e) => setForm({ ...form, validTo: e.target.value })} InputLabelProps={{ shrink: true }} data-testid="contract-form-validto"
+              />
+            </Stack>
             <FormControl fullWidth data-testid="contract-form-landowner">
-              <InputLabel>{translate('energy.contracts.landowners')}</InputLabel>
-              <Select
+              <InputLabel id="contract-form-landowner-label">{translate('energy.contracts.landowners')}</InputLabel>
+              <Select labelId="contract-form-landowner-label"
                 multiple
                 label={translate('energy.contracts.landowners')}
                 value={form.landownerIds}
@@ -306,8 +311,8 @@ const ContractsPage: React.FC = () => {
               </Select>
             </FormControl>
             <FormControl fullWidth data-testid="contract-form-stations">
-              <InputLabel>{translate('energy.contracts.stations')}</InputLabel>
-              <Select
+              <InputLabel id="contract-form-stations-label">{translate('energy.contracts.stations')}</InputLabel>
+              <Select labelId="contract-form-stations-label"
                 multiple
                 label={translate('energy.contracts.stations')}
                 value={form.stationIds}
@@ -317,79 +322,123 @@ const ContractsPage: React.FC = () => {
                 {stations.map((s) => <MenuItem key={s.id} value={s.id}>{s.name}</MenuItem>)}
               </Select>
             </FormControl>
-            <TextField
-              label={translate('energy.contracts.signedOn')} type="date" value={form.signedOn}
-              onChange={(e) => setForm({ ...form, signedOn: e.target.value })} InputLabelProps={{ shrink: true }} data-testid="contract-form-signedon"
-            />
-            <TextField
-              label={translate('energy.stations.validFrom')} type="date" value={form.validFrom}
-              onChange={(e) => setForm({ ...form, validFrom: e.target.value })} InputLabelProps={{ shrink: true }} data-testid="contract-form-validfrom" required
-            />
-            <TextField
-              label={translate('energy.stations.validTo')} type="date" value={form.validTo}
-              onChange={(e) => setForm({ ...form, validTo: e.target.value })} InputLabelProps={{ shrink: true }} data-testid="contract-form-validto"
-            />
-            <TextField
-              label={translate('energy.contracts.renewalRemindOn')} type="date" value={form.renewalRemindOn}
-              onChange={(e) => setForm({ ...form, renewalRemindOn: e.target.value })} InputLabelProps={{ shrink: true }} data-testid="contract-form-renewal"
-            />
-            <TextField label={translate('energy.contracts.termsVersion')} value={form.termsVersion} onChange={(e) => setForm({ ...form, termsVersion: e.target.value })} data-testid="contract-form-termsversion" />
-            <FormControl fullWidth data-testid="contract-form-billcodes">
-              <InputLabel>{translate('energy.contracts.billCodes')}</InputLabel>
-              <Select
-                multiple
-                label={translate('energy.contracts.billCodes')}
-                value={form.billCodes}
-                onChange={(e) => setForm({ ...form, billCodes: (e.target.value as string[]) })}
-                renderValue={(codes) => (codes as string[]).join('、')}
-              >
-                {BILL_CODES.map((c) => <MenuItem key={c} value={c}>{`${c} ${BILL_CODE_NAMES[c]}`}</MenuItem>)}
-              </Select>
-            </FormControl>
-            <FormControl fullWidth data-testid="contract-form-rentcalc">
-              <InputLabel>{translate('energy.contracts.rentCalcCode')}</InputLabel>
-              <Select
-                label={translate('energy.contracts.rentCalcCode')}
-                value={form.rentCalcCode}
-                onChange={(e) => setForm({ ...form, rentCalcCode: e.target.value })}
-              >
-                <MenuItem value="">—</MenuItem>
-                {RENT_CALC_CODES.map((c) => <MenuItem key={c} value={c}>{`${c} ${RENT_CALC_CODE_NAMES[c]}`}</MenuItem>)}
-              </Select>
-            </FormControl>
-            <FormControl fullWidth data-testid="contract-form-rentpay">
-              <InputLabel>{translate('energy.contracts.rentPayCode')}</InputLabel>
-              <Select
-                label={translate('energy.contracts.rentPayCode')}
-                value={form.rentPayCode}
-                onChange={(e) => setForm({ ...form, rentPayCode: e.target.value })}
-              >
-                <MenuItem value="">—</MenuItem>
-                {RENT_PAY_CODES.map((c) => <MenuItem key={c} value={c}>{`${c} ${RENT_PAY_CODE_NAMES[c]}`}</MenuItem>)}
-              </Select>
-            </FormControl>
-            <FormControl fullWidth data-testid="contract-form-paymentfrequency">
-              <InputLabel>{translate('energy.contracts.paymentFrequency')}</InputLabel>
-              <Select
-                label={translate('energy.contracts.paymentFrequency')}
-                value={form.paymentFrequency}
-                onChange={(e) => setForm({ ...form, paymentFrequency: e.target.value })}
-              >
-                <MenuItem value="">—</MenuItem>
-                {PAYMENT_FREQUENCIES.map((f) => <MenuItem key={f} value={f}>{translate(`energy.paymentFrequency.${f}`)}</MenuItem>)}
-              </Select>
-            </FormControl>
-            <TextField
-              label={translate('energy.contracts.paymentTerms')} value={form.paymentTerms}
-              onChange={(e) => setForm({ ...form, paymentTerms: e.target.value })} multiline minRows={2} data-testid="contract-form-paymentterms"
-            />
 
-            {!form.id && <Typography variant="body2">先儲存合約主檔，接著可直接在此上傳租約與租金頁。案場、地主及計算規則可分步建立，不必先提供整批資料。</Typography>}
+            <FormDisclosure
+              title="合約內容"
+              testId="contract-form-terms-section"
+              summary={[
+                form.contractType,
+                form.signedOn && `${translate('energy.contracts.signedOn')} ${form.signedOn}`,
+                form.renewalRemindOn && `${translate('energy.contracts.renewalRemindOn')} ${form.renewalRemindOn}`,
+                form.termsVersion && `${translate('energy.contracts.termsVersion')} ${form.termsVersion}`,
+              ].filter(Boolean).join('・') || '未填'}
+            >
+              <Autocomplete
+                freeSolo
+                options={CONTRACT_TYPE_SUGGESTIONS}
+                value={form.contractType}
+                onInputChange={(_, v) => setForm({ ...form, contractType: v })}
+                renderInput={(params) => <TextField {...params} label={translate('energy.contracts.type')} data-testid="contract-form-type" />}
+              />
+              <Stack direction={{ xs: 'column', sm: 'row' }} gap={2}>
+                <TextField
+                  fullWidth label={translate('energy.contracts.signedOn')} type="date" value={form.signedOn}
+                  onChange={(e) => setForm({ ...form, signedOn: e.target.value })} InputLabelProps={{ shrink: true }} data-testid="contract-form-signedon"
+                />
+                <TextField
+                  fullWidth label={translate('energy.contracts.renewalRemindOn')} type="date" value={form.renewalRemindOn}
+                  onChange={(e) => setForm({ ...form, renewalRemindOn: e.target.value })} InputLabelProps={{ shrink: true }} data-testid="contract-form-renewal"
+                />
+              </Stack>
+              <TextField label={translate('energy.contracts.termsVersion')} value={form.termsVersion} onChange={(e) => setForm({ ...form, termsVersion: e.target.value })} data-testid="contract-form-termsversion" />
+            </FormDisclosure>
+
+            <FormDisclosure
+              title="付款條件與流程代號"
+              testId="contract-form-payment-section"
+              summary={[
+                form.paymentFrequency && translate(`energy.paymentFrequency.${form.paymentFrequency}`),
+                form.billCodes.join('、'),
+                form.rentCalcCode && `${form.rentCalcCode} ${RENT_CALC_CODE_NAMES[form.rentCalcCode] ?? ''}`.trim(),
+                form.rentPayCode && `${form.rentPayCode} ${RENT_PAY_CODE_NAMES[form.rentPayCode] ?? ''}`.trim(),
+                form.paymentTerms && `${translate('energy.contracts.paymentTerms')}：${form.paymentTerms.length > 20 ? `${form.paymentTerms.slice(0, 20)}…` : form.paymentTerms}`,
+              ].filter(Boolean).join('・') || '未填'}
+            >
+              <Typography variant="body2" color="text.secondary">代號決定存檔時要替關聯案場建立哪些工作流；租金比例或金額仍在案場頁的租金規則填寫。</Typography>
+              <FormControl fullWidth data-testid="contract-form-billcodes">
+              <InputLabel id="contract-form-billcodes-label">{translate('energy.contracts.billCodes')}</InputLabel>
+                <Select labelId="contract-form-billcodes-label"
+                  multiple
+                  label={translate('energy.contracts.billCodes')}
+                  value={form.billCodes}
+                  onChange={(e) => setForm({ ...form, billCodes: (e.target.value as string[]) })}
+                  renderValue={(codes) => (codes as string[]).join('、')}
+                >
+                  {BILL_CODES.map((c) => <MenuItem key={c} value={c}>{`${c} ${BILL_CODE_NAMES[c]}`}</MenuItem>)}
+                </Select>
+              </FormControl>
+              <FormControl fullWidth data-testid="contract-form-rentcalc">
+                <InputLabel id="contract-form-rentcalc-label">{translate('energy.contracts.rentCalcCode')}</InputLabel>
+                <Select labelId="contract-form-rentcalc-label"
+                  label={translate('energy.contracts.rentCalcCode')}
+                  value={form.rentCalcCode}
+                  onChange={(e) => setForm({ ...form, rentCalcCode: e.target.value })}
+                >
+                  <MenuItem value="">—</MenuItem>
+                  {RENT_CALC_CODES.map((c) => <MenuItem key={c} value={c}>{`${c} ${RENT_CALC_CODE_NAMES[c]}`}</MenuItem>)}
+                </Select>
+              </FormControl>
+              <FormControl fullWidth data-testid="contract-form-rentpay">
+                <InputLabel id="contract-form-rentpay-label">{translate('energy.contracts.rentPayCode')}</InputLabel>
+                <Select labelId="contract-form-rentpay-label"
+                  label={translate('energy.contracts.rentPayCode')}
+                  value={form.rentPayCode}
+                  onChange={(e) => setForm({ ...form, rentPayCode: e.target.value })}
+                >
+                  <MenuItem value="">—</MenuItem>
+                  {RENT_PAY_CODES.map((c) => <MenuItem key={c} value={c}>{`${c} ${RENT_PAY_CODE_NAMES[c]}`}</MenuItem>)}
+                </Select>
+              </FormControl>
+              <FormControl fullWidth data-testid="contract-form-paymentfrequency">
+                <InputLabel id="contract-form-paymentfrequency-label">{translate('energy.contracts.paymentFrequency')}</InputLabel>
+                <Select labelId="contract-form-paymentfrequency-label"
+                  label={translate('energy.contracts.paymentFrequency')}
+                  value={form.paymentFrequency}
+                  onChange={(e) => setForm({ ...form, paymentFrequency: e.target.value })}
+                >
+                  <MenuItem value="">—</MenuItem>
+                  {PAYMENT_FREQUENCIES.map((f) => <MenuItem key={f} value={f}>{translate(`energy.paymentFrequency.${f}`)}</MenuItem>)}
+                </Select>
+              </FormControl>
+              <TextField
+                label={translate('energy.contracts.paymentTerms')} value={form.paymentTerms}
+                onChange={(e) => setForm({ ...form, paymentTerms: e.target.value })} multiline minRows={2} data-testid="contract-form-paymentterms"
+              />
+            </FormDisclosure>
+
+            {!form.id && <Typography variant="body2" color="text.secondary">先儲存合約主檔，接著可直接在此上傳租約與租金頁。案場、地主及計算規則可分步建立，不必先提供整批資料。</Typography>}
             {form.id && (
               <>
-                <Divider />
-                <Typography variant="subtitle2">{translate('energy.contracts.attachments')}</Typography>
-                <List dense data-testid="contract-attachment-list">
+                <Stack direction="row" alignItems="center" justifyContent="space-between" gap={1} flexWrap="wrap">
+                  <Typography fontWeight={600}>{translate('energy.contracts.attachments')}（{attachments.length}）</Typography>
+                  <Button
+                    size="small"
+                    variant="outlined"
+                    component="label"
+                    startIcon={<UploadFileIcon />}
+                    disabled={uploading}
+                    data-testid="contract-attachment-upload"
+                  >
+                    {translate('energy.contracts.uploadAttachment')}
+                    <input
+                      ref={fileRef}
+                      type="file"
+                      hidden
+                      onChange={(e) => { const f = e.target.files?.[0]; if (f) upload(f); }}
+                    />
+                  </Button>
+                </Stack>
+                <List dense disablePadding data-testid="contract-attachment-list">
                   {attachments.length ? attachments.map((a) => (
                     <ListItem
                       key={a.id}
@@ -405,21 +454,6 @@ const ContractsPage: React.FC = () => {
                     <Typography variant="body2" color="text.secondary">{translate('energy.contracts.noAttachments')}</Typography>
                   )}
                 </List>
-                <Button
-                  variant="outlined"
-                  component="label"
-                  startIcon={<UploadFileIcon />}
-                  disabled={uploading}
-                  data-testid="contract-attachment-upload"
-                >
-                  {translate('energy.contracts.uploadAttachment')}
-                  <input
-                    ref={fileRef}
-                    type="file"
-                    hidden
-                    onChange={(e) => { const f = e.target.files?.[0]; if (f) upload(f); }}
-                  />
-                </Button>
               </>
             )}
           </Stack>

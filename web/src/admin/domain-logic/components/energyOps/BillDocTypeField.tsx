@@ -7,7 +7,7 @@ import { useNotify, useTranslate } from 'react-admin';
 import { BILL_DOC_TYPES } from 'common/plugins/EnergyOpsCommonPlugin/documentIngest';
 import { apiErrorCode } from '../../../dataProvider/apiError';
 import { jvTokens } from './shared';
-import { colorForField, fieldFill } from './fieldColors';
+import { colorForField } from './fieldColors';
 
 /**
  * **單別**：這張單是哪一種，以及它送出去會開哪些流程。
@@ -47,6 +47,7 @@ const BillDocTypeField: React.FC<{
   const translate = useTranslate();
   const notify = useNotify();
   const [busy, setBusy] = React.useState(false);
+  const labelId = React.useId();
   const current = docType ?? recognizedDocType ?? '';
   const changed = !!docType && !!recognizedDocType && docType !== recognizedDocType;
   const flows: any[] = binding?.flows ?? [];
@@ -77,26 +78,21 @@ const BillDocTypeField: React.FC<{
       data-testid="bill-doc-type"
       data-doc-type={current}
       data-changed={changed ? '1' : '0'}
-      sx={{
-        mb: 1.5,
-        p: 1,
-        borderRadius: 1,
-        border: `1px solid ${jvTokens.hairline}`,
-        background: fieldFill('docType', '0F'),
-      }}
+      sx={{ mb: 1.5 }}
     >
       <Stack direction="row" alignItems="center" gap={1} flexWrap="wrap">
         <Box sx={{ width: 10, height: 10, borderRadius: '50%', background: color }} />
-        <Typography variant="caption" sx={{ fontWeight: 700, minWidth: 48 }}>
+        <Typography id={labelId} variant="caption" sx={{ fontWeight: 700, minWidth: 48 }}>
           {translate('energy.review.docTypeField')}
         </Typography>
-        <Select
+        {editable ? <Select
+          labelId={labelId}
           size="small"
           value={current}
-          disabled={!editable || busy}
+          disabled={busy}
           data-testid="doc-type-select"
           onChange={(e) => save(String(e.target.value))}
-          sx={{ minWidth: 260, background: '#fff' }}
+          sx={{ minWidth: 180, maxWidth: '100%' }}
         >
           {/* 舊的粗分值不列進選項（人不該把單別「改回」比較粗的那一個），
               但如果這張單目前就是那個值，還是要列得出來，否則 Select 會顯示空白。 */}
@@ -109,7 +105,9 @@ const BillDocTypeField: React.FC<{
                 {translate(`energy.docType.${t}`)}
               </MenuItem>
             ))}
-        </Select>
+        </Select> : <Typography variant="body2" data-testid="doc-type-value">
+          {current ? translate(`energy.docType.${current}`) : '—'}
+        </Typography>}
         {/* 辨識值要**看得到**：改過之後，人要知道它原本判成什麼。 */}
         {recognizedDocType && (
           <Typography variant="caption" color="text.secondary" data-testid="doc-type-recognized">

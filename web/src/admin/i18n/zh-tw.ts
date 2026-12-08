@@ -301,6 +301,7 @@ const customChineseTWMessages: TranslationMessages = {
       compareHint: '左邊是辨識出來的原值、右邊是實際要採用的值。改過的欄位會標記出來 —— 辨識值一律保留，看得出 OCR 準不準。',
       field: '欄位',
       ocrValue: '辨識值',
+      collapseFields: '收合',
       finalValue: '最終值',
       notExtracted: '（未辨識到）',
       save: '儲存最終值',

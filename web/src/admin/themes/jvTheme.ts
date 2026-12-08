@@ -208,7 +208,7 @@ export const jvLightTheme = {
     },
 
     /* ---------- 輸入框：直角外框式，聚焦轉紫 ---------- */
-    MuiTextField: { defaultProps: { variant: 'outlined' as const, size: 'small' as const } },
+    MuiTextField: { defaultProps: { size: 'small' as const } },
     MuiOutlinedInput: {
       styleOverrides: {
         root: {

@@ -1,6 +1,6 @@
 import * as React from 'react';
 import {
-  Box, Table, TableHead, TableBody, TableRow, TableCell, TextField, Typography, Chip, Stack,
+  Box, Button, Table, TableHead, TableBody, TableRow, TableCell, TextField, Typography, Chip, Stack,
 } from '@mui/material';
 import { useTranslate } from 'react-admin';
 import { billReviewFieldsFor, extractedValueOf } from 'common/plugins/EnergyOpsCommonPlugin/taipowerExtractor';
@@ -140,6 +140,7 @@ const FieldDiffGrid: React.FC<FieldDiffGridProps> = ({
   labelWidth, markWidth = 96,
 }) => {
   const translate = useTranslate();
+  const [editing, setEditing] = React.useState(false);
   const clickable = !!onFocusField;
   const rows = fields ?? REVIEW_FIELDS;
   /** 這個欄位在紙上找得到位置嗎 —— 決定色點是實心還是空心。 */
@@ -160,7 +161,11 @@ const FieldDiffGrid: React.FC<FieldDiffGridProps> = ({
               {translate('energy.review.field')}
             </TableCell>
             <TableCell>{translate('energy.review.ocrValue')}</TableCell>
-            <TableCell sx={{ minWidth: 150 }}>{translate('energy.review.finalValue')}</TableCell>
+            <TableCell sx={{ minWidth: 150 }}>
+              {translate('energy.review.finalValue')}
+              {editable && <Button size="small" sx={{ ml: 1 }} data-testid={`${rowTestId}-edit`} aria-expanded={editing}
+                onClick={() => setEditing(open => !open)}>{translate(editing ? 'energy.review.collapseFields' : 'ra.action.edit')}</Button>}
+            </TableCell>
             <TableCell sx={{ width: markWidth }} />
           </TableRow>
         </TableHead>
@@ -224,17 +229,17 @@ const FieldDiffGrid: React.FC<FieldDiffGridProps> = ({
                   </Typography>
                 </TableCell>
                 <TableCell sx={{ minWidth: 150 }}>
-                  <TextField
-                    size="small"
-                    fullWidth
-                    value={draft[f] ?? ''}
-                    // 可編輯性**完全由呼叫端的 `canEditSubject` 決定**
-                    // （`LIFECYCLE.md §6.8`）。不要在這裡再推導一次 ——
-                    // 那會變成第二份判定，而兩份遲早會長不一樣。
-                    disabled={!editable}
-                    onChange={(e) => onChange(f, e.target.value)}
-                    inputProps={{ 'data-testid': inputTestId(f) }}
-                  />
+                  {editable && editing ? (
+                    <TextField
+                      size="small" fullWidth value={draft[f] ?? ''}
+                      onChange={(e) => onChange(f, e.target.value)}
+                      inputProps={{ 'data-testid': inputTestId(f), 'aria-label': translate(billFieldLabelKey(f, templateId), { _: f }) }}
+                    />
+                  ) : (
+                    <Typography variant="body2" data-testid={inputTestId(f)} sx={{ fontVariantNumeric: 'tabular-nums' }}>
+                      {draft[f] || '—'}
+                    </Typography>
+                  )}
                 </TableCell>
                 <TableCell sx={{ width: markWidth }}>
                   {extraMark?.(f)}

@@ -149,35 +149,42 @@ const RoleDialog: React.FC<{
     <Dialog open={open} onClose={onClose} fullWidth maxWidth="sm">
       <DialogTitle>{translate(editing ? 'eo.rbac.editRole' : 'eo.rbac.createRole')}</DialogTitle>
       <DialogContent>
+        {editing ? (
+          <Stack direction="row" flexWrap="wrap" gap={2} my={1}>
+            <Typography variant="body2">{translate('eo.common.scope')}：{translate(`eo.rbac.scope.${scope}`)}</Typography>
+            <Typography variant="body2">{translate('eo.common.uniqueName')}：<code>{role!.uniqueName}</code></Typography>
+          </Stack>
+        ) : (
+          <>
+            <TextField
+              select
+              fullWidth
+              margin="dense"
+              label={translate('eo.common.scope')}
+              value={scope}
+              onChange={(e) => {
+                setScope(e.target.value as RbacScope);
+                setSelected([]);
+              }}
+            >
+              {SCOPES.map((s) => <MenuItem key={s} value={s}>{translate(`eo.rbac.scope.${s}`)}</MenuItem>)}
+            </TextField>
+            <TextField
+              fullWidth
+              margin="dense"
+              required label={translate('eo.common.uniqueName')}
+              value={suffix}
+              onChange={(e) => setSuffix(e.target.value.replace(/^custom:/, ''))}
+              helperText={translate('eo.rbac.customPrefixHelp')}
+              InputProps={{ startAdornment: <InputAdornment position="start">{CUSTOM_PREFIX}</InputAdornment> }}
+              inputProps={{ 'data-testid': 'role-unique-name' }}
+            />
+          </>
+        )}
         <TextField
-          select
           fullWidth
           margin="dense"
-          label={translate('eo.common.scope')}
-          value={scope}
-          disabled={editing}
-          onChange={(e) => {
-            setScope(e.target.value as RbacScope);
-            setSelected([]);
-          }}
-        >
-          {SCOPES.map((s) => <MenuItem key={s} value={s}>{translate(`eo.rbac.scope.${s}`)}</MenuItem>)}
-        </TextField>
-        <TextField
-          fullWidth
-          margin="dense"
-          label={translate('eo.common.uniqueName')}
-          value={suffix}
-          disabled={editing}
-          onChange={(e) => setSuffix(e.target.value.replace(/^custom:/, ''))}
-          helperText={translate('eo.rbac.customPrefixHelp')}
-          InputProps={{ startAdornment: <InputAdornment position="start">{CUSTOM_PREFIX}</InputAdornment> }}
-          inputProps={{ 'data-testid': 'role-unique-name' }}
-        />
-        <TextField
-          fullWidth
-          margin="dense"
-          label={translate('eo.common.name')}
+          required label={translate('eo.common.name')}
           value={name}
           onChange={(e) => setName(e.target.value)}
           inputProps={{ 'data-testid': 'role-name' }}
@@ -377,24 +384,34 @@ const PermissionDialog: React.FC<{
     <Dialog open={open} onClose={onClose} fullWidth maxWidth="sm">
       <DialogTitle>{translate(editing ? 'eo.rbac.editPermission' : 'eo.rbac.createPermission')}</DialogTitle>
       <DialogContent>
-        <TextField select fullWidth margin="dense" label={translate('eo.common.scope')} value={scope} disabled={editing}
-          onChange={(e) => { setScope(e.target.value as RbacScope); setIncluded([]); }}>
-          {SCOPES.map((s) => <MenuItem key={s} value={s}>{translate(`eo.rbac.scope.${s}`)}</MenuItem>)}
-        </TextField>
-        <TextField
-          fullWidth
-          margin="dense"
-          label={translate('eo.common.uniqueName')}
-          value={suffix}
-          disabled={editing}
-          onChange={(e) => setSuffix(e.target.value.replace(/^custom:/, ''))}
-          InputProps={{ startAdornment: <InputAdornment position="start">{CUSTOM_PREFIX}</InputAdornment> }}
-        />
-        <TextField fullWidth margin="dense" label={translate('eo.common.name')} value={name} onChange={(e) => setName(e.target.value)} />
-        <FormControlLabel
-          control={<Checkbox checked={complex} disabled={editing} onChange={(e) => setComplex(e.target.checked)} />}
+        {editing ? (
+          <Stack direction="row" flexWrap="wrap" gap={2} my={1}>
+            <Typography variant="body2">{translate('eo.common.scope')}：{translate(`eo.rbac.scope.${scope}`)}</Typography>
+            <Typography variant="body2">{translate('eo.common.uniqueName')}：<code>{perm!.uniqueName}</code></Typography>
+          </Stack>
+        ) : (
+          <>
+            <TextField select fullWidth margin="dense" label={translate('eo.common.scope')} value={scope}
+              onChange={(e) => { setScope(e.target.value as RbacScope); setIncluded([]); }}>
+              {SCOPES.map((s) => <MenuItem key={s} value={s}>{translate(`eo.rbac.scope.${s}`)}</MenuItem>)}
+            </TextField>
+            <TextField
+              fullWidth
+              margin="dense"
+              required label={translate('eo.common.uniqueName')}
+              value={suffix}
+              onChange={(e) => setSuffix(e.target.value.replace(/^custom:/, ''))}
+              InputProps={{ startAdornment: <InputAdornment position="start">{CUSTOM_PREFIX}</InputAdornment> }}
+            />
+          </>
+        )}
+        <TextField fullWidth margin="dense" required label={translate('eo.common.name')} value={name} onChange={(e) => setName(e.target.value)} />
+        {editing ? (
+          <Typography variant="body2">{translate('eo.rbac.complex')}：{translate(complex ? 'ra.boolean.true' : 'ra.boolean.false')}</Typography>
+        ) : <FormControlLabel
+          control={<Checkbox checked={complex} onChange={(e) => setComplex(e.target.checked)} />}
           label={translate('eo.rbac.complex')}
-        />
+        />}
         {complex && (
           <Autocomplete
             multiple
@@ -525,11 +542,11 @@ const GrantDialog: React.FC<{ open: boolean; orgId: Id; onClose: () => void; onD
       <DialogTitle>{translate('eo.rbac.grant')}</DialogTitle>
       <DialogContent>
         <ErrorAlert error={members.error || roles.error} />
-        <TextField select fullWidth margin="dense" label={translate('eo.members.user')} value={userId}
+        <TextField select fullWidth margin="dense" required label={translate('eo.members.user')} value={userId}
           onChange={(e) => setUserId(e.target.value)} SelectProps={{ SelectDisplayProps: { 'data-testid': 'grant-user' } as any }}>
           {(members.data?.items || []).map((m) => <MenuItem key={m.userId} value={String(m.userId)}>{m.name} {m.email ? `<${m.email}>` : ''}</MenuItem>)}
         </TextField>
-        <TextField select fullWidth margin="dense" label={translate('eo.rbac.role')} value={roleId}
+        <TextField select fullWidth margin="dense" required label={translate('eo.rbac.role')} value={roleId}
           onChange={(e) => { setRoleId(e.target.value); setProjectId(''); }} SelectProps={{ SelectDisplayProps: { 'data-testid': 'grant-role' } as any }}>
           {assignable.map((r) => (
             <MenuItem key={r.id} value={String(r.id)}>
@@ -538,7 +555,7 @@ const GrantDialog: React.FC<{ open: boolean; orgId: Id; onClose: () => void; onD
           ))}
         </TextField>
         {needsProject && (
-          <TextField select fullWidth margin="dense" label={translate('eo.common.project')} value={projectId} onChange={(e) => setProjectId(e.target.value)}>
+          <TextField select fullWidth margin="dense" required label={translate('eo.common.project')} value={projectId} onChange={(e) => setProjectId(e.target.value)}>
             {(projects.data?.items || []).map((p) => <MenuItem key={p.id} value={String(p.id)}>{p.name}</MenuItem>)}
           </TextField>
         )}

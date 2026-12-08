@@ -101,6 +101,7 @@ const UserDialog: React.FC<{ open: boolean; user: User | null; onClose: () => vo
   const run = useAction();
   const [name, setName] = React.useState('');
   const [email, setEmail] = React.useState('');
+  const [resetPassword, setResetPassword] = React.useState(false);
   const [password, setPassword] = React.useState('');
   const [privilege, setPrivilege] = React.useState<Privilege | ''>('');
   React.useEffect(() => {
@@ -108,6 +109,7 @@ const UserDialog: React.FC<{ open: boolean; user: User | null; onClose: () => vo
     setName(user?.name || '');
     setEmail(user?.email || '');
     setPassword('');
+    setResetPassword(false);
     setPrivilege((user?.privilege as Privilege) || '');
   }, [open, user]);
   const editing = !!user;
@@ -116,20 +118,25 @@ const UserDialog: React.FC<{ open: boolean; user: User | null; onClose: () => vo
     <Dialog open={open} onClose={onClose} fullWidth maxWidth="xs">
       <DialogTitle>{translate(editing ? 'eo.admin.editUser' : 'eo.admin.createUser')}</DialogTitle>
       <DialogContent>
-        <TextField fullWidth margin="dense" label={translate('eo.common.name')} value={name} onChange={(e) => setName(e.target.value)} />
-        <TextField fullWidth margin="dense" label="Email" value={email} disabled={editing} onChange={(e) => setEmail(e.target.value)} />
-        <TextField
-          fullWidth
-          margin="dense"
-          type="password"
-          label={translate(editing ? 'eo.admin.resetPassword' : 'ra.auth.password')}
-          helperText={translate('eo.common.passwordHelp')}
-          value={password}
-          onChange={(e) => setPassword(e.target.value)}
-        />
+        <TextField fullWidth margin="dense" required label={translate('eo.common.name')} value={name} onChange={(e) => setName(e.target.value)} />
+        {editing ? <Typography variant="body2">Email：{email}</Typography> : <TextField required type="email" fullWidth margin="dense" label="Email" value={email} onChange={(e) => setEmail(e.target.value)} />}
         <TextField select fullWidth margin="dense" label={translate('eo.admin.privilege')} value={privilege} onChange={(e) => setPrivilege(e.target.value as Privilege | '')}>
           {PRIVILEGES.map((p) => <MenuItem key={p || 'none'} value={p}>{p ? translate(`eo.admin.privileges.${p}`) : '—'}</MenuItem>)}
         </TextField>
+        {editing && !resetPassword ? (
+          <Button onClick={() => setResetPassword(true)}>{translate('eo.admin.resetPassword')}</Button>
+        ) : (
+          <TextField
+            fullWidth
+            margin="dense"
+            type="password"
+            required={!editing}
+            label={translate('ra.auth.password')}
+            helperText={translate('eo.common.passwordHelp')}
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+          />
+        )}
       </DialogContent>
       <DialogActions>
         <Button onClick={onClose}>{translate('ra.action.cancel')}</Button>

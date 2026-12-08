@@ -68,7 +68,7 @@ async function snapshot(page: Page) {
         ?? el('[data-testid="review-mode-reason"]')?.innerText ?? '',
       // 欄位可編輯性 ← canEditSubject
       fieldFound: !!amount,
-      fieldDisabled: amount ? amount.disabled : null,
+      fieldDisabled: amount ? !el('[data-testid="review-field-edit"]') : null,
       saveDisabled: (el('[data-testid="review-save"]') as HTMLButtonElement | null)?.disabled ?? null,
       // 動作列 ← availableActions
       actionCount: Number(el('[data-testid="review-actions"]')?.dataset.count ?? '-1'),

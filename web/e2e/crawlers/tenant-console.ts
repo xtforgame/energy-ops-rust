@@ -729,6 +729,7 @@ async function run() {
     log('  卡 G3 AUDIT-403 finance:', JSON.stringify({ status: financeAuditApi.status, data: financeAuditApi.data }).slice(0, 200));
     check('finance 打 /audit-events 回 403（直接量狀態碼）', financeAuditApi.status === 403, financeAuditApi);
 
+    await page.click('[data-testid="review-field-edit"]');
     const amountInput = await page.$('[data-testid="final-totalAmount"]');
     check('找得到最終值輸入框', !!amountInput);
     if (amountInput) {

@@ -56,7 +56,7 @@ const AddMemberDialog: React.FC<{ orgId: Id; open: boolean; onClose: () => void;
         </Tabs>
         {mode === 'existing' ? (
           <TextField
-            fullWidth
+            required fullWidth
             type="number"
             label={translate('eo.members.userId')}
             helperText={translate('eo.members.userIdHelp')}
@@ -65,10 +65,10 @@ const AddMemberDialog: React.FC<{ orgId: Id; open: boolean; onClose: () => void;
           />
         ) : (
           <>
-            <TextField fullWidth margin="dense" label={translate('eo.common.name')} {...f.bind('name')} inputProps={{ 'data-testid': 'add-member-name' }} />
-            <TextField fullWidth margin="dense" type="email" label="Email" {...f.bind('email')} inputProps={{ 'data-testid': 'add-member-email' }} />
+            <TextField required fullWidth margin="dense" label={translate('eo.common.name')} {...f.bind('name')} inputProps={{ 'data-testid': 'add-member-name' }} />
+            <TextField required fullWidth margin="dense" type="email" label="Email" {...f.bind('email')} inputProps={{ 'data-testid': 'add-member-email' }} />
             <TextField
-              fullWidth
+              required fullWidth
               margin="dense"
               type="password"
               label={translate('eo.members.initialPassword')}

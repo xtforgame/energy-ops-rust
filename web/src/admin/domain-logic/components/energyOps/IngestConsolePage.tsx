@@ -222,8 +222,7 @@ const IngestConsolePage: React.FC = () => {
         </Alert>
       )}
       {canUpload && (
-      <Card>
-        <CardContent>
+        <>
           <Box
             data-testid="intake-dropzone"
             onDragOver={(e) => e.preventDefault()}
@@ -268,8 +267,7 @@ const IngestConsolePage: React.FC = () => {
               </Typography>
             </Box>
           )}
-        </CardContent>
-      </Card>
+        </>
       )}
 
       {/* ---- 清單：未完成置頂（排序由後端決定）---- */}

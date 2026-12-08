@@ -1,6 +1,7 @@
+import { FormDisclosure } from './FieldTierViews';
 import * as React from 'react';
 import {
-  Card, CardContent, Typography, Table, TableHead, TableBody, TableRow, TableCell,
+  Box, Card, CardContent, Typography, Table, TableHead, TableBody, TableRow, TableCell,
   Stack, Tooltip, IconButton, TextField, Button, Dialog, DialogTitle, DialogContent, DialogActions,
   MenuItem, Select, InputLabel, FormControl, Chip, FormControlLabel, Switch,
 } from '@mui/material';
@@ -101,6 +102,23 @@ const StationsPage: React.FC = () => {
 
   const subsidiaries = landowners.filter((l) => l.partyType === 'subsidiary');
 
+  // 專案編號＝併網年＋型別碼＋SPV 代號＋序號（後端 `project_code_missing`）；收起時也要看得到值與缺項。
+  const formSpv = landowners.find((l) => String(l.id) === form.spvPayeeId);
+  const projectCodeParts = [
+    { label: translate('energy.stations.gridDate'), value: form.gridDate },
+    { label: translate('energy.stations.siteType'), value: form.siteType ? translate(`energy.siteType.${form.siteType}`) : '' },
+    {
+      label: translate('energy.stations.spv'),
+      // 下拉還沒載到也要認得出已存的值。
+      value: formSpv ? `${formSpv.name}${formSpv.code ? `（${formSpv.code}）` : ''}` : (form.spvPayeeId ? `#${form.spvPayeeId}` : ''),
+    },
+    { label: translate('energy.stations.serialNo'), value: form.serialNo && `${translate('energy.stations.serialNo')} ${form.serialNo}` },
+  ];
+  const projectCodeMissingInForm = [
+    ...projectCodeParts.filter((p) => !p.value).map((p) => p.label),
+    ...(formSpv && !formSpv.code ? [`${translate('energy.stations.spv')}代號`] : []),
+  ];
+
   const openCreate = () => { setForm(emptyForm); setOpen(true); };
   const openEdit = (r: StationRow) => {
     // 編輯是整包送上來（後端：缺的欄位視同清空）——**一定要把現有值全部帶回表單**，
@@ -189,8 +207,8 @@ const StationsPage: React.FC = () => {
         <Typography variant="h6">{translate('energy.stations.listTitle')}</Typography>
         <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap" rowGap={1} justifyContent="flex-end">
           <FormControl size="small" sx={{ minWidth: 140 }} data-testid="station-sitetype-filter">
-            <InputLabel>{translate('energy.stations.siteType')}</InputLabel>
-            <Select
+            <InputLabel id="station-sitetype-filter-label">{translate('energy.stations.siteType')}</InputLabel>
+            <Select labelId="station-sitetype-filter-label"
               label={translate('energy.stations.siteType')}
               value={siteTypeFilter}
               onChange={(e) => setSiteTypeFilter(e.target.value)}
@@ -285,6 +303,7 @@ const StationsPage: React.FC = () => {
         <DialogTitle>{form.id ? translate('ra.action.edit') : translate('energy.stations.newStation')}</DialogTitle>
         <DialogContent>
           <Stack gap={2} mt={1}>
+            <Typography variant="body2" color="text.secondary">標 * 為必填；其餘可先留空，之後再補。</Typography>
             <TextField label={translate('energy.stations.name')} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} data-testid="station-form-name" required />
             {!form.id && (
               <TextField
@@ -293,44 +312,6 @@ const StationsPage: React.FC = () => {
                 helperText={translate('energy.stations.noMeterHint')}
               />
             )}
-            <FormControl fullWidth data-testid="station-form-landowner">
-              <InputLabel>{translate('energy.landowners.name')}</InputLabel>
-              <Select
-                label={translate('energy.landowners.name')}
-                value={form.landownerId}
-                onChange={(e) => setForm({ ...form, landownerId: e.target.value })}
-              >
-                <MenuItem value="">—</MenuItem>
-                {landowners.map((l) => <MenuItem key={l.id} value={String(l.id)}>{l.name}</MenuItem>)}
-              </Select>
-            </FormControl>
-            <FormControl fullWidth data-testid="station-form-sitetype">
-              <InputLabel>{translate('energy.stations.siteType')}</InputLabel>
-              <Select
-                label={translate('energy.stations.siteType')}
-                value={form.siteType}
-                onChange={(e) => setForm({ ...form, siteType: e.target.value })}
-              >
-                <MenuItem value="">—</MenuItem>
-                {SITE_TYPES.map((t) => <MenuItem key={t} value={t}>{translate(`energy.siteType.${t}`)}</MenuItem>)}
-              </Select>
-            </FormControl>
-            <FormControl fullWidth data-testid="station-form-spv">
-              <InputLabel>{translate('energy.stations.spv')}</InputLabel>
-              <Select
-                label={translate('energy.stations.spv')}
-                value={form.spvPayeeId}
-                onChange={(e) => setForm({ ...form, spvPayeeId: e.target.value })}
-              >
-                <MenuItem value="">—</MenuItem>
-                {subsidiaries.map((l) => (
-                  <MenuItem key={l.id} value={String(l.id)}>{l.name}{l.code ? `（${l.code}）` : ''}</MenuItem>
-                ))}
-              </Select>
-            </FormControl>
-            <TextField label={translate('energy.stations.region')} value={form.region} onChange={(e) => setForm({ ...form, region: e.target.value })} data-testid="station-form-region" />
-            <TextField label={translate('energy.stations.serviceDistrict')} value={form.serviceDistrict} onChange={(e) => setForm({ ...form, serviceDistrict: e.target.value })} data-testid="station-form-district" />
-            <TextField label={translate('energy.stations.capacityKw')} value={form.capacityKw} onChange={(e) => setForm({ ...form, capacityKw: e.target.value })} data-testid="station-form-capacity" />
             <FormControlLabel
               data-testid="station-form-enabled"
               control={(
@@ -341,12 +322,79 @@ const StationsPage: React.FC = () => {
               )}
               label={translate('energy.stations.enabled')}
             />
-            <TextField
-              label={translate('energy.stations.gridDate')} type="date" value={form.gridDate}
-              onChange={(e) => setForm({ ...form, gridDate: e.target.value })} InputLabelProps={{ shrink: true }} data-testid="station-form-griddate"
-            />
-            <TextField label={translate('energy.stations.serialNo')} value={form.serialNo} onChange={(e) => setForm({ ...form, serialNo: e.target.value })} data-testid="station-form-serialno" />
-            <TextField label={translate('energy.stations.address')} value={form.address} onChange={(e) => setForm({ ...form, address: e.target.value })} />
+
+            <FormDisclosure
+              title="專案編號依據"
+              testId="station-form-projectcode-section"
+              summary={(
+                <>
+                  {projectCodeParts.filter((p) => p.value).map((p) => p.value).join('・') || '未填'}
+                  {projectCodeMissingInForm.length > 0 && (
+                    <Typography component="span" variant="body2" sx={{ color: jvTokens.warn, ml: 1 }}>
+                      產生專案編號還缺：{projectCodeMissingInForm.join('、')}
+                    </Typography>
+                  )}
+                </>
+              )}
+            >
+              <Typography variant="body2" color="text.secondary">專案編號由併網日、型別、持有子公司代號、序號組成；四項齊全才會產生。</Typography>
+              <TextField
+                label={translate('energy.stations.gridDate')} type="date" value={form.gridDate}
+                onChange={(e) => setForm({ ...form, gridDate: e.target.value })} InputLabelProps={{ shrink: true }} data-testid="station-form-griddate"
+              />
+              <FormControl fullWidth data-testid="station-form-sitetype">
+                <InputLabel id="station-form-sitetype-label">{translate('energy.stations.siteType')}</InputLabel>
+                <Select labelId="station-form-sitetype-label"
+                  label={translate('energy.stations.siteType')}
+                  value={form.siteType}
+                  onChange={(e) => setForm({ ...form, siteType: e.target.value })}
+                >
+                  <MenuItem value="">—</MenuItem>
+                  {SITE_TYPES.map((t) => <MenuItem key={t} value={t}>{translate(`energy.siteType.${t}`)}</MenuItem>)}
+                </Select>
+              </FormControl>
+              <FormControl fullWidth data-testid="station-form-spv">
+                <InputLabel id="station-form-spv-label">{translate('energy.stations.spv')}</InputLabel>
+                <Select labelId="station-form-spv-label"
+                  label={translate('energy.stations.spv')}
+                  value={form.spvPayeeId}
+                  onChange={(e) => setForm({ ...form, spvPayeeId: e.target.value })}
+                >
+                  <MenuItem value="">—</MenuItem>
+                  {subsidiaries.map((l) => (
+                    <MenuItem key={l.id} value={String(l.id)}>{l.name}{l.code ? `（${l.code}）` : ''}</MenuItem>
+                  ))}
+                </Select>
+              </FormControl>
+              <TextField label={translate('energy.stations.serialNo')} value={form.serialNo} onChange={(e) => setForm({ ...form, serialNo: e.target.value })} data-testid="station-form-serialno" />
+            </FormDisclosure>
+
+            <FormDisclosure
+              title="地主、地點與容量"
+              testId="station-form-more-section"
+              summary={[
+                landowners.find((l) => String(l.id) === form.landownerId)?.name ?? (form.landownerId && `#${form.landownerId}`),
+                form.region, form.serviceDistrict,
+                form.capacityKw && `${form.capacityKw} kW`,
+                form.address,
+              ].filter(Boolean).join('・') || '未填'}
+            >
+              <FormControl fullWidth data-testid="station-form-landowner">
+                <InputLabel id="station-form-landowner-label">{translate('energy.landowners.name')}</InputLabel>
+                <Select labelId="station-form-landowner-label"
+                  label={translate('energy.landowners.name')}
+                  value={form.landownerId}
+                  onChange={(e) => setForm({ ...form, landownerId: e.target.value })}
+                >
+                  <MenuItem value="">—</MenuItem>
+                  {landowners.map((l) => <MenuItem key={l.id} value={String(l.id)}>{l.name}</MenuItem>)}
+                </Select>
+              </FormControl>
+              <TextField label={translate('energy.stations.region')} value={form.region} onChange={(e) => setForm({ ...form, region: e.target.value })} data-testid="station-form-region" />
+              <TextField label={translate('energy.stations.serviceDistrict')} value={form.serviceDistrict} onChange={(e) => setForm({ ...form, serviceDistrict: e.target.value })} data-testid="station-form-district" />
+              <TextField label={translate('energy.stations.capacityKw')} value={form.capacityKw} onChange={(e) => setForm({ ...form, capacityKw: e.target.value })} data-testid="station-form-capacity" />
+              <TextField label={translate('energy.stations.address')} value={form.address} onChange={(e) => setForm({ ...form, address: e.target.value })} />
+            </FormDisclosure>
           </Stack>
         </DialogContent>
         <DialogActions>

@@ -9,6 +9,24 @@ import { displayText, sourceLabels, type SourceKind, type ValueState } from './f
  * - EditableFieldGroup：③ 已帶入可核對；按「修改本次申請」才出現輸入框，取消回復已存值。
  */
 
+/** 選填欄位收合區：原生 details/summary、無外框；收起時摘要列出已填值。forceOpen 只負責打開（例如有錯誤時）。 */
+export const FormDisclosure: React.FC<{ title: string; summary?: React.ReactNode; forceOpen?: boolean; testId?: string; children: React.ReactNode }> = ({ title, summary, forceOpen, testId, children }) => {
+  const ref = React.useRef<HTMLDetailsElement>(null);
+  React.useEffect(() => { if (forceOpen && ref.current) ref.current.open = true; }, [forceOpen]);
+  return (
+    <Box sx={{ '& > details > summary': { cursor: 'pointer', py: 0.5 }, '& > details[open] > summary .disclosure-values': { display: 'none' } }}>
+      <details ref={ref} data-testid={testId}>
+        <summary>
+          <Typography component="span" fontWeight={600}>{title}</Typography>
+          {summary && <Typography className="disclosure-values" component="span" variant="body2" color="text.secondary" sx={{ ml: 1 }}>{summary}</Typography>}
+        </summary>
+        <Stack gap={2} sx={{ pt: 1.5 }}>{children}</Stack>
+      </details>
+    </Box>
+  );
+};
+
+
 export type TierRow = {
   key: string;
   label: string;
@@ -79,13 +97,16 @@ export function FieldList({ rows, testId, singleColumn }: { rows: TierRow[]; tes
 
 export type PendingItem = { key: string; label: string; reason?: string; actionLabel?: string; onAction?: () => void; href?: string };
 
-export function PendingList({ items, doneText, title = '還缺什麼' }: { items: PendingItem[]; doneText: string; title?: string }) {
+export function PendingList({ items, doneText, editingKeys = [], title = '還缺什麼' }: { items: PendingItem[]; doneText: string; editingKeys?: string[]; title?: string }) {
+  const remaining = items.filter(item => !editingKeys.includes(item.key));
+  const openCount = items.length - remaining.length;
   if (!items.length) return <Alert severity="success" data-testid="pending-none" sx={{ mb: 2 }}>{doneText}</Alert>;
   return (
     <Alert severity="warning" data-testid="pending-list" sx={{ mb: 2, '& .MuiAlert-message': { width: '100%' } }}>
       <Typography fontWeight={700} component="h3" sx={{ fontSize: 16, mb: 0.5 }}>{title}（{items.length} 項）</Typography>
+      {openCount > 0 && <Typography variant="body2">下方已開啟 {openCount} 個待補欄位</Typography>}
       <Box component="ul" sx={{ m: 0, pl: 2.5 }}>
-        {items.map((item) => (
+        {remaining.map((item) => (
           <Box component="li" key={item.key} data-pending={item.key} sx={{ py: 0.25 }}>
             <Stack direction={{ xs: 'column', sm: 'row' }} spacing={{ xs: 0, sm: 1 }} alignItems={{ sm: 'center' }}>
               <Typography component="span" fontWeight={600}>{item.label}</Typography>
@@ -120,6 +141,10 @@ export function contractOptions(saved?: string | null) {
   return [saved, withContract, withoutContract];
 }
 
+export function editingFieldKeys(rows: TierRow[], editableKeys: readonly string[], scope: FieldEditScope) {
+  return rows.filter(row => editableKeys.includes(row.key) && (scope === 'all' || scope?.includes(row.key))).map(row => row.key);
+}
+
 /**
  * ③ 已帶入、可修正。editing=false：整組是文字清單＋一顆「修改本次申請」。
  * editing=true：可編輯欄換成輸入框（id 用 fieldDomId，待補清單可聚焦），其他欄仍是文字。
@@ -131,7 +156,9 @@ export function EditableFieldGroup({
   onStartEdit: () => void; onCancel: () => void; values: Record<string, string>; onChange: (key: string, value: string) => void;
   disabled?: boolean; idPrefix: string; testId?: string; editLabel?: string; footer?: React.ReactNode;
 }) {
-  const editable = new Set(editableKeys);
+  const active = new Set(editingFieldKeys(rows, editableKeys, canEdit ? editing : null));
+  const inputs = rows.filter(row => active.has(row.key)).sort((a, b) => Number(b.state === 'missing') - Number(a.state === 'missing'));
+  const summary = rows.filter(row => !active.has(row.key) && row.state !== 'missing');
   return (
     <Box component="section" data-testid={testId} aria-label={title} sx={{ mb: 2.5 }}>
       <Stack direction="row" alignItems="center" justifyContent="space-between" spacing={1} sx={{ mb: 1, flexWrap: 'wrap' }}>
@@ -141,27 +168,30 @@ export function EditableFieldGroup({
         {canEdit && editing && <Button size="small" onClick={onCancel} disabled={disabled}>取消修改</Button>}
       </Stack>
       {note && <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>{note}</Typography>}
-      {!editing && <FieldList rows={rows} />}
       {editing && (
         <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: '1fr 1fr' }, columnGap: 3, rowGap: 2 }}>
-          {rows.map((row) => editable.has(row.key) && (editing === 'all' || editing.includes(row.key)) ? (
+          {inputs.map(row => (
             <TextField key={row.key} variant="standard" select={row.key === 'contractOption'} id={fieldDomId(idPrefix, row.key)} size="small" fullWidth disabled={disabled}
               label={row.label} type={row.input === 'date' ? 'date' : 'text'} multiline={row.input === 'multiline'} minRows={row.input === 'multiline' ? 2 : undefined}
-              slotProps={{ inputLabel: { shrink: true }, select: { native: true } }}
+              slotProps={{ inputLabel: { shrink: true }, select: { native: true }, htmlInput: { 'aria-required': row.state === 'missing' || undefined } }}
               value={values[row.key] ?? ''} onChange={(e) => onChange(row.key, e.target.value)}
               error={row.state === 'missing' && !(values[row.key] ?? '').trim()}
-              helperText={row.source ? `目前來源：${sourceLabels[row.source]}${row.source === 'stationDefault' ? '（在這裡改只影響本次）' : row.source === 'draft' ? '（清空後恢復案場預設或系統值）' : row.source === 'pinned' ? '（已存在本期，不跟隨之後的預設變動；清空即恢復跟隨）' : ''}` : undefined}
+              helperText={row.state === 'missing' ? '本次待補' : row.source ? `目前來源：${sourceLabels[row.source]}${row.source === 'stationDefault' ? '（在這裡改只影響本次）' : row.source === 'draft' ? '（清空後恢復案場預設或系統值）' : row.source === 'pinned' ? '（已存在本期，不跟隨之後的預設變動；清空即恢復跟隨）' : ''}` : undefined}
               sx={{ gridColumn: row.wide ? '1 / -1' : undefined }}>
               {row.key === 'contractOption' && [
                 <option key="" value="">—</option>,
                 ...contractOptions(row.value).map(value => <option key={value} value={value}>{value}</option>),
               ]}
             </TextField>
-          ) : (
-            <Box key={row.key} sx={{ gridColumn: row.wide ? '1 / -1' : undefined, minWidth: 0 }}><FieldList rows={[row]} singleColumn /></Box>
           ))}
         </Box>
       )}
+      {summary.length > 0 && (Array.isArray(editing) ? (
+        <Box component="details" sx={{ mt: 2 }}>
+          <Box component="summary" sx={{ cursor: 'pointer', mb: 1 }}>查看其他申請資料（{summary.length}）</Box>
+          <FieldList rows={summary} />
+        </Box>
+      ) : <Box sx={{ mt: editing ? 2 : 0 }}><FieldList rows={summary} /></Box>)}
       {footer}
     </Box>
   );

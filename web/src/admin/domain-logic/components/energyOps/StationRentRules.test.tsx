@@ -117,9 +117,11 @@ it('labels owner built stations as no rent without a missing formula',async()=>{
 });
 
 it('存為已確認前列出與儲存按鈕停用條件相同的缺項', () => {
- const full={payee:'合成地主',ruleSource:'合約第 3 條',percent:'8',taxPercent:'5',validFrom:'2026-01-01',cycleAnchor:'2026-01-01'};
+ const full={cycleMonths:3,rounding:'total',basis:'untaxed',transfer:false,payee:'合成地主',ruleSource:'合約第 3 條',percent:'8',taxPercent:'5',validFrom:'2026-01-01',cycleAnchor:'2026-01-01'};
  expect(confirmBlockers(full,true,false)).toEqual([]);
  expect(confirmBlockers({...full,percent:'',taxPercent:' '},true,false)).toEqual(['租金比例（%）','租金稅率（%）']);
  expect(confirmBlockers({...full,percent:''},false,false)).toEqual([]);
+ expect(confirmBlockers({...full,calculationType:'fixed',fixedAmount:'0',fixedUnit:null},false,false)).toEqual(['固定租金時間單位']);
+ expect(confirmBlockers({...full,transfer:null,rounding:null},true,false)).toEqual(['進位方式','是否已轉供']);
  expect(confirmBlockers({...full,payee:null,cycleAnchor:''},false,true)).toEqual(['此公式尚不支援確認（請保留待確認）','收款對象','週期起算日']);
 });

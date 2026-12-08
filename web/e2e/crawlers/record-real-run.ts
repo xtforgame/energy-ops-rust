@@ -353,6 +353,7 @@ export async function run(cfg: RealRunConfig, opts: { stopAfterSeg?: string } = 
       throw new Error('段4：選「地主多選」之後對話框不見了（或選單沒打開/選不到選項），就是卡在這一個下拉');
     if (!await pickMultiOption(page, '[data-testid="contract-form-stations"] [role="combobox"]', cfg.station.name, '案場多選', DLG, 'DEBUG-station-select-closed-dialog.png'))
       throw new Error('段4：選「案場多選」之後對話框不見了（或選單沒打開/選不到選項），就是卡在這一個下拉');
+    await page.click('[data-testid="contract-form-terms-section"] > summary');
     if (!await setDateInput(page, '[data-testid="contract-form-signedon"]', cfg.contract.signedOn, '簽約日'))
       throw new Error('段4：簽約日設值失敗（讀回值跟預期不一樣）');
     if (!await setDateInput(page, '[data-testid="contract-form-validfrom"]', cfg.contract.validFrom, '生效起日'))
@@ -360,6 +361,7 @@ export async function run(cfg: RealRunConfig, opts: { stopAfterSeg?: string } = 
     if (!await setDateInput(page, '[data-testid="contract-form-validto"]', cfg.contract.validTo, '生效迄日'))
       throw new Error('段4：生效迄日設值失敗（讀回值跟預期不一樣）');
     await caption(page, '段4：三個代號下拉——電費計算／租金算法／付款方式');
+    await page.click('[data-testid="contract-form-payment-section"] > summary');
     if (!await pickSingleOption(page, '[data-testid="contract-form-billcodes"] [role="combobox"]', 'E-C', '電費計算代號', DLG, 'DEBUG-billcodes-select-closed-dialog.png'))
       throw new Error('段4：選「電費計算代號 E-C」之後對話框不見了（或選單沒打開/選不到選項），就是卡在這一個下拉');
     if (!await pickSingleOption(page, '[data-testid="contract-form-rentcalc"] [role="combobox"]', 'R-A', '租金算法代號', DLG, 'DEBUG-rentcalc-select-closed-dialog.png'))

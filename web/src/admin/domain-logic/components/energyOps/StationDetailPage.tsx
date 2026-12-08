@@ -1,3 +1,4 @@
+import { FormDisclosure } from './FieldTierViews';
 import RentPaymentPreview from './RentPaymentPreview';
 import StationRentRules from './StationRentRules';
 import * as React from 'react';
@@ -53,6 +54,8 @@ const MetersSection: React.FC<{ orgId?: number | null; stationId: number; onDone
     customerNumber: '', usage: 'wholesale', validFrom: '', note: '', taipowerContractNo: '', feedInRate: '',
   });
   const [saving, setSaving] = React.useState(false);
+  /** 409 `meter_overlap`：生效日在收合區裡，要打開並標出來，不能只靠一則會消失的通知。 */
+  const [overlap, setOverlap] = React.useState(false);
 
   const load = React.useCallback(async () => {
     if (!orgId) return;
@@ -75,6 +78,7 @@ const MetersSection: React.FC<{ orgId?: number | null; stationId: number; onDone
       onDone?.();
     } catch (e: any) {
       if (apiErrorCode(e) === 'meter_overlap') {
+        setOverlap(true);
         notify(translate('energy.meters.overlap'), { type: 'warning' });
       } else {
         notify(apiErrorCode(e) || e?.message || 'save failed', { type: 'error' });
@@ -89,7 +93,7 @@ const MetersSection: React.FC<{ orgId?: number | null; stationId: number; onDone
       <CardContent>
         <Stack direction="row" alignItems="center" justifyContent="space-between" mb={1}>
           <Typography variant="subtitle1">{translate('energy.meters.title')}</Typography>
-          <Button size="small" startIcon={<AddIcon />} onClick={() => setOpen(true)} data-testid="meter-add">
+          <Button size="small" startIcon={<AddIcon />} onClick={() => { setOverlap(false); setOpen(true); }} data-testid="meter-add">
             {translate('energy.meters.add')}
           </Button>
         </Stack>
@@ -126,9 +130,9 @@ const MetersSection: React.FC<{ orgId?: number | null; stationId: number; onDone
               label={translate('energy.bills.customerNumber')} value={form.customerNumber}
               onChange={(e) => setForm({ ...form, customerNumber: e.target.value })} data-testid="meter-form-customer-number" required
             />
-            <FormControl fullWidth data-testid="meter-form-usage">
-              <InputLabel>{translate('energy.meters.usage')}</InputLabel>
-              <Select
+            <FormControl fullWidth required data-testid="meter-form-usage">
+              <InputLabel id="meter-form-usage-label">{translate('energy.meters.usage')}</InputLabel>
+              <Select labelId="meter-form-usage-label"
                 label={translate('energy.meters.usage')} value={form.usage}
                 onChange={(e) => setForm({ ...form, usage: e.target.value })}
               >
@@ -136,21 +140,33 @@ const MetersSection: React.FC<{ orgId?: number | null; stationId: number; onDone
                 <MenuItem value="consumption">{translate('energy.meters.usageType.consumption')}</MenuItem>
               </Select>
             </FormControl>
-            <TextField
-              label={translate('energy.meters.taipowerContractNo')} value={form.taipowerContractNo}
-              onChange={(e) => setForm({ ...form, taipowerContractNo: e.target.value })}
-              data-testid="meter-form-contract-no"
-            />
-            <TextField
-              label={translate('energy.meters.feedInRate')} value={form.feedInRate}
-              onChange={(e) => setForm({ ...form, feedInRate: e.target.value })}
-              data-testid="meter-form-feedinrate"
-            />
-            <TextField
-              label={translate('energy.stations.validFrom')} type="date" value={form.validFrom}
-              onChange={(e) => setForm({ ...form, validFrom: e.target.value })} InputLabelProps={{ shrink: true }}
-              data-testid="meter-form-validfrom"
-            />
+            {overlap && <Alert severity="warning" data-testid="meter-form-overlap">{translate('energy.meters.overlap')}</Alert>}
+            <FormDisclosure
+              title="台電契約、費率與生效日"
+              forceOpen={overlap}
+              summary={[
+                form.taipowerContractNo,
+                form.feedInRate && `${translate('energy.meters.feedInRate')} ${form.feedInRate}`,
+                form.validFrom && `${translate('energy.stations.validFrom')} ${form.validFrom}`,
+              ].filter(Boolean).join('・') || '未填'}
+            >
+              <TextField
+                label={translate('energy.meters.taipowerContractNo')} value={form.taipowerContractNo}
+                onChange={(e) => setForm({ ...form, taipowerContractNo: e.target.value })}
+                data-testid="meter-form-contract-no"
+              />
+              <TextField
+                label={translate('energy.meters.feedInRate')} value={form.feedInRate}
+                onChange={(e) => setForm({ ...form, feedInRate: e.target.value })}
+                data-testid="meter-form-feedinrate"
+              />
+              <TextField
+                label={translate('energy.stations.validFrom')} type="date" value={form.validFrom}
+                onChange={(e) => { setForm({ ...form, validFrom: e.target.value }); setOverlap(false); }} InputLabelProps={{ shrink: true }}
+                error={overlap}
+                data-testid="meter-form-validfrom"
+              />
+            </FormDisclosure>
           </Stack>
         </DialogContent>
         <DialogActions>
@@ -294,26 +310,33 @@ const AllocationsSection: React.FC<{ orgId?: number | null; stationId: number }>
           </TableBody>
         </Table>
 
-        <Typography variant="subtitle2" mt={2} mb={0.5}>{translate('energy.allocations.history')}</Typography>
-        <Stack gap={0.5} data-testid="allocation-history">
-          {history.length ? history.map((h) => (
-            <Typography key={h.id} variant="body2" data-testid="allocation-history-row">
-              {localDateTime(h.occurredAt)}　{h.summary}
-              <Typography component="span" variant="caption" color="text.secondary" data-testid="allocation-history-actor">
-                （{translate('energy.allocations.by', { who: h.actorLabel ?? '—' })}）
-              </Typography>
-            </Typography>
-          )) : <Typography variant="body2" color="text.secondary">{translate('energy.common.empty')}</Typography>}
-        </Stack>
+        {/* 異動紀錄是唯讀歷程：收起時只顯示筆數與最近一筆。 */}
+        <Box sx={{ mt: 2 }}>
+          <FormDisclosure
+            title={`${translate('energy.allocations.history')}（${history.length}）`}
+            summary={history[0] ? `${localDateTime(history[0].occurredAt)}　${history[0].summary}` : translate('energy.common.empty')}
+          >
+            <Stack gap={0.5} data-testid="allocation-history">
+              {history.length ? history.map((h) => (
+                <Typography key={h.id} variant="body2" data-testid="allocation-history-row">
+                  {localDateTime(h.occurredAt)}　{h.summary}
+                  <Typography component="span" variant="caption" color="text.secondary" data-testid="allocation-history-actor">
+                    （{translate('energy.allocations.by', { who: h.actorLabel ?? '—' })}）
+                  </Typography>
+                </Typography>
+              )) : <Typography variant="body2" color="text.secondary">{translate('energy.common.empty')}</Typography>}
+            </Stack>
+          </FormDisclosure>
+        </Box>
       </CardContent>
 
       <Dialog open={open} onClose={() => setOpen(false)} fullWidth maxWidth="xs" data-testid="allocation-form-dialog">
-        <DialogTitle>{translate('energy.allocations.add')}</DialogTitle>
+        <DialogTitle>{editId ? translate('ra.action.edit') : translate('energy.allocations.add')}</DialogTitle>
         <DialogContent>
           <Stack gap={2} mt={1}>
             <FormControl fullWidth required data-testid="allocation-form-landowner">
-              <InputLabel>{translate('energy.landowners.name')}</InputLabel>
-              <Select
+              <InputLabel id="allocation-form-landowner-label">{translate('energy.landowners.name')}</InputLabel>
+              <Select labelId="allocation-form-landowner-label"
                 label={translate('energy.landowners.name')} value={form.landownerId}
                 onChange={(e) => setForm({ ...form, landownerId: e.target.value })}
               >
@@ -321,8 +344,8 @@ const AllocationsSection: React.FC<{ orgId?: number | null; stationId: number }>
               </Select>
             </FormControl>
             <FormControl fullWidth data-testid="allocation-form-method">
-              <InputLabel>{translate('energy.allocations.method')}</InputLabel>
-              <Select
+              <InputLabel id="allocation-form-method-label">{translate('energy.allocations.method')}</InputLabel>
+              <Select labelId="allocation-form-method-label"
                 label={translate('energy.allocations.method')} value={form.method}
                 onChange={(e) => setForm({ ...form, method: e.target.value })}
               >
@@ -634,52 +657,49 @@ const StationDetailPage: React.FC = () => {
         <IconButton onClick={load} disabled={loading}><RefreshIcon /></IconButton>
       </Stack>
 
-      <Card sx={{ mb: 2 }}>
-        <CardContent>
-          <Stack direction="row" gap={4} flexWrap="wrap">
-            <Box>
-              <Typography variant="caption" color="text.secondary">
-                {translate('energy.bills.customerNumber')}
-              </Typography>
-              <Typography variant="body2" sx={{ fontVariantNumeric: 'tabular-nums' }}>
-                {data?.customerNumber}
-              </Typography>
-            </Box>
-            <Box>
-              <Typography variant="caption" color="text.secondary">
-                {translate('energy.landowners.name')}
-              </Typography>
-              {/* 跨頁：案場 → 地主（P5）。 */}
-              <Button
-                size="small"
-                sx={{ p: 0, minWidth: 0, display: 'block' }}
-                data-testid="station-open-landowner"
-                onClick={() => (data?.landowner
-                  ? navigate(landownerRoute(data.landowner.id)) : undefined)}
-              >
-                {data?.landowner?.name ?? '—'}
-              </Button>
-            </Box>
-            <Box>
-              <Typography variant="caption" color="text.secondary">
-                {translate('energy.dashboard.coords')}
-              </Typography>
-              <Typography variant="body2" sx={{ fontVariantNumeric: 'tabular-nums' }}>
-                {data?.latitude && data?.longitude
-                  ? `${Number(data.latitude).toFixed(4)}, ${Number(data.longitude).toFixed(4)}` : '—'}
-              </Typography>
-            </Box>
+      {/* 案場基本資料是唯讀摘要：一行「欄名：值」，不另開卡片。 */}
+      <Stack
+        direction="row" columnGap={3} rowGap={0.5} flexWrap="wrap" alignItems="center" mb={2}
+        data-testid="station-basic-summary"
+      >
+        <Typography variant="body2" color="text.secondary">
+          {translate('energy.bills.customerNumber')}：
+          <Box component="span" sx={{ color: 'text.primary', fontVariantNumeric: 'tabular-nums' }}>{data?.customerNumber || '—'}</Box>
+        </Typography>
+        <Stack direction="row" alignItems="center">
+          <Typography variant="body2" color="text.secondary">{translate('energy.landowners.name')}：</Typography>
+          {/* 跨頁：案場 → 地主（P5）。 */}
+          <Button
+            size="small"
+            sx={{ p: 0, minWidth: 0 }}
+            data-testid="station-open-landowner"
+            onClick={() => (data?.landowner
+              ? navigate(landownerRoute(data.landowner.id)) : undefined)}
+          >
+            {data?.landowner?.name ?? '—'}
+          </Button>
+        </Stack>
+        <Typography variant="body2" color="text.secondary">
+          {translate('energy.dashboard.coords')}：
+          <Box component="span" sx={{ color: 'text.primary', fontVariantNumeric: 'tabular-nums' }}>
+            {data?.latitude && data?.longitude
+              ? `${Number(data.latitude).toFixed(4)}, ${Number(data.longitude).toFixed(4)}` : '—'}
+          </Box>
+        </Typography>
+      </Stack>
+
+      <Box sx={{ mb: 2, '& > details > summary': { cursor: 'pointer', py: 0.5 } }}>
+        <details data-testid="station-rent-steps">
+          <summary><Typography component="span" fontWeight={600}>租金建檔與辦理順序</Typography></summary>
+          <Stack gap={1} sx={{ pt: 1 }}>
+            <Typography variant="body2">① 核對本案場公司與電號 → ② 建立受款對象（地主） → ③ 建立合約並關聯本案場與地主、上傳租約 → ④ 新增下方租金規則 → ⑤ 開啟地主租金付款預覽，核對期間與金額 → ⑥ 確認申請資料後交接 EF。</Typography>
+            <Typography variant="body2" color="text.secondary">已有主檔可直接選用，不必重建。租金規則與租約附件分開追蹤；固定租金不須上傳虛構電費單，收入比例租金須收齊該期實際單據。</Typography>
+            <Stack direction="row" flexWrap="wrap"><Button href="#/energyLandownerConsole" target="_blank" rel="noreferrer">建立／查看地主</Button><Button href="#/energyContractConsole" target="_blank" rel="noreferrer">建立／查看合約</Button></Stack>
           </Stack>
-        </CardContent>
-      </Card>
+        </details>
+      </Box>
 
       {/* 卡 20261118-0427-a S2／S4：電號區、地主分配區（各自抓自己的資料，不擋其他區塊）。 */}
-      <Card sx={{my:2}}><CardContent>
-        <Typography variant="h6">租金建檔與辦理順序</Typography>
-        <Typography>① 核對本案場公司與電號 → ② 建立受款對象（地主） → ③ 建立合約並關聯本案場與地主、上傳租約 → ④ 新增下方租金規則 → ⑤ 開啟地主租金付款預覽，核對期間與金額 → ⑥ 確認申請資料後交接 EF。</Typography>
-        <Typography variant="body2" sx={{my:1}}>已有主檔可直接選用，不必重建。租金規則與租約附件分開追蹤；固定租金不須上傳虛構電費單，收入比例租金須收齊該期實際單據。</Typography>
-        <Stack direction="row"><Button href="#/energyLandownerConsole" target="_blank" rel="noreferrer">建立／查看地主</Button><Button href="#/energyContractConsole" target="_blank" rel="noreferrer">建立／查看合約</Button></Stack>
-      </CardContent></Card>
       {id && <RentPaymentPreview base={base} stationId={Number(id)} />}
       {id && <RentApplication base={base} stationId={Number(id)} />}
       {id && <MetersSection orgId={orgId} stationId={Number(id)} onDone={() => { loadBindings(); load(); }} />}

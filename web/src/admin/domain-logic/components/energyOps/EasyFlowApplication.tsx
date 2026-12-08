@@ -4,7 +4,7 @@ import * as React from 'react';
 import { Alert, Box, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle, Divider, Stack, Typography, useMediaQuery, useTheme } from '@mui/material';
 import { energyHttp } from '@/api/energy';
 import { changedValues, classifyBillSource, money, valueState } from './fieldTiers';
-import { EditableFieldGroup, FieldList, PendingList, fieldDomId, focusFieldLater, openField, type FieldEditScope, type PendingItem, type TierRow } from './FieldTierViews';
+import { EditableFieldGroup, FieldList, PendingList, fieldDomId, focusFieldLater, openField, editingFieldKeys, type FieldEditScope, type PendingItem, type TierRow } from './FieldTierViews';
 import { stationRoute } from './routes';
 type Field={key:string;label:string;value:string|null;source:string;status:string};
 type Application={approvalState?:string;efTask?:{state:string;updatedAt?:string;result?:{pending?:string[]}};missingHandoffFields?:string[];sourceRevision?:string;draftRevision?:string;canReview?:boolean;applicationReview?:{state:string;stale?:boolean;reviewedAt?:string};lineItemsReconciled?:boolean;reconciliation?:{lineSum:string;roundedLineSum:string;roundingDifference:string;taxBreakdownReconciled:boolean;message:string}|null;applicationType:string;fields:Field[];pending:Array<{key:string;message:string}>;attachments:Array<{id:number;originalFilename:string;downloadPath?:string}>;paymentLineItems?:Array<{key:string;description:string;amount:string;currency?:string}>;lineItems?:Array<{key:string;description:string;amount:string}>};
@@ -66,7 +66,7 @@ export default function EasyFlowApplication({base,billId,autoOpen=false,stationI
  const appRows=(data?.applicationType==='invoice'?invoiceKeys:paymentKeys).map(k=>row(k)).filter((r):r is TierRow=>!!r);
  const billRows=billKeys.map(k=>row(k)).filter((r):r is TierRow=>!!r&&!(r.state==='notProvided'&&!numericKeys.has(r.key)));
  const pendingItems:PendingItem[]=missing.map(k=>{const label=labelOf(k);
-  if(canEdit&&editable.includes(k))return {key:k,label,reason:find(k)?.source?.includes('easyflowDefaults')?'案場預設未設定，可在本次填寫':undefined,actionLabel:'填寫',onAction:()=>startEdit(k)};
+  if(canEdit&&editable.includes(k)&&appRows.some(r=>r.key===k))return {key:k,label,reason:find(k)?.source?.includes('easyflowDefaults')?'案場預設未設定，可在本次填寫':undefined,actionLabel:'填寫',onAction:()=>startEdit(k)};
   return {key:k,label,reason:missingReasons[k]??(canEdit?undefined:'需由有處理權限的承辦補上'),...(stationId&&['companyName','counterpartyName'].includes(k)?{href:`#${stationRoute(stationId)}?focus=easyflow-defaults`,actionLabel:'到案場設定'}:{})};});
  const site=find('siteName')?.value;
  const amountField=find('amount');
@@ -90,7 +90,7 @@ export default function EasyFlowApplication({base,billId,autoOpen=false,stationI
  {data.applicationReview?.stale&&<Alert severity="warning" sx={{mb:2}}>原單或主檔已更新，先前確認已失效，請重新核對。</Alert>}
  {confirmed&&<Alert severity="success" sx={{mb:2}}>申請內容已確認；尚未送出 EasyFlow，未取代既有簽核流程。</Alert>}
  {/* ② 還缺什麼 */}
- <PendingList items={pendingItems} doneText="交接必填資料已齊；仍須人工核對，尚未送出 EasyFlow。"/>
+ <PendingList items={pendingItems} editingKeys={editingFieldKeys(appRows,editable,canEdit?editing:null)} doneText="交接必填資料已齊；仍須人工核對，尚未送出 EasyFlow。"/>
  {/* ③ 已帶入、可修正（只影響本次） */}
  <EditableFieldGroup title="申請資料" testId="ef-application-fields" idPrefix="ef" rows={appRows} editableKeys={editable} canEdit={canEdit} editing={editing} disabled={saving}
   onStartEdit={()=>startEdit()} onCancel={cancelEdit} values={values} onChange={(k,v)=>{setValues(x=>({...x,[k]:v}));setDirty(true);}}
