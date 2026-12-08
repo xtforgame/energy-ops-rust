@@ -232,7 +232,7 @@ pub fn build_application(bill: &Value, station: &Value, attachments: &Value) -> 
     if attachments.as_array().is_none_or(|a| a.is_empty()) { pending.push(json!({"key":"sourceAttachment","message":"尚未取得來源附件，請補上原始單據。"})); }
     json!({"schemaVersion":"easyflow.application.v1","state":"draft","submissionAllowed":false,
         "billId":bill["id"],"reviewStatus":bill["reviewStatus"],"approvalState":bill["approvalState"],
-        "applicationType":kind,"fields":fields,"lineItems":line_items,"paymentLineItems":payment_lines,"lineItemsReconciled":reconciled,"reconciliation":reconciliation,
+        "sourceDocType":bill["docType"],"applicationType":kind,"fields":fields,"lineItems":line_items,"paymentLineItems":payment_lines,"lineItemsReconciled":reconciled,"reconciliation":reconciliation,
         "attachments":attachments,"pending":pending})
 }
 
@@ -254,15 +254,18 @@ pub fn fill_date_defaults(result: &mut Value, today: chrono::NaiveDate, expected
     }
     let Some(application_date) = application_date else { return };
     if result["applicationType"] != "invoice" { return }
-    let Some(days) = expected_receipt_days else { return };
+    let weekdays = expected_receipt_days.is_none() && result["sourceDocType"]=="renewableSurplus";
+    let Some(days) = expected_receipt_days.or(if weekdays {Some(7)}else{None}) else { return };
     let Ok(base) = chrono::NaiveDate::parse_from_str(&application_date, "%Y-%m-%d") else { return };
-    let receipt = (base + chrono::Duration::days(days)).format("%Y-%m-%d").to_string();
+    let mut date=base;
+    if weekdays { use chrono::Datelike; let mut left=days; while left>0 {date+=chrono::Duration::days(1);if date.weekday().number_from_monday()<=5{left-=1;}} } else {date+=chrono::Duration::days(days);}
+    let receipt = date.format("%Y-%m-%d").to_string();
     if let Some(fields) = result["fields"].as_array_mut() {
         for f in fields.iter_mut() {
             if f["key"]=="expectedReceiptDate" && f["value"].is_null() {
                 f["value"] = json!(receipt);
                 f["status"] = json!("available");
-                f["source"] = json!(format!("申請日期 + {days} 天（station.data.easyflowDefaults.expectedReceiptDays）"));
+                f["source"] = json!(if weekdays {"依已提供台電開票作業範例：申請日起七個工作日預估（排除週末；特殊休假可修正）".to_string()} else {format!("申請日期 + {days} 天（station.data.easyflowDefaults.expectedReceiptDays）")});
             }
         }
     }

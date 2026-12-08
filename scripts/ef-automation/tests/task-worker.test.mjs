@@ -1,6 +1,6 @@
 import test from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs/promises';import os from 'node:os';import path from 'node:path';
 import {taskFields,processTask,Platform,rentEvidenceGaps} from '../task-worker.mjs';
-const payload={kind:'bill',approvalState:'approved',applicationType:'invoice',fields:[{key:'companyName',value:'京承能源股份有限公司'},{key:'amount',value:'16874'}],applicationReview:{stale:false}};
+const payload={kind:'bill',approvalState:'approved',applicationType:'invoice',fields:[{key:'companyName',value:'京承能源股份有限公司'},{key:'amount',value:'16874'}],applicationReview:{state:'confirmed_for_handoff',stale:false}};
 test('one landlords invoice cannot satisfy another landlords before-payment invoice requirement',()=>{
  const a={payee:'甲',leaseEvidence:{attachmentIds:[1]},application:{invoiceTiming:'before',voucherAttachmentIds:[2]}};
  const b={payee:'乙',leaseEvidence:{attachmentIds:[3]},application:{invoiceTiming:'before',voucherAttachmentIds:[]}};

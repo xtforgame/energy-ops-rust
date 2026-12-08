@@ -25,17 +25,28 @@ shutil.copytree(repo / 'web/dist', dest / 'web')
 p = dest / 'Update-Windows.ps1'
 s = p.read_text(encoding='utf-8-sig')
 assert "$new='local/energy-ops:20261207-archive-r2'" in s
-s = s.replace("$new='local/energy-ops:20261207-archive-r2'", "$new='local/energy-ops:20261208-finance-r1'")
+s = s.replace("$new='local/energy-ops:20261207-archive-r2'", "$new='local/energy-ops:20261208-finance-r2'")
 assert '20261207-archive-r2)' in s
-s = s.replace('20261207-archive-r2)', '20261207-archive-r2|20261208-finance-r1)')
+s = s.replace('20261207-archive-r2)', '20261207-archive-r2|20261208-finance-r1|20261208-finance-r2)')
 p.write_text(s, encoding='utf-8-sig')
+# Replace every worker runtime module, retaining the installed customer's config/state/credentials.
+worker=dest / 'ef-worker'
+for source in (repo / 'scripts/ef-automation').iterdir():
+    if source.is_file() and source.suffix in ['.mjs','.ps1','.cmd']:
+        shutil.copyfile(source,worker/source.name)
+p=dest / 'Update-All.ps1'
+s=p.read_text(encoding='utf-8-sig')
+s=s.replace("$ps=Join-Path", "& (Join-Path $PSScriptRoot 'ef-worker\\Install-EF-Autostart.ps1') -TargetDirectory $EfDirectory -CheckOnly\n$active=Get-CimInstance Win32_Process -Filter \"Name='node.exe'\" | Where-Object { $_.CommandLine -like '*task-worker.mjs*' -and $_.CommandLine -like ('*'+$EfDirectory+'*') }\nif($active){throw 'Close the existing EF tool before updating; the current EF form is not interrupted.'}\n$ps=Join-Path")
+s=s.replace("Write-Host 'ALL UPDATED.", "& (Join-Path $EfDirectory 'Install-EF-Autostart.ps1') -TargetDirectory $EfDirectory\nWrite-Host 'ALL UPDATED.")
+s=s.replace('use the SAME intake and EF entries.', 'EF now runs in background after Windows login. Confirm the preview in the platform.')
+p.write_text(s,encoding='utf-8-sig')
 shutil.copyfile(repo / 'docs/finance-delivery-20261208.md', dest / 'START-HERE.md')
 commit = subprocess.check_output(['git', '-C', str(repo), 'rev-parse', 'HEAD'], text=True).strip()
 (dest / 'version.json').write_text(json.dumps({
-    'release': '20261208-R1-finance', 'sourceCommit': commit,
+    'release': '20261208-R2-finance', 'sourceCommit': commit,
     'baseImage': 'local/energy-ops:20261202-r3-csv',
-    'image': 'local/energy-ops:20261208-finance-r1',
-    'includes': ['20261207-R2 platform archive', 'existing EF and intake workers', 'platform autostart', 'finance preview and confirmed actors'],
+    'image': 'local/energy-ops:20261208-finance-r2',
+    'includes': ['20261207-R2 platform archive', 'existing EF and intake workers', 'platform autostart', 'EF autostart with preserved credentials and deduplication', 'finance inbox, review, preview confirmation and live EF status', 'rental voucher filename selection', 'finance preview and confirmed actors'],
     'customerDeployed': False, 'efSaved': False, 'efSubmitted': False,
 }, ensure_ascii=False, indent=2), encoding='utf-8-sig')
 for p in dest.rglob('*.ps1'):

@@ -430,8 +430,7 @@ const BillDetailBody: React.FC<BillDetailBodyProps> = ({ billId, onBack, queue }
     return String(v).trim();
   };
 
-  const save = async () => {
-    if (!bill) return;
+  const correctionBody = () => {
     const body: any = {};
     ALL_BILL_REVIEW_FIELDS.forEach((f) => {
       if (String(bill[f] ?? '') !== String(draft[f] ?? '')) body[f] = coerce(f, draft[f] ?? '');
@@ -442,6 +441,11 @@ const BillDetailBody: React.FC<BillDetailBodyProps> = ({ billId, onBack, queue }
       if (String(detailFields[f] ?? '') !== String(detailDraft[f] ?? '')) detail[f] = coerceDetail(f, detailDraft[f] ?? '');
     });
     if (Object.keys(detail).length) body.detail = detail;
+    return body;
+  };
+  const save = async () => {
+    if (!bill) return;
+    const body=correctionBody();
     if (!Object.keys(body).length) return;
     try {
       await energyHttp.patch(`${base}/bills/${bill.id}`, body);
@@ -463,7 +467,7 @@ const BillDetailBody: React.FC<BillDetailBodyProps> = ({ billId, onBack, queue }
   const markReviewed = async () => {
     if (!bill) return;
     try {
-      await energyHttp.patch(`${base}/bills/${bill.id}`, { markReviewed: true });
+      await energyHttp.patch(`${base}/bills/${bill.id}`, { ...correctionBody(), markReviewed: true });
       notify('energy.review.marked', { type: 'success' });
       load();
     } catch (e: any) { notify(apiErrorCode(e) || 'mark failed', { type: 'error' }); }
@@ -480,6 +484,7 @@ const BillDetailBody: React.FC<BillDetailBodyProps> = ({ billId, onBack, queue }
    * 容器拿它就地替換，**不呼叫 load()**：重抓會讓那一列換區又重排，
    * 使用者剛按的那一列就跳到最下面去了。
    */
+  const [openApprovedPreview,setOpenApprovedPreview]=React.useState(false);
   const runAction = async (
     action: TaskAction, withReason?: string, then?: 'next' | 'close',
   ) => {
@@ -490,6 +495,10 @@ const BillDetailBody: React.FC<BillDetailBodyProps> = ({ billId, onBack, queue }
         actionKey: action.actionKey, ...(withReason ? { reason: withReason } : {}),
       });
       setPendingAction(null); setReason('');
+      if(action.kind==='advance' && billId){
+        const app=await energyHttp.get(`${base}/bills/${billId}/easyflow-application`);
+        if(app.data.approvalState==='approved'){if(data?.row)queue?.onRowChanged?.(data.row);setOpenApprovedPreview(true);load();return;}
+      }
       if (queue) {
         if (data?.row) queue.onRowChanged?.(data.row);
         /**
@@ -711,6 +720,7 @@ const BillDetailBody: React.FC<BillDetailBodyProps> = ({ billId, onBack, queue }
   const submitBill = async () => {
     setSubmitting(true);
     try {
+      if(bill?.canEditSubject) await energyHttp.patch(`${base}/bills/${billId}`, { ...correctionBody(), markReviewed: true });
       await energyHttp.post(`${base}/bills/${billId}/submit`);
       notify('energy.bills.submitted', { type: 'success' });
       load();
@@ -984,7 +994,7 @@ const BillDetailBody: React.FC<BillDetailBodyProps> = ({ billId, onBack, queue }
                   （C7 增補 A —— 這是它必須出現的三個地方之一）。 */}
               <Box mt={2} data-testid="review-actions" data-count={openTaskId ? actions.length : 0}>
                 {execution.status === 'completed' ? (
-                  <Alert severity="success" data-testid="review-completed">平台審核已完成。可開啟下方申請表單檢查及下載；尚未送出 EasyFlow。</Alert>
+                  <Alert severity="success" data-testid="review-completed">辨識資料已審核通過。請核對申請預覽，按「確認內容並自動填入 EF」接續辦理；不用下載 CSV。</Alert>
                 ) : openTaskId ? (
                   queue ? queueActionBar() : (
                     /**
@@ -1040,7 +1050,7 @@ const BillDetailBody: React.FC<BillDetailBodyProps> = ({ billId, onBack, queue }
                     data-testid="review-submit"
                     onClick={submitBill}
                   >
-                    {translate('energy.bills.submit')}
+                    核對無誤，進入審核
                   </Button>
                   {!bill?.stationId && (
                     <Typography variant="caption" color="text.secondary" display="block" mt={0.5}>
@@ -1054,7 +1064,7 @@ const BillDetailBody: React.FC<BillDetailBodyProps> = ({ billId, onBack, queue }
         </CardContent>
       </Card>
       </>}
-      {bill && !denied && <Box sx={{ mb: 2 }}><EasyFlowApplication key={`${orgId}-${billId}`} base={base} billId={billId} /><RentPaymentPreview key={`rent-${orgId}-${billId}`} base={base} billId={billId} /></Box>}
+      {bill && !denied && <Box sx={{ mb: 2 }}><EasyFlowApplication key={`${orgId}-${billId}`} base={base} billId={billId} autoOpen={openApprovedPreview} /><RentPaymentPreview key={`rent-${orgId}-${billId}`} base={base} billId={billId} /></Box>}
       {/* 這一頁綁在哪一條流程上 —— 看不見，但驗收指名得到。
           多流程之後這裡是會出錯的地方（`TASKS.md #76`），而錯了的畫面
           看起來完全正常：只是動作變少了。 */}

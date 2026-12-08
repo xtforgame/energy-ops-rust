@@ -19,7 +19,7 @@ const FIELDS: &[&str] = &["companyCode","companyName","applicant","department","
  }
 }
 fn same_cycle(a:&Value,b:&Value)->bool { ["ruleId","periodStart","periodEnd"].iter().all(|k|a[k]==b[k]) }
-fn revision(item:&Value,defaults:&Value)->String {let mut source=item.clone();if let Some(o)=source.as_object_mut(){o.remove("voucherAttachments");o.remove("financeSummary");}format!("{:x}",Sha256::digest(serde_json::to_vec(&json!(["rental-form.v2",source,defaults])).unwrap()))}
+fn revision(item:&Value,defaults:&Value)->String {let mut source=item.clone();if let Some(o)=source.as_object_mut(){o.remove("voucherAttachments");o.remove("financeSummary");o.remove("efTask");o.remove("availableVoucherAttachments");}format!("{:x}",Sha256::digest(serde_json::to_vec(&json!(["rental-form.v2",source,defaults])).unwrap()))}
 fn voucher_revision(v:&Value)->String {format!("{:x}",Sha256::digest(serde_json::to_vec(v).unwrap()))}
 async fn attach_vouchers(ctx:&Ctx,item:&mut Value,data:&Value)->ApiResult<()> {
  let ids:Vec<i64>=data["rentApplications"].as_array().and_then(|a|a.iter().find(|d|same_cycle(item,d))).and_then(|d|d["voucherAttachmentIds"].as_array()).map(|a|a.iter().filter_map(Value::as_i64).collect()).unwrap_or_default();
@@ -67,9 +67,15 @@ async fn can_review(ctx:&Ctx)->ApiResult<bool>{
  let allowed:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM mn_energy_department_member m JOIN tbl_energy_department d ON d.id=m.department_id WHERE d.organization_id=$1 AND d.key=$2 AND d.deleted_at IS NULL AND m.deleted_at IS NULL AND m.user_id=$3)").bind(ctx.org_id()).bind(eo_domain::workflow_defs::DEPT_RENT_REVIEW).bind(ctx.user_id()).fetch_one(&ctx.core.pool).await?;
  Ok(allowed)
 }
-pub async fn decorate_items(ctx:&Ctx,_sid:i64,station:&Value,items:&mut [Value])->ApiResult<()> {
+async fn display_context(ctx:&Ctx,sid:i64,item:&mut Value)->ApiResult<()> {
+ let available:Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_object('id',a.id,'originalFilename',a.original_filename) FROM tbl_energy_attachment a WHERE a.organization_id=$1 AND a.deleted_at IS NULL AND a.status='active' AND (a.contract_id IN (SELECT c.id FROM tbl_energy_contract c JOIN mn_energy_contract_station cs ON cs.contract_id=c.id WHERE cs.station_id=$2 AND c.organization_id=$1 AND c.deleted_at IS NULL AND cs.deleted_at IS NULL) OR a.id IN (SELECT source_attachment_id FROM tbl_energy_bill WHERE station_id=$2 AND organization_id=$1 AND deleted_at IS NULL) OR a.execution_id IN (SELECT id FROM tbl_energy_workflow_execution WHERE station_id=$2 AND organization_id=$1)) ORDER BY a.id DESC").bind(ctx.org_id()).bind(sid).fetch_all(&ctx.core.pool).await?;
+ item["availableVoucherAttachments"]=json!(available);
+ item["efTask"]=sqlx::query_scalar::<_,Value>("SELECT jsonb_build_object('state',state,'updatedAt',updated_at) FROM tbl_energy_ef_task WHERE organization_id=$1 AND payload->>'kind'='rent' AND payload->'stationId'=$2 AND payload->'periodStart'=$3 AND payload->'periodEnd'=$4 ORDER BY id DESC LIMIT 1").bind(ctx.org_id()).bind(json!(sid)).bind(&item["periodStart"]).bind(&item["periodEnd"]).fetch_optional(&ctx.core.pool).await?.unwrap_or(Value::Null);
+ Ok(())
+}
+pub async fn decorate_items(ctx:&Ctx,sid:i64,station:&Value,items:&mut [Value])->ApiResult<()> {
  let review=can_review(ctx).await?;
- for item in items {attach_vouchers(ctx,item,&station["data"]).await?;apply_for_today(item,&station["data"],review,ctx.today())}
+ for item in items {attach_vouchers(ctx,item,&station["data"]).await?;apply_for_today(item,&station["data"],review,ctx.today());display_context(ctx,sid,item).await?;}
  Ok(())
 }
 fn confirmable(item:&Value)->bool {
@@ -114,6 +120,7 @@ pub async fn save(core:web::Data<CoreRef>,user:CurrentUser,meta:RequestMeta,path
  station["data"]["rentApplications"]=json!(drafts);item=raw;apply_for_today(&mut item,&station["data"],review,ctx.today());
  if action=="confirm" {item["handoff"]=super::ef_tasks::enqueue_rent_period(&mut tx,&ctx,sid,&station,&item).await?;}
  tx.commit().await?;
+ display_context(&ctx,sid,&mut item).await?;
  Ok(HttpResponse::Ok().insert_header(("Cache-Control","no-store")).json(item))
 }
 #[cfg(test)]mod tests{

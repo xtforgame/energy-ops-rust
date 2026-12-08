@@ -55,3 +55,13 @@ describe('EasyFlow application preparation', () => {
     expect(screen.queryByRole('button',{name:'下載 JSON（自動化用）'})).toBeNull();
   });
 });
+
+it('offers automatic filling after approval and reports the outcome without downloading CSV',async()=>{
+ const data={approvalState:'approved',applicationType:'invoice',canReview:true,sourceRevision:'s',draftRevision:'d',fields:[],pending:[],attachments:[],missingHandoffFields:[]};
+ vi.mocked(energyHttp.get).mockResolvedValue({data} as any);vi.mocked(energyHttp.post).mockResolvedValue({data:{...data,applicationReview:{state:'confirmed_for_handoff'},efTask:{state:'queued'}}} as any);
+ render(<EasyFlowApplication base="/api/test" billId={44} autoOpen/>);
+ fireEvent.click(await screen.findByRole('button',{name:'確認內容並自動填入 EF'}));
+ await screen.findByText(/已排入自動填表/);
+ expect(energyHttp.post).toHaveBeenCalledWith('/api/test/bills/44/easyflow-application',expect.objectContaining({action:'confirm'}));
+ expect(screen.queryByRole('button',{name:'送出 EasyFlow'})).toBeNull();
+});

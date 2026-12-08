@@ -1,3 +1,4 @@
+﻿param([switch]$Unattended)
 $ErrorActionPreference='Stop'
 $configPath=Join-Path $PSScriptRoot 'worker-config.json'
 if(!(Test-Path -LiteralPath $configPath)){
@@ -12,6 +13,7 @@ try{
  foreach($kind in @('platform','payment','invoice')){
   $file=Join-Path $PSScriptRoot ('ef-'+$kind+'.credential.xml')
   if(!(Test-Path -LiteralPath $file)){
+   if($Unattended){throw "Missing existing credential: $kind. Background service never prompts for credentials."}
    $name=switch($kind){'platform'{'admin@energy.local'} 'payment'{'JVSS02'} 'invoice'{'JVSS01'}}
    Get-Credential -UserName $name -Message "首次設定 $kind 帳密（只保存在這台電腦、目前Windows帳號）" | Export-Clixml -LiteralPath $file
   }
@@ -24,6 +26,7 @@ try{
   }
  }
  & $node (Join-Path $PSScriptRoot 'task-worker.mjs')
+ if($LASTEXITCODE -ne 0){throw "EF worker stopped: $LASTEXITCODE"}
 }finally{
  foreach($key in $old.Keys){[Environment]::SetEnvironmentVariable($key,$old[$key],'Process')}
  $cred=$null;$value=$null

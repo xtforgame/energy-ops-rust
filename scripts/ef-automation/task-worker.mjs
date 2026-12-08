@@ -1,4 +1,5 @@
 import fs from 'node:fs/promises';
+import {acquireWorkerLock} from './worker-lock.mjs';
 import path from 'node:path';
 import os from 'node:os';
 import {pathToFileURL,fileURLToPath} from 'node:url';
@@ -23,7 +24,7 @@ export function taskFields(p){
   if(p.rental?.application?.state!=='dataConfirmed'||p.rental.application.stale)throw Error('rent_not_approved');
   return readFields(rentalCsv(p.rental));
  }
- if(p.kind!=='bill'||p.approvalState!=='approved'||p.applicationReview?.stale)throw Error('bill_not_approved');
+ if(p.kind!=='bill'||p.approvalState!=='approved'||p.applicationReview?.state!=='confirmed_for_handoff'||p.applicationReview?.stale)throw Error('bill_not_approved');
  const f=Object.fromEntries(p.fields.map(x=>[x.key,x.value==null?'':String(x.value)]));
  f.applicationType=p.applicationType;
  f.paymentLineItems=JSON.stringify(p.paymentLineItems||[]);
@@ -128,8 +129,7 @@ async function main(){
  const api=new Platform(config);await api.preflight();
  const dir=path.resolve(root,config.stateDir||'worker-state');await fs.mkdir(dir,{recursive:true});
  // Exclusive process lock. A crash leaves the lock for explicit recovery, never concurrent EF sessions.
- const lock=await fs.open(path.join(dir,'worker.lock'),'wx').catch(()=>{throw Error('worker_lock_exists: 確認沒有舊工具執行後，使用 Recover-Worker.ps1');});
- await lock.writeFile(String(process.pid));
+ const releaseLock=await acquireWorkerLock(dir);
  const {chromium}=await import(pathToFileURL(path.join(config.collector,'node_modules/playwright-core/index.mjs')));
  const worker=os.hostname()+':'+process.pid;
  try{while(true){
@@ -153,6 +153,6 @@ async function main(){
     if(browser?.isConnected()){console.log('請查看EF畫面。測試期間不要送出；關閉該Edge視窗後自動處理下一件。');await new Promise(r=>browser.once('disconnected',r));}
    }else await new Promise(r=>setTimeout(r,config.pollMs||15000));
   }catch(e){console.error('取件暫停：'+e.message);await new Promise(r=>setTimeout(r,30000));}
- }}finally{await lock.close();await fs.unlink(path.join(dir,'worker.lock')).catch(()=>{});}
+ }}finally{await releaseLock();}
 }
 if(process.argv[1]&&pathToFileURL(path.resolve(process.argv[1])).href===import.meta.url)await main();

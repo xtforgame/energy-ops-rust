@@ -71,9 +71,13 @@ pub async fn enqueue(tx:&mut Tx<'_>,ctx:&Ctx,key:&str,payload:Value)->ApiResult<
         .bind(ctx.org_id()).bind(key).bind(revision).bind(payload).execute(&mut **tx).await?;
     Ok(())
 }
+fn bill_ready(p:&Value)->bool {p["approvalState"]=="approved" && p["applicationReview"]["state"]=="confirmed_for_handoff" && p["applicationReview"]["stale"]!=true && p["missingHandoffFields"].as_array().is_some_and(|a|a.is_empty())}
+
+#[cfg(test)] mod readiness_tests {use super::*;#[test]fn requires_explicit_complete_confirmation(){let mut p=json!({"approvalState":"approved","applicationReview":{"state":"draft"},"missingHandoffFields":[]});assert!(!bill_ready(&p));p["applicationReview"]["state"]=json!("confirmed_for_handoff");assert!(bill_ready(&p));p["applicationReview"]["stale"]=json!(true);assert!(!bill_ready(&p));}}
+
 pub async fn enqueue_bill(tx:&mut Tx<'_>,ctx:&Ctx,id:i64)->ApiResult<()> {
     let mut p=super::handlers::application_snapshot(tx,ctx,id).await?;
-    if p["approvalState"]!="approved" {return Ok(())}
+    if !bill_ready(&p) {return Ok(())}
     p["kind"]=json!("bill");
     enqueue(tx,ctx,&format!("bill:{id}"),p).await
 }
@@ -114,7 +118,7 @@ async fn current(tx:&mut Tx<'_>,ctx:&Ctx,p:&Value)->ApiResult<bool> {
         let id=p["billId"].as_i64().ok_or_else(||err(409,"invalid_task_source"))?;
         let b=super::bills::bill_in_org(tx,ctx.org_id(),id,false).await?;
         let v=super::handlers::application_snapshot(tx,ctx,b.id).await?;
-        return Ok(v["approvalState"]=="approved" && v["sourceRevision"]==p["sourceRevision"] && v["draftRevision"]==p["draftRevision"] && v["applicationReview"]["stale"]!=true)
+        return Ok(bill_ready(&v) && v["sourceRevision"]==p["sourceRevision"] && v["draftRevision"]==p["draftRevision"] && v["applicationReview"]["stale"]!=true)
     }
     let sid=p["stationId"].as_i64().ok_or_else(||err(409,"invalid_task_source"))?;
     let s:Option<Value>=sqlx::query_scalar("SELECT jsonb_build_object('name',name,'customerNumber',customer_number,'data',data) FROM tbl_energy_station WHERE organization_id=$1 AND id=$2 AND deleted_at IS NULL")

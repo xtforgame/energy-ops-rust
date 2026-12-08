@@ -1,12 +1,23 @@
 use crate::support::TestApp;
 use eo_energy::ingest::ef_tasks;
 use serde_json::json;
+async fn prepare_confirmed(app:&TestApp,owner:&crate::support::TestUser,org:i64,bill:i64){
+ let lo=app.landowner(org,"測試公司").await;let sid=app.station(org,lo,"TEST-METER","測試案場").await;
+ sqlx::query("UPDATE tbl_energy_station SET spv_payee_id=$1,data=$2 WHERE id=$3").bind(lo).bind(json!({"invoice":{"counterpartyName":"台電測試營業處"},"easyflowDefaults":{"companyCode":"002"}})).bind(sid).execute(&app.core.pool).await.unwrap();
+ let batch=app.post(owner,&app.e(org,"/ingest-batches"),json!({"fileCount":1})).await.1;
+ let(_,attachment)=crate::energy_recognition::upload_as(app,owner,&app.e(org,&format!("/ingest-batches/{}/attachments",batch["id"])),"bill.pdf","application/pdf",b"%PDF-1.4 test".to_vec()).await;
+ sqlx::query("UPDATE tbl_energy_bill SET station_id=$1,source_attachment_id=$2,doc_type='renewableSurplus',detail_fields=$3 WHERE id=$4").bind(sid).bind(attachment["id"].as_i64().unwrap()).bind(json!({"purchaseEnergyFee":"100"})).bind(bill).execute(&app.core.pool).await.unwrap();
+ let url=app.e(org,&format!("/bills/{bill}/easyflow-application"));let p=app.get(owner,&url).await.1;
+ let r=app.post(owner,&url,json!({"action":"confirm","sourceRevision":p["sourceRevision"],"draftRevision":p["draftRevision"],"values":{}})).await;assert_eq!(r.0.as_u16(),200,"{}",r.1);
+}
+
 
 #[actix_web::test]
 async fn task_resolution_requires_explicit_confirmation_and_preserves_attempts(){
  let app=TestApp::new().await;let(owner,org)=app.energy_org("efresolve").await;
  let ctx=app.ctx(&owner,org).await;
  let bill=app.bill(org,None,"2026-10-01","2026-10-31",Some("100"),Some("20")).await;
+ prepare_confirmed(&app,&owner,org,bill).await;
  sqlx::query("UPDATE tbl_energy_bill SET approval_state='approved' WHERE id=$1").bind(bill).execute(&app.core.pool).await.unwrap();
  let mut tx=app.core.pool.begin().await.unwrap();ef_tasks::enqueue_bill(&mut tx,&ctx,bill).await.unwrap();tx.commit().await.unwrap();
  let base=app.e(org,"/ef-tasks");let first=app.post(&owner,&format!("{base}/claim"),json!({"worker":"first"})).await.1["task"].clone();
@@ -36,6 +47,7 @@ async fn workflow_completion_enqueues_in_same_transaction(){
  let def=app.install_def(&owner,org,&minimal_bill_approval(),None).await;
  app.wf_binding(org,Some("TEST-METER"),None,None,def,"2000-01-01",None).await;
  let bill=app.bill(org,None,"2026-10-01","2026-10-31",Some("100"),Some("20")).await;
+ prepare_confirmed(&app,&owner,org,bill).await;
  let ctx=app.ctx(&owner,org).await;
  let mut tx=app.core.pool.begin().await.unwrap();
  let exec=start_execution(&mut tx,&ctx,StartExecution{station_key:"TEST-METER".into(),workflow_key:"bill-approval".into(),subject_type:"energyBill".into(),subject_id:bill.to_string(),business_date:crate::support::energy::date("2026-10-31"),attributes:json!({}),definition:None,station_id:None}).await.unwrap();tx.commit().await.unwrap();
@@ -51,6 +63,7 @@ async fn ef_queue_approval_idempotency_claim_and_org_isolation(){
  let app=TestApp::new().await;let(owner,org)=app.energy_org("efqueue").await;
  let ctx=app.ctx(&owner,org).await;
  let bill=app.bill(org,None,"2026-10-01","2026-10-31",Some("100"),Some("20")).await;
+ prepare_confirmed(&app,&owner,org,bill).await;
  let mut tx=app.core.pool.begin().await.unwrap();ef_tasks::enqueue_bill(&mut tx,&ctx,bill).await.unwrap();tx.commit().await.unwrap();
  assert_eq!(app.scalar_i64("SELECT count(*) FROM tbl_energy_ef_task").await,0);
  sqlx::query("UPDATE tbl_energy_bill SET approval_state='approved' WHERE id=$1").bind(bill).execute(&app.core.pool).await.unwrap();
@@ -70,4 +83,26 @@ async fn ef_queue_approval_idempotency_claim_and_org_isolation(){
  assert_eq!(app.post(&owner,&update,json!({"token":claimed["token"],"state":"awaiting_manual_submit","saved":false,"submitted":false,"result":{"status":"partial"}})).await.0.as_u16(),422);
  assert_eq!(app.post(&owner,&update,json!({"token":claimed["token"],"state":"awaiting_manual_submit","saved":false,"submitted":false,"result":{"status":"ui_filled_business_unverified","completion":{"verified":true},"pending":[],"fields":[{"status":"matched_ui"}]}})).await.0.as_u16(),200);
  assert_eq!(app.post(&owner,&format!("{route}/claim"),json!({"worker":"restart"})).await.1["task"],serde_json::Value::Null);
+}
+
+
+#[actix_web::test]
+async fn confirmation_response_contains_queued_task_without_reload(){
+ let app=TestApp::new().await;let(owner,org)=app.energy_org("efvisible").await;
+ let bill=app.bill(org,None,"2026-10-01","2026-10-31",Some("100"),Some("20")).await;
+ prepare_confirmed(&app,&owner,org,bill).await;
+ sqlx::query("UPDATE tbl_energy_bill SET approval_state='approved' WHERE id=$1").bind(bill).execute(&app.core.pool).await.unwrap();
+ let url=app.e(org,&format!("/bills/{bill}/easyflow-application"));let p=app.get(&owner,&url).await.1;
+ let (status,result)=app.post(&owner,&url,json!({"action":"confirm","sourceRevision":p["sourceRevision"],"draftRevision":p["draftRevision"],"values":{}})).await;
+ assert_eq!(status.as_u16(),200,"{result}");assert_eq!(result["efTask"]["state"],"queued");
+}
+
+#[actix_web::test]
+async fn finance_inbox_keeps_old_pending_batches_beyond_recent_history_limit(){
+ let app=TestApp::new().await;let(owner,org)=app.energy_org("pending-inbox").await;
+ let route=app.e(org,"/ingest-batches");
+ let first=app.post(&owner,&route,json!({"fileCount":1})).await.1;
+ let(status,_)=crate::energy_recognition::upload_as(&app,&owner,&format!("{route}/{}/attachments",first["id"]),"old-pending.pdf","application/pdf",b"%PDF-1.4 test".to_vec()).await;assert_eq!(status,200);
+ for _ in 0..51{app.post(&owner,&route,json!({"fileCount":1})).await;}
+ let r=app.get(&owner,&format!("{route}?pendingOnly=true")).await;assert_eq!(r.0.as_u16(),200);assert!(r.1["items"].as_array().unwrap().iter().any(|x|x["id"]==first["id"]));
 }

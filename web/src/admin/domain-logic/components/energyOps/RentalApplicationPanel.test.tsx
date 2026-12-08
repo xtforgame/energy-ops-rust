@@ -46,3 +46,10 @@ it('clears an existing deadline with explicit null while retaining payment date 
  await waitFor(()=>expect(onSaved).toHaveBeenCalledOnce());
  expect(screen.queryByRole('button',{name:'確認本期資料（任一人通過）'})).toBeNull();
 });
+it('selects voucher filenames without requiring users to know attachment ids',async()=>{
+ const r={...rental(),availableVoucherAttachments:[{id:42,originalFilename:'地主發票.pdf'}],voucherAttachments:[{id:42,originalFilename:'地主發票.pdf'}]};
+ render(<RentalApplicationPanel base="/energy" r={r} onSaved={()=>{}} onDirty={()=>{}}/>);
+ expect(screen.getByText('地主發票.pdf')).toBeTruthy();expect(screen.queryByLabelText(/附件編號/)).toBeNull();
+ vi.mocked(energyHttp.post).mockResolvedValue({data:r} as any);fireEvent.click(screen.getByRole('button',{name:'儲存租金申請草稿'}));
+ await waitFor(()=>expect(energyHttp.post).toHaveBeenCalledWith(expect.any(String),expect.objectContaining({voucherAttachmentIds:[42]})));
+});

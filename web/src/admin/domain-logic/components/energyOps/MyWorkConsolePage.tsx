@@ -2,6 +2,7 @@ import * as React from 'react';
 import { Box, Tabs, Tab } from '@mui/material';
 import { useTranslate } from 'react-admin';
 import { useSearchParams } from 'react-router-dom';
+import PendingBillInbox from './PendingBillInbox';
 import WorkbenchPage from './WorkbenchPage';
 import ExecutionsPage from './ExecutionsPage';
 import BillDetailDrawer from './BillDetailDrawer';
@@ -85,7 +86,7 @@ const MyWorkConsolePage: React.FC = () => {
         「等我處理」那一格的規格（依角色變形的分區、四層優先序、退回理由印在列上）
         一個字都沒有變，重寫一份只會讓兩邊慢慢長歪。
       */}
-      {tab === 'todo' ? <WorkbenchPage embedded /> : (
+      {tab === 'todo' ? <><PendingBillInbox/><WorkbenchPage embedded /></> : (
         <Box px={2} pb={2}>
           <ExecutionsPage
             scope="mine"

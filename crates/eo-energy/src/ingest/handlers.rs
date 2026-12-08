@@ -217,6 +217,7 @@ pub(crate) async fn application_snapshot(tx: &mut Tx<'_>,ctx:&Ctx,bill_id:i64)->
     result["canReview"] = json!(ctx.has("energy:flow:act").await? && (verdict.can_edit_subject || finished));
     result["applicationReview"] = json!({"state":if stale {"needs_recheck"} else if saved["state"]=="confirmed_for_handoff" && result["missingHandoffFields"].as_array().is_some_and(|a|!a.is_empty()) {"needs_completion"} else {saved["state"].as_str().unwrap_or("draft")},
        "stale":stale,"reviewedAt":saved["reviewedAt"],"reviewedBy":saved["reviewedBy"]});
+    result["efTask"] = sqlx::query_scalar::<_,Value>("SELECT jsonb_build_object('id',id,'state',state,'updatedAt',updated_at,'result',result) FROM tbl_energy_ef_task WHERE organization_id=$1 AND subject_key=$2 ORDER BY id DESC LIMIT 1").bind(org).bind(format!("bill:{bill_id}")).fetch_optional(&mut **tx).await?.unwrap_or(Value::Null);
     result["generatedAt"] = json!(ctx.now());
     Ok(result)
 }
@@ -264,8 +265,8 @@ pub async fn save_easyflow_application(core: Core,user: CurrentUser,meta: Reques
       .bind(&next).bind(bill_id).bind(org).execute(&mut *tx).await?;
     crate::audit::record(&mut tx,&ctx,crate::audit::AuditInput::new("bill.corrected",bill_id,if action=="confirm"{"確認 EasyFlow 申請草稿（未送出）"}else{"儲存 EasyFlow 申請草稿"})
       .payload(json!({"changes":{"easyflowApplication":{"from":before,"to":next}},"markReviewed":false}))).await?;
-    let result=application_snapshot(&mut tx,&ctx,bill_id).await?;
     super::ef_tasks::enqueue_bill(&mut tx,&ctx,bill_id).await?;
+    let result=application_snapshot(&mut tx,&ctx,bill_id).await?;
     tx.commit().await?;
     Ok(HttpResponse::Ok().insert_header(("Cache-Control","no-store")).json(result))
 }
@@ -425,7 +426,9 @@ pub async fn list_batches(core: Core, user: CurrentUser, meta: RequestMeta, org:
     let ctx = gate(&core, &user, org.into_inner(), gates::FLOW_VIEW, &meta).await?;
     let limit = q_num(&q, "limit")?;
     let mut tx = core.pool.begin().await?;
-    let items = service::list_batches(&mut tx, &ctx.access, limit).await?;
+    let items = if q["pendingOnly"].as_str()==Some("true") {
+        sqlx::query_scalar::<_,Value>("SELECT jsonb_build_object('id',b.id,'pendingCount',count(i.id)) FROM tbl_energy_ingest_batch b JOIN tbl_energy_ingest_item i ON i.batch_id=b.id WHERE b.organization_id=$1 AND b.deleted_at IS NULL AND i.deleted_at IS NULL AND i.execution_id IS NULL AND i.status NOT IN ('submitted','discarded') AND i.data->'splitDocument' IS DISTINCT FROM 'true'::jsonb GROUP BY b.id,b.submitted_at ORDER BY b.submitted_at DESC,b.id DESC").bind(ctx.org_id()).fetch_all(&mut *tx).await?
+    } else {service::list_batches(&mut tx, &ctx.access, limit).await?};
     Ok(HttpResponse::Ok().json(json!({ "items": items })))
 }
 

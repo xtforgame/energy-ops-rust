@@ -245,3 +245,15 @@ fn customer_payment_rules_keep_components_and_unknown_barcode_distinct() {
  let p=build_application(&b,&station,&json!([]));
  assert_eq!(value(&p,"voucherStatus"),"無，後補");
 }
+
+#[test]
+fn known_taipower_invoice_uses_seven_weekdays_and_keeps_overrides(){
+ let mut p=eo_domain::easyflow::build_application(&json!({"docType":"renewableSurplus"}),&json!({}),&json!([]));
+ eo_domain::easyflow::fill_date_defaults(&mut p,chrono::NaiveDate::from_ymd_opt(2026,12,8).unwrap(),None);
+ assert_eq!(value(&p,"expectedReceiptDate"),"2026-12-17");
+ eo_domain::easyflow::fill_date_defaults(&mut p,chrono::NaiveDate::from_ymd_opt(2026,12,9).unwrap(),Some(30));
+ assert_eq!(value(&p,"expectedReceiptDate"),"2026-12-17");
+ let mut other=eo_domain::easyflow::build_application(&json!({"docType":"retailerSale"}),&json!({}),&json!([]));
+ eo_domain::easyflow::fill_date_defaults(&mut other,chrono::NaiveDate::from_ymd_opt(2026,12,8).unwrap(),None);
+ assert!(value(&other,"expectedReceiptDate").is_null());
+}
