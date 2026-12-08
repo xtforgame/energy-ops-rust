@@ -16,14 +16,16 @@ import { useParams, useNavigate } from 'react-router-dom';
 import { useSelection } from '@/platform/selection/store';
 import { apiErrorCode } from '../../../dataProvider/apiError';
 import {
-  EnergyPageFrame, EmptyRow, StatusChip, Money, Period, jvTokens,
+  EnergyPageFrame, EmptyRow, StatusChip, Money, Period, jvTokens, useCanManageMasters,
 } from './shared';
-import { billRoute, executionListRoute, landownerRoute, myWorkRoute } from './routes';
+import { billListRoute, billRoute, executionListRoute, landownerRoute, myWorkRoute } from './routes';
 // 綁定的三個具名動作（`FRONTEND.md §2.84`）——這一頁是動作的家。
 import BindingActions, { type BindingKind } from './BindingActions';
 import RentCycle from './RentCycle';
 import RentApplication from './RentApplication';
 import EasyFlowDefaultsSection from './EasyFlowDefaultsSection';
+import { ActionButtons, LaneDetail, myActions, turnText, useSiteReadiness, type SiteAction, type SiteReadiness } from './SiteLanes';
+import { SiteTaskPanel } from './siteTasks/SiteTaskPanel';
 
 /** 卡 20261118-0427-a 時區修正：`toISOString()`／`Date` 的 `.slice()` 都是 UTC，顯示給人看要轉本地時間。
  *  後端存的 UTC 不動（`occurredAt` 原樣送 PATCH／顯示其他地方），這裡只管「轉成人看的字串」這一層。 */
@@ -45,6 +47,8 @@ function localDateTime(iso: string): string {
 
 /** 卡 20261118-0427-a S2：電號區（一對多，有效期重疊回 409 `meter_overlap`）。 */
 const MetersSection: React.FC<{ orgId?: number | null; stationId: number; onDone?: () => void }> = ({ orgId, stationId, onDone }) => {
+  // 卡 20261209-0450：寫入要主檔維護權限；沒有的人不畫按鈕（按了只會 403）。
+  const canManage = useCanManageMasters();
   const notify = useNotify();
   const translate = useTranslate();
   const base = energyBase(orgId);
@@ -93,9 +97,11 @@ const MetersSection: React.FC<{ orgId?: number | null; stationId: number; onDone
       <CardContent>
         <Stack direction="row" alignItems="center" justifyContent="space-between" mb={1}>
           <Typography variant="subtitle1">{translate('energy.meters.title')}</Typography>
-          <Button size="small" startIcon={<AddIcon />} onClick={() => { setOverlap(false); setOpen(true); }} data-testid="meter-add">
-            {translate('energy.meters.add')}
-          </Button>
+          {canManage && (
+            <Button size="small" startIcon={<AddIcon />} onClick={() => { setOverlap(false); setOpen(true); }} data-testid="meter-add">
+              {translate('energy.meters.add')}
+            </Button>
+          )}
         </Stack>
         <Table size="small" data-testid="meter-list">
           <TableHead>
@@ -182,6 +188,7 @@ const MetersSection: React.FC<{ orgId?: number | null; stationId: number; onDone
 
 /** 卡 20261118-0427-a S4：地主分配區（比例／固定金額／依土地面積）＋異動紀錄。 */
 const AllocationsSection: React.FC<{ orgId?: number | null; stationId: number }> = ({ orgId, stationId }) => {
+  const canManage = useCanManageMasters();
   const notify = useNotify();
   const translate = useTranslate();
   const base = energyBase(orgId);
@@ -261,6 +268,7 @@ const AllocationsSection: React.FC<{ orgId?: number | null; stationId: number }>
       <CardContent>
         <Stack direction="row" alignItems="center" justifyContent="space-between" mb={1}>
           <Typography variant="subtitle1">{translate('energy.allocations.title')}</Typography>
+          {canManage && (
           <Button
             size="small" startIcon={<AddIcon />} data-testid="allocation-add"
             onClick={() => {
@@ -271,6 +279,7 @@ const AllocationsSection: React.FC<{ orgId?: number | null; stationId: number }>
           >
             {translate('energy.allocations.add')}
           </Button>
+          )}
         </Stack>
         <Table size="small" data-testid="allocation-list">
           <TableHead>
@@ -294,7 +303,7 @@ const AllocationsSection: React.FC<{ orgId?: number | null; stationId: number }>
                 <TableCell>{a.validFrom ?? '—'}</TableCell>
                 <TableCell>{a.validTo ?? translate('energy.stations.openEnded')}</TableCell>
                 <TableCell>
-                  {a.active && (
+                  {a.active && canManage && (
                     <>
                       <Button size="small" onClick={() => openEdit(a)} data-testid="allocation-edit">
                         {translate('ra.action.edit')}
@@ -436,6 +445,11 @@ const StationDetailPage: React.FC = () => {
   const [bindings, setBindings] = React.useState<any>(null);
 
   const base = energyBase(orgId);
+  const readiness = useSiteReadiness(base, !!orgId && !!id, id ? Number(id) : undefined);
+  const it = readiness.data?.items?.[0];
+  const perms = { canManage: !!readiness.data?.canManage, canAct: !!readiness.data?.canAct };
+  const [task, setTask] = React.useState<{ item: SiteReadiness; action: SiteAction } | null>(null);
+  const [refresh, setRefresh] = React.useState(0);
 
   const load = React.useCallback(async () => {
     if (!orgId || !id) return;
@@ -688,25 +702,31 @@ const StationDetailPage: React.FC = () => {
         </Typography>
       </Stack>
 
-      <Box sx={{ mb: 2, '& > details > summary': { cursor: 'pointer', py: 0.5 } }}>
-        <details data-testid="station-rent-steps">
-          <summary><Typography component="span" fontWeight={600}>租金建檔與辦理順序</Typography></summary>
-          <Stack gap={1} sx={{ pt: 1 }}>
-            <Typography variant="body2">① 核對本案場公司與電號 → ② 建立受款對象（地主） → ③ 建立合約並關聯本案場與地主、上傳租約 → ④ 新增下方租金規則 → ⑤ 開啟地主租金付款預覽，核對期間與金額 → ⑥ 確認申請資料後交接 EF。</Typography>
-            <Typography variant="body2" color="text.secondary">已有主檔可直接選用，不必重建。租金規則與租約附件分開追蹤；固定租金不須上傳虛構電費單，收入比例租金須收齊該期實際單據。</Typography>
-            <Stack direction="row" flexWrap="wrap"><Button href="#/energyLandownerConsole" target="_blank" rel="noreferrer">建立／查看地主</Button><Button href="#/energyContractConsole" target="_blank" rel="noreferrer">建立／查看合約</Button></Stack>
-          </Stack>
-        </details>
-      </Box>
+      {/* 卡 20261209-0450：同一份兩條線判定（與案場列表、建檔首頁相同），取代原本寫死的辦理順序說明。 */}
+      {it && (
+        <Box component="section" aria-label="電費與租金" data-testid="station-lanes" sx={{ mb: 2 }}>
+          <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr 1fr', md: '1fr 1fr 1fr' }, columnGap: 3, rowGap: 1.5 }}>
+            <Box><Typography variant="caption" color="text.secondary">電費</Typography><LaneDetail lane={it.bill} kind="bill" testId="lane-bill" /></Box>
+            <Box><Typography variant="caption" color="text.secondary">租金</Typography><LaneDetail lane={it.rent} kind="rent" testId="lane-rent" /></Box>
+            <Box sx={{ gridColumn: { xs: '1 / -1', md: 'auto' } }}>
+              <Typography variant="caption" color="text.secondary">輪到誰・下一步</Typography>
+              <Typography variant="body2" fontWeight={600} data-testid="site-turn">{turnText(it)}</Typography>
+              {it.onboarding && <Typography variant="body2" sx={{ color: jvTokens.warn, fontWeight: 700 }}>{it.onboarding.text}</Typography>}
+              <Box mt={0.75}><ActionButtons actions={myActions(it, perms)} onAction={(a) => (a.task === 'pendingMatch' ? navigate(billListRoute({ tab: 'pendingMatch' })) : setTask({ item: it, action: a }))} max={3} /></Box>
+            </Box>
+          </Box>
+        </Box>
+      )}
+      {task && <SiteTaskPanel base={base} task={task} onClose={() => setTask(null)} onChanged={() => { readiness.reload(); load(); setRefresh((n) => n + 1); }} />}
 
       {/* 卡 20261118-0427-a S2／S4：電號區、地主分配區（各自抓自己的資料，不擋其他區塊）。 */}
-      {id && <RentPaymentPreview base={base} stationId={Number(id)} />}
-      {id && <RentApplication base={base} stationId={Number(id)} />}
-      {id && <MetersSection orgId={orgId} stationId={Number(id)} onDone={() => { loadBindings(); load(); }} />}
-      {id && <StationRentRules base={base} stationId={Number(id)} />}
-      {id && <AllocationsSection orgId={orgId} stationId={Number(id)} />}
+      {id && <RentPaymentPreview key={`rp-${refresh}`} base={base} stationId={Number(id)} />}
+      {id && <RentApplication key={`ra-${refresh}`} base={base} stationId={Number(id)} />}
+      {id && <MetersSection key={`m-${refresh}`} orgId={orgId} stationId={Number(id)} onDone={() => { loadBindings(); load(); readiness.reload(); }} />}
+      {id && <StationRentRules key={`rr-${refresh}`} base={base} stationId={Number(id)} />}
+      {id && <AllocationsSection key={`al-${refresh}`} orgId={orgId} stationId={Number(id)} />}
       {/* 卡 20261126-0214：使用者裁定畫面放案場層（地主分配區後面）。 */}
-      {id && <EasyFlowDefaultsSection orgId={orgId} stationId={Number(id)} />}
+      {id && <EasyFlowDefaultsSection key={`ef-${refresh}`} orgId={orgId} stationId={Number(id)} />}
 
       {/* 兩條效期軸 */}
       {renderAxis('energy.stations.workflowAxis', data?.workflowAxis ?? [], 'workflow-axis', 'workflow')}

@@ -114,6 +114,68 @@ fn meter_match_key(row: &CoreRow) -> Option<String> {
     (key.len() == 11 && key.chars().all(|c| c.is_ascii_digit())).then_some(key)
 }
 
+/// 卡 20261209-0450（研究 Q6、優先順序 4）：匯入只寫電號表、不補案場主電號，自動流程綁定因此綁不上。
+/// 只在「能唯一對應」時補，而且只補空值：
+/// - 案場主電號是空的（已有主電號，不論是人工設定或先前補的，一律不動）；
+/// - 這一列不是共用電號；
+/// - 案場電號表的有效列恰好一個電號（正規化後）；
+/// - 這個電號沒有出現在別的案場（別人的主電號或電號表）。
+pub async fn fill_main_meter_if_unique(tx: &mut Tx<'_>, ctx: &Ctx, station_id: i64, shared_row: bool, label: &str) -> ApiResult<&'static str> {
+    let org = ctx.org_id();
+    let current: Option<String> = sqlx::query_scalar("SELECT customer_number FROM tbl_energy_station WHERE id = $1 AND organization_id = $2")
+        .bind(station_id)
+        .bind(org)
+        .fetch_one(&mut **tx)
+        .await?;
+    if current.is_some() {
+        return Ok("kept");
+    }
+    if shared_row {
+        return Ok("shared");
+    }
+    let meters: Vec<(String, String)> = sqlx::query_as(
+        "SELECT DISTINCT customer_number_key, customer_number FROM tbl_energy_station_meter
+          WHERE organization_id = $1 AND station_id = $2 AND deleted_at IS NULL AND customer_number_key IS NOT NULL",
+    )
+    .bind(org)
+    .bind(station_id)
+    .fetch_all(&mut **tx)
+    .await?;
+    let keys: std::collections::BTreeSet<&str> = meters.iter().map(|m| m.0.as_str()).collect();
+    let (key, number) = match keys.len() {
+        0 => return Ok("noMeter"),
+        1 => (meters[0].0.clone(), meters[0].1.clone()),
+        _ => return Ok("multiple"),
+    };
+    let elsewhere: i64 = sqlx::query_scalar(
+        "SELECT (SELECT COUNT(*) FROM tbl_energy_station WHERE organization_id = $1 AND id <> $2 AND customer_number_key = $3 AND deleted_at IS NULL)
+              + (SELECT COUNT(*) FROM tbl_energy_station_meter WHERE organization_id = $1 AND station_id <> $2 AND customer_number_key = $3 AND deleted_at IS NULL)",
+    )
+    .bind(org)
+    .bind(station_id)
+    .bind(&key)
+    .fetch_one(&mut **tx)
+    .await?;
+    if elsewhere > 0 {
+        return Ok("shared");
+    }
+    sqlx::query("UPDATE tbl_energy_station SET customer_number = $2 WHERE id = $1 AND organization_id = $3 AND customer_number IS NULL AND deleted_at IS NULL")
+        .bind(station_id)
+        .bind(&number)
+        .bind(org)
+        .execute(&mut **tx)
+        .await?;
+    audit::record(
+        tx,
+        ctx,
+        AuditInput::new("station.core_table_updated", station_id, format!("核心大表匯入補主電號「{number}」（電號表唯一一筆）"))
+            .label(label.to_string())
+            .payload(json!({ "changes": { "customerNumber": { "from": null, "to": number } } })),
+    )
+    .await?;
+    Ok("filled")
+}
+
 fn read_core_rows(bytes: &[u8]) -> ApiResult<Vec<CoreRow>> {
     let cursor = Cursor::new(bytes.to_vec());
     let mut wb = open_workbook_from_rs::<Xlsx<_>, _>(cursor).map_err(|e| err_d(400, "bad_excel", json!({ "message": e.to_string() })))?;
@@ -361,6 +423,8 @@ impl Counts {
 
 #[derive(Default)]
 struct Summary {
+    /// 主電號補值結果：filled／kept（已有，含人工設定）／multiple／shared／noMeter。
+    main_meter: std::collections::BTreeMap<&'static str, i64>,
     stations: Counts,
     landowners: Counts,
     contracts: Counts,
@@ -614,6 +678,8 @@ async fn run_import(
             "update" => summary.stations.updated += 1,
             _ => summary.stations.unchanged += 1,
         }
+        let main_meter = fill_main_meter_if_unique(tx, ctx, station_id, row.station_status == "共用電號，待綁案場", &row.station_name).await?;
+        *summary.main_meter.entry(main_meter).or_default() += 1;
 
         // ── 地主：地主欄＋出租方欄的名字都建成地主 ──
         let mut name_to_id: HashMap<String, i64> = HashMap::new();
@@ -763,7 +829,7 @@ async fn run_import(
         row_results.push(json!({
             "row": row.row_no, "dataId": row.data_id, "station": row.station_name, "skipped": false,
             "pending": pending,
-            "stationAction": station_action, "stationChanges": station_changes,
+            "stationAction": station_action, "stationChanges": station_changes, "mainMeter": main_meter,
             "landowners": landowners_out,
             "contractAction": contract_action, "contractChanges": contract_changes,
         }));
@@ -773,6 +839,7 @@ async fn run_import(
     let plan_hash = format!("{:x}", Sha256::digest(serde_json::to_vec(&file_marker).unwrap()));
     let mut summary_json = json!({
         "stations": summary.stations.json(), "landowners": summary.landowners.json(), "contracts": summary.contracts.json(),
+        "mainMeter": summary.main_meter,
     });
     // 沒選第二個檔（assetFile）時完全不加這個鍵，結果跟沒有 S6 之前一模一樣。
     if let Some(map) = asset_map {

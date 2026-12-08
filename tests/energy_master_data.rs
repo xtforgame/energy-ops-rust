@@ -716,6 +716,34 @@ async fn core_table_import() {
         .unwrap();
     assert!(d008_station.is_none(), "認不出是哪一筆的列不該寫入");
 
+    // 卡 20261209-0450：主電號只補空值、且電號表能唯一對應時才補；既有主電號（含人工設定）不動。
+    let applied_rows = applied["rows"].as_array().unwrap();
+    let mm = |data_id: &str| applied_rows.iter().find(|r| r["dataId"] == data_id).map(|r| r["mainMeter"].clone()).unwrap_or(Value::Null);
+    assert_eq!(mm("D001"), "filled", "{applied}");
+    assert_eq!(mm("D002"), "kept", "既有主電號不覆蓋");
+    assert_ne!(mm("D005"), "filled", "共用電號不補");
+    assert_ne!(mm("D006"), "filled", "共用電號不補");
+    let filled: Vec<(i64, Option<String>, i64, Option<String>)> = sqlx::query_as(
+        "SELECT s.id, s.customer_number, (SELECT COUNT(DISTINCT m.customer_number_key) FROM tbl_energy_station_meter m WHERE m.station_id = s.id AND m.deleted_at IS NULL),
+                (SELECT MIN(m.customer_number) FROM tbl_energy_station_meter m WHERE m.station_id = s.id AND m.deleted_at IS NULL)
+           FROM tbl_energy_station s WHERE s.organization_id = $1 AND s.deleted_at IS NULL AND s.customer_number IS NOT NULL AND s.id <> $2",
+    )
+    .bind(org)
+    .bind(st2)
+    .fetch_all(&app.core.pool)
+    .await
+    .unwrap();
+    assert!(!filled.is_empty());
+    for (id, main, n, only) in &filled {
+        assert_eq!((*n, main.clone()), (1, only.clone()), "案場 {id} 補的主電號要等於電號表唯一一筆");
+    }
+    assert_eq!(applied["summary"]["mainMeter"]["filled"].as_i64().unwrap(), filled.len() as i64, "{applied}");
+    let st2_main: Option<String> = sqlx::query_scalar("SELECT customer_number FROM tbl_energy_station WHERE id = $1").bind(st2).fetch_one(&app.core.pool).await.unwrap();
+    assert_eq!(st2_main.as_deref(), Some("existing-ignore-002"));
+    // 人工改過的主電號：重匯不能被蓋回去。
+    let d001_station = filled[0].0;
+    app.exec_sql(&format!("UPDATE tbl_energy_station SET customer_number = 'MANUAL-0001' WHERE id = {d001_station}")).await;
+
     // 重新預覽一次（資料已經寫入過）：這次大部分列都該是 unchanged；拿新的 planHash 確認寫入也還是 200。
     let mut form = reqwest::multipart::Form::new();
     let bytes2 = fs::read(format!("{fixtures}/core-table-import-fake.xlsx")).unwrap();
@@ -733,6 +761,9 @@ async fn core_table_import() {
     form = form.text("planHash", preview2["planHash"].as_str().unwrap().to_string());
     let (s, _) = TestApp::send(app.req(Some(&owner), Method::POST, &format!("{base}/imports/core-table")).multipart(form)).await;
     assert_eq!(s.as_u16(), 200, "照新預覽的 planHash 確認寫入，資料沒再變過，應該通過");
+    assert!(preview2["rows"].as_array().unwrap().iter().all(|r| r["mainMeter"] != "filled"), "重匯不再補任何主電號：{preview2}");
+    let manual: Option<String> = sqlx::query_scalar("SELECT customer_number FROM tbl_energy_station WHERE id = $1").bind(d001_station).fetch_one(&app.core.pool).await.unwrap();
+    assert_eq!(manual.as_deref(), Some("MANUAL-0001"), "重匯保留人工設定的主電號");
 
     // S6：這次選了第二個檔「資產管理清單」，用 project_code 補 region／capacity_kw。
     let bytes3 = fs::read(format!("{fixtures}/core-table-import-fake.xlsx")).unwrap();

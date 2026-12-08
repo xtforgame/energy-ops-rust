@@ -1256,6 +1256,7 @@ const customChineseTWMessages: TranslationMessages = {
     energyBillConsole: { name: '電費單' },
     energyExecutionConsole: { name: '流程單' },
     energyLandownerConsole: { name: '受款對象' },
+    energyOnboardingConsole: { name: '建檔工作' },
     energyStationConsole: { name: '案場' },
     energyContractConsole: { name: '合約' },
     // 收件台 ＋ 送單紀錄合併（LIFECYCLE.md §7.2）。名字用**動作**不用地點：

@@ -510,3 +510,56 @@ pub async fn update_handler(core: Core, user: CurrentUser, meta: RequestMeta, pa
     view["workflowBindings"] = json!(workflow_bindings);
     Ok(HttpResponse::Ok().json(view))
 }
+
+/// 卡 20261209-0450（驗收 1）：只改電費代號。body：`{ "billCodes": [...], "expectedBillCodes": [...] }`。
+/// 同一交易內：鎖住這份合約（FOR UPDATE）→ 比對目前代號是否仍是畫面讀到的舊值（不同就 409，交易不提交，不留任何寫入或綁定變更）
+/// → 只寫 bill_codes／updated_at → 依代號建工作流綁定（與整包編輯合約相同的副作用）→ 稽核。其他欄位、案場、地主關聯都不碰。
+pub async fn update_bill_codes_handler(core: Core, user: CurrentUser, meta: RequestMeta, path: web::Path<(i64, i64)>, body: web::Json<Value>) -> ApiResult<HttpResponse> {
+    let (org, id) = path.into_inner();
+    let access = core.rbac.authorize_org(&user, org, gates::MASTER_MANAGE).await?;
+    let ctx = Ctx::new(&core, access, &meta);
+    let wanted = uniq(vstr_array(&body, "billCodes").into_iter());
+    check_bill_codes(&wanted)?;
+    let expected = body.get("expectedBillCodes").ok_or_else(|| err(400, "expected_bill_codes_required"))?;
+    let mut expected: Vec<String> = expected.as_array().ok_or_else(|| err(400, "expected_bill_codes_required"))?
+        .iter().filter_map(|v| v.as_str().map(|s| s.trim().to_string())).filter(|s| !s.is_empty()).collect();
+    expected.sort();
+    expected.dedup();
+    let mut tx = core.pool.begin().await?;
+    let current: Option<(Vec<String>, String)> = sqlx::query_as(
+        "SELECT bill_codes, contract_no FROM tbl_energy_contract WHERE id = $1 AND organization_id = $2 AND deleted_at IS NULL FOR UPDATE",
+    )
+    .bind(id)
+    .bind(ctx.org_id())
+    .fetch_optional(&mut *tx)
+    .await?;
+    let (current, contract_no) = current.ok_or_else(|| err(404, "contract_not_found"))?;
+    let mut sorted = current.clone();
+    sorted.sort();
+    sorted.dedup();
+    if sorted != expected {
+        // 別人在畫面讀取之後改過代號：不覆蓋，交易直接丟掉（沒有寫入、沒有綁定）。
+        return Err(err_d(409, "contract_bill_codes_changed", json!({ "current": current })));
+    }
+    sqlx::query("UPDATE tbl_energy_contract SET bill_codes = $2, updated_at = clock_timestamp() WHERE id = $1 AND organization_id = $3 AND deleted_at IS NULL")
+        .bind(id)
+        .bind(&wanted)
+        .bind(ctx.org_id())
+        .execute(&mut *tx)
+        .await?;
+    let workflow_bindings = crate::bindings::bind_by_contract_codes(&mut tx, &ctx, id).await?;
+    audit::record(
+        &mut tx,
+        &ctx,
+        AuditInput::new("contract.updated", id, format!("修改合約「{contract_no}」電費代號"))
+            .label(contract_no.clone())
+            .payload(json!({ "contractNo": contract_no, "billCodes": wanted, "changes": { "billCodes": { "from": current, "to": wanted } } })),
+    )
+    .await?;
+    let row = contract_in_org(&mut tx, ctx.org_id(), id).await?;
+    let views = contract_views(&mut tx, ctx.org_id(), vec![row]).await?;
+    tx.commit().await?;
+    let mut view = views.into_iter().next().unwrap();
+    view["workflowBindings"] = json!(workflow_bindings);
+    Ok(HttpResponse::Ok().json(view))
+}

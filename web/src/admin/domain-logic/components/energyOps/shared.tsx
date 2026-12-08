@@ -136,6 +136,32 @@ export const useCanViewAllExecutions = (): boolean => {
 };
 
 /**
+ * 卡 20261209-0450 驗收 2：能不能讀能源資料（案場、兩條線）。後端讀取閘是 FLOW_VIEW（flow:view／flow:view-all，或 rbac 管理）。
+ * 回 null 表示權限還沒載入。只有主檔維護權、沒有這些的人，建檔首頁改給說明，不打會 403 的 API。
+ */
+export function canViewEnergy(permissions: string[] | null | undefined): boolean | null {
+  if (!permissions) return null;
+  return permissions.includes('*') || permissions.includes('energy:flow:view') || permissions.includes('energy:flow:view-all')
+    || permissions.includes('platform:rbac:manage');
+}
+export const useCanViewEnergy = (): boolean | null => {
+  const { permissions } = usePermissions<string[]>();
+  return canViewEnergy(permissions);
+};
+
+/**
+ * 卡 20261209-0450：能不能寫主檔（案場、地主、合約、規則、EF 預設）。只用來決定按鈕要不要畫，後端仍是真相。
+ * 未載入時回 false（保守）：寧可晚一點出現按鈕，也不要讓沒權限的人按了才吃 403。
+ */
+export const useCanManageMasters = (): boolean => {
+  const { permissions } = usePermissions<string[]>();
+  if (!permissions) return false;
+  return permissions.includes('*')
+    || permissions.includes('energy:master:manage')
+    || permissions.includes('platform:rbac:manage');
+};
+
+/**
  * 四頁共用的外框：處理「沒選組織 / 沒權限 / 載入中」三種狀態。
  *
  * 前端 gating 只是 UX —— **後端 BFF 才是真相**。
