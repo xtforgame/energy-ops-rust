@@ -64,7 +64,7 @@ function ValueText({ row }: { row: TierRow }) {
 export function FieldList({ rows, testId }: { rows: TierRow[]; testId?: string }) {
   if (!rows.length) return null;
   return (
-    <Box component="dl" data-testid={testId} sx={{ m: 0, display: 'grid', gridTemplateColumns: { xs: '1fr', md: '1fr 1fr' }, columnGap: 4, rowGap: 1.25 }}>
+    <Box component="dl" data-testid={testId} sx={{ m: 0, display: 'grid', gridTemplateColumns: { xs: '1fr', md: '1fr 1fr' }, columnGap: 4, rowGap: { xs: 1, md: 1.25 } }}>
       {rows.map((row) => (
         <Box key={row.key} data-field={row.key} data-state={row.state} sx={{ gridColumn: row.wide ? '1 / -1' : undefined, minWidth: 0 }}>
           <Typography component="dt" variant="caption" color="text.secondary" sx={{ display: 'block' }}>

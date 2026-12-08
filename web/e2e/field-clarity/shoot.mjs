@@ -132,6 +132,7 @@ const SCENARIOS = [
   { key: 'electricity-complete', cred: ADMIN, open: (p) => openBill(p, 4), note: '電費單 #4（付款，案場已設公司名稱／代碼預設），可審核' },
   { key: 'electricity-missing', cred: ADMIN, open: (p) => openBill(p, 3), note: '電費單 #3（付款，缺公司名稱、公司代碼），可審核' },
   { key: 'electricity-readonly', cred: VIEWER, open: (p) => openBill(p, 4), note: '電費單 #4，以唯讀角色 viewer 開啟' },
+  { key: 'electricity-invoice', cred: ADMIN, open: (p) => openBill(p, 2), note: '電費單 #2（開立發票型別；該單目前流程階段不可編修）' },
   { key: 'rent-complete', cred: ADMIN, open: (p) => openRent(p, 8), note: '案場 8，2026Q4 固定租金 25,200，已有承辦草稿' },
   { key: 'rent-missing', cred: ADMIN, open: (p) => openRent(p, 7), note: '案場 7，2026Q4 固定租金 25,200，缺公司代碼與付款日' },
   { key: 'rent-readonly', cred: VIEWER, open: (p) => openRent(p, 7), note: '案場 7，以唯讀角色 viewer 開啟' },
@@ -193,8 +194,110 @@ async function legacy() {
   console.log('station 8 draft', it.application.state, 'rev', it.application.draftRevision, JSON.stringify(it.application.fields), 'missing', JSON.stringify(it.application.missingFields));
 }
 
+const setValue = (page, selector, value) => page.evaluate((selector, value) => {
+  const el = document.querySelector(selector);
+  if (!el) throw Error('no element ' + selector);
+  const proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+  Object.getOwnPropertyDescriptor(proto, 'value').set.call(el, value);
+  el.dispatchEvent(new Event('input', { bubbles: true }));
+}, selector, value);
+const clickText = async (page, text) => { const el = await page.waitForSelector(`[role=dialog] ::-p-text(${text})`, { timeout: 15000 }); await el.click(); };
+const domSources = (page) => page.evaluate(() => Object.fromEntries([...document.querySelectorAll('[data-testid=rent-application-fields] [data-field]')].map((el) => [el.getAttribute('data-field'), { text: el.querySelector('dd')?.textContent ?? '', source: el.querySelector('[data-source]')?.textContent ?? null, state: el.getAttribute('data-state') }])));
+
+// 鍵盤：從對話框開頭按 Tab 到第一個「填寫」，Enter 後焦點應落在該欄輸入框。
+async function keyboard(outDir) {
+  await fs.mkdir(outDir, { recursive: true });
+  const names = await maskNames(await session(ADMIN));
+  const browser = await puppeteer.launch({ headless: true });
+  const out = [];
+  try {
+    for (const vp of VIEWPORTS) for (const sc of [{ key: 'electricity-missing', open: (p) => openBill(p, 3) }, { key: 'rent-missing', open: (p) => openRent(p, 7) }]) {
+      const ctx = await browser.createBrowserContext(); const page = await ctx.newPage(); await page.setViewport(vp);
+      try {
+        await login(page, ADMIN); await sc.open(page);
+        await page.evaluate(() => { const d = [...document.querySelectorAll('[role=dialog]')].pop(); d.setAttribute('tabindex', '-1'); d.focus(); });
+        let tabs = 0;
+        for (; tabs < 80; tabs++) { await page.keyboard.press('Tab'); if (await page.evaluate(() => document.activeElement?.textContent?.trim() === '填寫')) break; }
+        const pendingKey = await page.evaluate(() => document.activeElement?.closest('[data-pending]')?.getAttribute('data-pending'));
+        await page.keyboard.press('Enter'); await new Promise((r) => setTimeout(r, 400));
+        const focused = await page.evaluate(() => ({ id: document.activeElement?.id, tag: document.activeElement?.tagName }));
+        await mask(page, names);
+        await page.screenshot({ path: path.join(outDir, `鍵盤-${sc.key}-${vp.key}.png`) });
+        const r = { scenario: sc.key, viewport: vp.key, tabsToFirstFill: tabs + 1, pendingKey, focusedAfterEnter: focused, ok: !!pendingKey && focused.id?.endsWith(`-field-${pendingKey}`) };
+        out.push(r); console.log(r.ok ? 'OK' : 'FAIL', JSON.stringify(r));
+      } catch (e) { out.push({ scenario: sc.key, viewport: vp.key, failed: String(e) }); console.log('FAIL', sc.key, vp.key, String(e)); } finally { await ctx.close(); }
+    }
+  } finally { await browser.close(); }
+  await fs.writeFile(path.join(outDir, '鍵盤-results.json'), JSON.stringify(out, null, 2));
+}
+
+// 租金草稿：存檔後重開、再次修改、清空、舊版既有草稿（案場 6 新流程；案場 8 是修前舊畫面存的草稿）。
+async function draftflow(outDir) {
+  await fs.mkdir(outDir, { recursive: true });
+  const api = await session(ADMIN);
+  const names = await maskNames(api);
+  const snap = async (sid) => { const it = (await api('GET', `${E}/stations/${sid}/rent-payment?periodStart=${PERIOD}`)).data.items[0]; return { state: it.application.state, draftRevision: it.application.draftRevision, missing: it.application.missingFields, fields: it.application.fields, fieldSources: it.application.fieldSources }; };
+  const tasksBefore = (await api('GET', `${E}/ef-tasks`)).data.items?.length ?? null;
+  const browser = await puppeteer.launch({ headless: true });
+  const steps = [];
+  try {
+    const page = await browser.newPage(); await page.setViewport({ width: 1440, height: 900 });
+    await login(page, ADMIN);
+    const save = async () => { await Promise.all([page.waitForResponse((r) => r.url().includes('/rent-payment/application') && r.request().method() === 'POST'), clickText(page, '儲存租金申請草稿')]); await new Promise((r) => setTimeout(r, 500)); };
+    const shot = async (name) => { await mask(page, names); await page.screenshot({ path: path.join(outDir, `草稿-${name}.png`), fullPage: false }); };
+    const reopen = async (sid) => { await clickText(page, '關閉'); await new Promise((r) => setTimeout(r, 300)); await openRent(page, sid); await new Promise((r) => setTimeout(r, 300)); };
+    const step = async (name, sid) => { const s = { step: name, ui: await domSources(page), api: await snap(sid) }; steps.push(s); console.log(name, 'rev', s.api.draftRevision, 'missing', JSON.stringify(s.api.missing), 'ui', JSON.stringify(Object.fromEntries(Object.entries(s.ui).map(([k, v]) => [k, v.source])))); await shot(name); };
+
+    await openRent(page, 6);
+    await step('0-開啟（缺公司名稱與付款日）', 6);
+    await clickText(page, '修改本期申請');
+    await setValue(page, '#rent-field-companyName', '合成付款公司');
+    await setValue(page, '#rent-field-paymentDate', '2027-01-15');
+    await save();
+    await step('1-第一次存檔後', 6);
+    await reopen(6);
+    await step('2-關閉後重開', 6);
+    await clickText(page, '修改本期申請');
+    await setValue(page, '#rent-field-companyCode', '009');
+    await save();
+    await step('3-再次修改公司代碼', 6);
+    await clickText(page, '修改本期申請');
+    await setValue(page, '#rent-field-companyCode', '');
+    await save();
+    await reopen(6);
+    await step('4-清空公司代碼後重開（回到案場預設）', 6);
+    await reopen(8);
+    await step('5-修前舊畫面存的既有草稿', 8);
+  } finally { await browser.close(); }
+  const tasksAfter = (await api('GET', `${E}/ef-tasks`)).data.items?.length ?? null;
+  await fs.writeFile(path.join(outDir, '草稿-results.json'), JSON.stringify({ tasksBefore, tasksAfter, steps }, null, 2));
+  console.log('EF tasks before/after', tasksBefore, tasksAfter);
+}
+
+// 舊版既有草稿（案場 8，修前舊畫面把全部欄位存進草稿）：值照常讀出；與預設相同的欄位標預設來源。
+async function legacycheck(outDir) {
+  await fs.mkdir(outDir, { recursive: true });
+  const api = await session(ADMIN);
+  const names = await maskNames(api);
+  const browser = await puppeteer.launch({ headless: true });
+  try {
+    const page = await browser.newPage(); await page.setViewport({ width: 1440, height: 900 });
+    await login(page, ADMIN); await openRent(page, 8); await new Promise((r) => setTimeout(r, 300));
+    const ui = await domSources(page);
+    const it = (await api('GET', `${E}/stations/8/rent-payment?periodStart=${PERIOD}`)).data.items[0];
+    const out = { ui, api: { state: it.application.state, draftRevision: it.application.draftRevision, missing: it.application.missingFields, fields: it.application.fields, fieldSources: it.application.fieldSources } };
+    console.log('legacy', JSON.stringify(Object.fromEntries(Object.entries(ui).map(([k, v]) => [k, v.source]))));
+    await mask(page, names);
+    await page.screenshot({ path: path.join(outDir, '草稿-5-修前舊畫面存的既有草稿.png') });
+    await fs.writeFile(path.join(outDir, '草稿-legacy-results.json'), JSON.stringify(out, null, 2));
+  } finally { await browser.close(); }
+}
+
 const [cmd, a, b] = process.argv.slice(2);
+if (cmd === 'legacycheck') { await legacycheck(a); process.exit(0); }
 if (cmd === 'setup') await setup();
 else if (cmd === 'legacy') await legacy();
 else if (cmd === 'shoot') await shoot(a, b);
-else { console.error('usage: setup | legacy | shoot <outDir> <tag>'); process.exit(2); }
+else if (cmd === 'keyboard') await keyboard(a);
+else if (cmd === 'draftflow') await draftflow(a);
+else { console.error('usage: setup | legacy | shoot <outDir> <tag> | keyboard <outDir> | draftflow <outDir>'); process.exit(2); }

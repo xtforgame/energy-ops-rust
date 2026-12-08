@@ -36,6 +36,8 @@ use std::str::FromStr;
 pub fn apply_saved_values(result:&mut Value,saved:&Value) {
  if let Some(fields)=result["fields"].as_array_mut(){for f in fields{
   if let Some(value)=saved["values"].get(f["key"].as_str().unwrap_or("")).filter(|v|v.as_str().is_some_and(|s|!s.trim().is_empty())){
+   // 改版前的畫面存草稿會連帶入值一起存；值與帶入值相同時保留原來源，不誤標為承辦填寫（2026-12-08 欄位分級）。
+   if f["value"].as_str().map(str::trim)==value.as_str().map(str::trim) {continue;}
    f["value"]=value.clone();f["status"]=json!("available");f["source"]=json!("承辦人填寫（申請草稿）");
   }
  }}
@@ -44,6 +46,7 @@ pub fn apply_saved_values(result:&mut Value,saved:&Value) {
 #[cfg(test)]mod known_field_tests {
  use super::*;
  #[test]fn blank_draft_does_not_erase_master_values(){let mut r=json!({"fields":[{"key":"companyCode","value":"002"},{"key":"summary","value":"自動摘要"}]});apply_saved_values(&mut r,&json!({"values":{"companyCode":" ","summary":"手動摘要"}}));assert_eq!(r["fields"][0]["value"],"002");assert_eq!(r["fields"][1]["value"],"手動摘要");}
+ #[test]fn saved_value_equal_to_known_value_keeps_its_source(){let mut r=json!({"fields":[{"key":"applicant","value":"JVSS02","source":"已確認的 EF 表單承辦帳號與部門；案場設定優先"},{"key":"summary","value":"自動摘要","source":"依案場名稱與申請類型產生摘要"}]});apply_saved_values(&mut r,&json!({"values":{"applicant":" JVSS02 ","summary":"手動摘要"}}));assert_eq!(r["fields"][0]["source"],"已確認的 EF 表單承辦帳號與部門；案場設定優先");assert_eq!(r["fields"][1]["source"],"承辦人填寫（申請草稿）");assert_eq!(r["fields"][1]["value"],"手動摘要");}
  #[test]fn unmatched_bill_keeps_printed_seller(){let b=json!({"docType":"retailerSale","ocrRaw":{"record":{"fields":{"sellerName":{"value":"京承能源股份有限公司","status":"extracted"}}}}});let r=build_application(&b,&Value::Null,&json!([]));assert_eq!(r["fields"].as_array().unwrap().iter().find(|f|f["key"]=="companyName").unwrap()["value"],"京承能源股份有限公司");}
 }
 

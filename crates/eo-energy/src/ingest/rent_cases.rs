@@ -43,9 +43,17 @@ fn apply(item:&mut Value,data:&Value,can_review:bool){
  let filled=|v:&&Value|v.as_str().is_some_and(|s|!s.trim().is_empty());
  for &key in FIELDS {
   let generated=if key=="voucherStatus" {Some(&voucher)}else{item.get(key)};
-  let found=[("draft",saved["fields"].get(key)),("stationDefault",data["easyflowDefaults"].get(key)),("system",generated)].into_iter()
-   .find_map(|(kind,v)|v.filter(filled).map(|v|(kind,v.clone())));
-  let (kind,value)=match found {Some((k,v))=>(json!(k),v),None=>match eo_domain::easyflow::confirmed_actor_default("rent",key){Some(s)=>(json!("confirmedActor"),json!(s)),None=>(Value::Null,Value::Null)}};
+  let fallback=[("stationDefault",data["easyflowDefaults"].get(key)),("system",generated)].into_iter()
+   .find_map(|(kind,v)|v.filter(filled).map(|v|(kind,v.clone())))
+   .or_else(||eo_domain::easyflow::confirmed_actor_default("rent",key).map(|s|("confirmedActor",json!(s))));
+  let draft=saved["fields"].get(key).filter(filled).cloned();
+  let (kind,value)=match (draft,fallback) {
+   // 改版前的畫面存草稿會連預設值一起存；與預設相同的值仍標預設來源，只有真的不同才算本期修改。
+   (Some(d),Some((k,f))) if d.as_str().map(str::trim)==f.as_str().map(str::trim)=>(json!(k),d),
+   (Some(d),_)=>(json!("draft"),d),
+   (None,Some((k,f)))=>(json!(k),f),
+   (None,None)=>(Value::Null,Value::Null),
+  };
   fields.insert(key.into(),value);sources.insert(key.into(),kind);
  }
  let missing:Vec<_>=FIELDS.iter().filter(|k|!fields[**k].as_str().is_some_and(|v|!v.trim().is_empty())).copied().collect();
@@ -209,6 +217,9 @@ pub async fn save(core:web::Data<CoreRef>,user:CurrentUser,meta:RequestMeta,path
   apply(&mut item,&json!({"rentApplications":[{"ruleId":1,"periodStart":"a","periodEnd":"b","fields":legacy,"draftRevision":2}]}),true);
   assert_eq!(item["application"]["missingFields"],json!([]));assert_eq!(item["application"]["draftRevision"],2);
   assert_eq!(item["application"]["fields"]["paymentDate"],"2027-01-15");assert_eq!(item["application"]["fieldSources"]["companyCode"],"draft");
+  // 與預設相同的值不誤標為本期修改：摘要等於系統產生值、申請人等於已確認承辦帳號。
+  assert_eq!(item["application"]["fieldSources"]["summary"],"system");assert_eq!(item["application"]["fieldSources"]["applicant"],"confirmedActor");
+  assert_eq!(item["application"]["fieldSources"]["paymentDate"],"draft");
  }
  #[test]fn same_period_different_rules_stay_separate(){assert!(!same_cycle(&json!({"ruleId":1,"periodStart":"x","periodEnd":"y"}),&json!({"ruleId":2,"periodStart":"x","periodEnd":"y"})));}
  #[test]fn confirmation_requires_amount_and_sources_but_not_ef_fields(){assert!(confirmable(&json!({"grossRent":"0","issues":[],"sourceBlockers":[]})));assert!(!confirmable(&json!({"grossRent":null})));assert!(!confirmable(&json!({"grossRent":"100","inputMethod":"autoBills","status":"pending"})));assert!(!confirmable(&json!({"grossRent":"1","sourceBlockers":["missing"]})));}

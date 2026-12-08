@@ -1064,7 +1064,7 @@ const BillDetailBody: React.FC<BillDetailBodyProps> = ({ billId, onBack, queue }
         </CardContent>
       </Card>
       </>}
-      {bill && !denied && <Box sx={{ mb: 2 }}><EasyFlowApplication key={`${orgId}-${billId}`} base={base} billId={billId} autoOpen={openApprovedPreview} stationId={bill.stationId} /><RentPaymentPreview key={`rent-${orgId}-${billId}`} base={base} billId={billId} /></Box>}
+      {bill && !denied && <Box sx={{ mb: 2, display: 'flex', flexWrap: 'wrap', gap: 1, '& > .MuiButton-root': { ml: 0 } }}><EasyFlowApplication key={`${orgId}-${billId}`} base={base} billId={billId} autoOpen={openApprovedPreview} stationId={bill.stationId} /><RentPaymentPreview key={`rent-${orgId}-${billId}`} base={base} billId={billId} /></Box>}
       {/* 這一頁綁在哪一條流程上 —— 看不見，但驗收指名得到。
           多流程之後這裡是會出錯的地方（`TASKS.md #76`），而錯了的畫面
           看起來完全正常：只是動作變少了。 */}
