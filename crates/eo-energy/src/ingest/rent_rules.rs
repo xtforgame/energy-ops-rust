@@ -18,6 +18,16 @@ fn unique_document_sources(rows:Vec<Value>)->Vec<Value>{
 
 #[cfg(test)] mod duplicate_source_tests {
  use super::*;
+ #[test] fn finance_summary_names_uncovered_dates_and_missing_transfer(){
+  let rule=json!({"transfer":true,"validFrom":"2026-01-01","rounding":"total","taxPercent":"5","leaseEvidence":{"attachmentIds":[1]}});
+  let mut item=json!({"periodStart":"2026-01-01","periodEnd":"2026-06-30","grossRent":null,"sourceContributions":[{"source":"taipower","start":"2026-02-01","end":"2026-03-31","income":"100","sourceContributionRaw":"8"}]});
+  finance_summary(&mut item,&rule);
+  let text=item["financeSummary"]["missing"].to_string();
+  assert!(text.contains("台電 2026-01-01～2026-01-31"));
+  assert!(text.contains("台電 2026-04-01～2026-06-30"));
+  assert!(text.contains("轉供 2026-01-01～2026-06-30"));
+  assert!(item["grossRent"].is_null());
+ }
  #[test] fn identical_document_page_counts_once_but_changed_values_and_pages_stay() {
   let first=json!({"id":1,"attachmentId":10,"sourceHash":"same","page":2,"docType":"retailerSale","start":"2026-10-01","end":"2026-10-31","electricityFeeTotal":"149069","purchaseEnergyFee":"141970","kwh":"28394"});
   let mut duplicate=first.clone();duplicate["id"]=json!(2);duplicate["attachmentId"]=json!(20);
@@ -97,6 +107,51 @@ fn candidate_cycles(rule:&Value,dates:impl IntoIterator<Item=chrono::NaiveDate>,
  }}cycles
 }
 
+/// Financial summary of actual sources, independent of whether a complete cycle
+/// can be paid. Never promotes a partial contribution into grossRent.
+fn finance_summary(item:&mut Value,rule:&Value){
+ use chrono::{NaiveDate,Days};
+ let amounts:Vec<Value>=item["sourceContributions"].as_array().into_iter().flatten().filter(|c|{
+  let v=&c["income"];let s=v.as_str().map(str::to_owned).unwrap_or_else(||v.to_string());
+  s.parse::<rust_decimal::Decimal>().is_ok()
+ }).cloned().collect();
+ if !amounts.is_empty(){
+  for target in ["issues","requirements","missingInputs"] {
+   if let Some(a)=item[target].as_array_mut(){a.retain(|v|!v.as_str().is_some_and(|s|s.contains("incomeAmount")));}
+   if let Some(a)=item["assessment"][target].as_array_mut(){a.retain(|v|!v.as_str().is_some_and(|s|s.contains("incomeAmount")));}
+  }
+ }
+ let mut missing:Vec<String>=Vec::new();
+ let parse=|v:&Value|v.as_str().and_then(|s|NaiveDate::parse_from_str(s,"%Y-%m-%d").ok());
+ if item["grossRent"].is_null() && rule["rentRequired"]!=false {
+  if let (Some(start),Some(end))=(parse(&item["periodStart"]),parse(&item["periodEnd"])) {
+   if !["fixed","areaRate"].contains(&rule["calculationType"].as_str().unwrap_or("")){
+    for source in if rule["transfer"]==true {vec!["taipower","transfer"]}else{vec!["taipower"]}{
+     let label=if source=="taipower"{"台電"}else{"轉供"};
+     let mut ranges:Vec<_>=amounts.iter().filter(|c|c["source"]==source).filter_map(|c|parse(&c["start"]).zip(parse(&c["end"]))).filter(|(a,b)|a<=b&&*a<=end&&*b>=start).collect();ranges.sort();
+     let mut cursor=start;
+     for(a,b)in ranges {if a<start||b>end{missing.push(format!("{label}單據 {a}～{b} 跨越本次結算期，請確認歸屬；不自行按天分攤。"));}
+      if a>cursor{missing.push(format!("請補 {label} {cursor}～{} 的電費單（以實際帳單涵蓋日期為準）。",a.pred_opt().unwrap()));}
+      if b>=cursor{cursor=b.checked_add_days(Days::new(1)).unwrap_or(end);}
+     }
+     if cursor<=end{missing.push(format!("請補 {label} {cursor}～{end} 的電費單（以實際帳單涵蓋日期為準）。"));}
+    }
+   }
+  }else{
+   missing.push(match rule["cycleMonths"].as_u64(){Some(n)=>format!("每 {n} 個月結算一次；請確認本次結算的起訖日期，才能列出還缺哪些期間的電費單。"),None=>"請確認租金結算週期與起訖日期，才能列出還缺哪些期間的電費單。".into()});
+   if amounts.iter().any(|c|parse(&c["start"]).zip(parse(&c["end"])).is_some_and(|(a,b)|a.format("%Y-%m").to_string()!=b.format("%Y-%m").to_string())){missing.push("已收到跨月帳單；若跨越結算日，請確認收入歸屬，不自行按天分攤。".into());}
+  }
+  if rule["validFrom"].is_null(){missing.push("請確認這份租金規則從哪一期開始適用。".into());}
+  let documented_no_transfer=rule["sourceValues"]["AF"].as_str().is_some_and(|s|["尚未轉供","未轉供"].contains(&s.trim()));
+  if rule["transfer"].is_null()&&!documented_no_transfer&&!["fixed","areaRate"].contains(&rule["calculationType"].as_str().unwrap_or("")){missing.push("請確認本期是否還有轉供電費收入需一起計算。".into());}
+  if rule["rounding"].is_null(){missing.push("請確認租金小數如何取整；已算出的未進位金額會保留。".into());}
+  if rule["taxPercent"].is_null(){missing.push("請確認租金稅額如何處理；未自行加稅或當作免稅。".into());}
+  for v in item["sourceBlockers"].as_array().into_iter().flatten(){if let Some(s)=v.as_str(){if !s.contains("週期錨點")&&!s.contains("incomeAmount")&&!missing.iter().any(|x|x==s){missing.push(s.into());}}}
+ }
+ if rule["rentRequired"]!=false&&!rule["leaseEvidence"]["attachmentIds"].as_array().is_some_and(|a|!a.is_empty()){missing.push("付款申請附件尚未連結合約租金頁；不影響上述金額試算。".into());}
+ item["financeSummary"]=json!({"amounts":amounts,"missing":missing,"complete":!item["grossRent"].is_null()});
+}
+
 fn decorate(item:&mut Value,row:&Value,sid:i64,station:&Value){
  let rule=&row["rule"];
  for key in ["payee","basis","percent","taxPercent","taxMode","rounding","ruleSource","invoiceTiming","paymentDeadline","calculationType","notes","rentRequired"] {
@@ -109,10 +164,26 @@ fn decorate(item:&mut Value,row:&Value,sid:i64,station:&Value){
  if item["issues"].is_null(){item["issues"]=json!([]);}
  item["customerNumber"]=station["customerNumber"].clone();
  item["assessment"]=eo_domain::rent_rules::assess(rule,&json!({}));item["status"]=rule["status"].clone();item["ruleId"]=row["id"].clone();item["ruleVersion"]=row["version"].clone();item["stationId"]=json!(sid);item["stationName"]=station["name"].clone();item["evidenceStatus"]=rule["leaseEvidence"]["status"].clone();item["leaseEvidence"]=rule["leaseEvidence"].clone();
+ finance_summary(item,rule);
 }
 
 #[cfg(test)] mod preview_metadata_tests {
  use super::*;
+ #[test] fn finance_preview_keeps_partial_income_without_claiming_full_payment() {
+  let rule=json!({"percent":"15.09","basis":"untaxed","cycleMonths":6,"status":"pending","sourceValues":{"AF":"尚未轉供"},"leaseEvidence":{"status":"missing"}});
+  for income in ["127848","0"] {
+   let mut item=eo_domain::rent_rules::assess(&rule,&json!({}));
+   item["sourceContributions"]=json!([{"billId":18,"start":"2026-06-09","end":"2026-08-10","income":income,"sourceContributionRaw":if income=="0"{"0"}else{"19292.2632"}}]);
+   decorate(&mut item,&json!({"id":10,"version":1,"rule":rule}),100,&json!({"name":"立法院"}));
+   assert!(!item["issues"].to_string().contains("incomeAmount"));
+   assert!(!item["assessment"]["issues"].to_string().contains("incomeAmount"));
+   assert_eq!(item["financeSummary"]["amounts"][0]["income"],income);
+   assert!(item["financeSummary"]["missing"].to_string().contains("起訖"));
+   assert!(!item["financeSummary"]["missing"].to_string().contains("還有轉供"));
+   assert!(item["grossRent"].is_null());
+   assert_eq!(item["paymentAllowed"],false);
+  }
+ }
  #[test] fn selected_fixed_period_needs_no_electricity_bill(){
   let day=chrono::NaiveDate::from_ymd_opt(2026,11,15).unwrap();
   for kind in ["fixed","areaRate"] {

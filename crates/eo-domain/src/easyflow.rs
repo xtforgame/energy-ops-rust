@@ -3,6 +3,18 @@
 use rust_decimal::Decimal;
 use serde_json::{json, Value};
 
+/// Customer-confirmed EF form accounts (2026-12-03). These are defaults only;
+/// explicit station settings and saved drafts retain precedence. No credentials.
+pub fn confirmed_actor_default(kind:&str,key:&str)->Option<&'static str>{
+ match (kind,key){
+  ("invoice","applicant")=>Some("JVSS01"),
+  ("invoice","department")=>Some("J05000"),
+  ("payment"|"rent","applicant")=>Some("JVSS02"),
+  ("payment"|"rent","department")=>Some("J03102"),
+  _=>None,
+ }
+}
+
 /// Data readiness only; never authorizes external submission or replaces workflow approval.
 pub fn missing_handoff_fields(application: &Value) -> Vec<String> {
     let mut required=vec!["siteName","companyName","counterpartyName","amount","companyCode","applicant","department","applicationDate","summary"];
@@ -132,8 +144,8 @@ pub fn build_application(bill: &Value, station: &Value, attachments: &Value) -> 
         let configured = text(&station["easyflowDefaults"][key]);
         let generated = if key == "summary" && kind != "unconfirmed" {
             text(&station["name"]).map(|name| format!("{name}{}", if kind == "invoice" { "發電收入" } else { "電費付款" }))
-        } else { None };
-        let source = if configured.is_none() && generated.is_some() { "依案場名稱與申請類型產生摘要".into() }
+        } else { confirmed_actor_default(kind,key).map(str::to_owned) };
+        let source = if configured.is_none() && generated.is_some() { if key=="summary" {"依案場名稱與申請類型產生摘要".into()} else {"已確認的 EF 表單承辦帳號與部門；案場設定優先".into()} }
             else { format!("station.data.easyflowDefaults.{key}（未設定則待確認）") };
         field(&mut fields,key,label,configured.or(generated),&source);
     }

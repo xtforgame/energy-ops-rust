@@ -2,6 +2,18 @@ use eo_domain::easyflow::{build_application, application_csv};
 use serde_json::{json, Value};
 
 #[test]
+fn confirmed_ef_actors_fill_new_drafts_without_overwriting_station_settings() {
+    let bill=json!({"docType":"renewableSurplus"});
+    let app=build_application(&bill,&json!({}),&json!([]));
+    assert_eq!(value(&app,"applicant"),"JVSS01");
+    assert_eq!(value(&app,"department"),"J05000");
+    assert!(value(&app,"expectedReceiptDate").is_null());
+    let app=build_application(&bill,&json!({"easyflowDefaults":{"applicant":"CUSTOM","department":"OTHER"}}),&json!([]));
+    assert_eq!(value(&app,"applicant"),"CUSTOM");
+    assert_eq!(value(&app,"department"),"OTHER");
+}
+
+#[test]
 fn canonical_amounts_fill_absent_details_but_never_replace_explicit_corrections() {
     let bill=json!({"docType":"renewableSurplus","detailFields":{"businessTax":null},"ocrRaw":{"record":{"fields":{
         "purchaseEnergyFee":{"value":5220,"status":"extracted"},

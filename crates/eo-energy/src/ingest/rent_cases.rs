@@ -5,8 +5,21 @@ use crate::{gates, common::{err, err_d, Ctx, RequestMeta}, audit::{self, AuditIn
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 const FIELDS: &[&str] = &["companyCode","companyName","applicant","department","applicationDate","summary","paymentMethod","paymentDate","contractOption","voucherStatus"];
+
+#[cfg(test)] mod actor_default_tests {
+ use super::*;
+ #[test] fn rental_uses_confirmed_operator_and_preserves_saved_override(){
+  let mut item=json!({"ruleId":1,"periodStart":"2026-01-01","periodEnd":"2026-06-30"});
+  apply(&mut item,&json!({}),true);
+  assert_eq!(item["application"]["fields"]["applicant"],"JVSS02");
+  assert_eq!(item["application"]["fields"]["department"],"J03102");
+  assert!(item["application"]["fields"]["paymentDate"].is_null());
+  apply(&mut item,&json!({"easyflowDefaults":{"applicant":"CUSTOM"}}),true);
+  assert_eq!(item["application"]["fields"]["applicant"],"CUSTOM");
+ }
+}
 fn same_cycle(a:&Value,b:&Value)->bool { ["ruleId","periodStart","periodEnd"].iter().all(|k|a[k]==b[k]) }
-fn revision(item:&Value,defaults:&Value)->String {let mut source=item.clone();if let Some(o)=source.as_object_mut(){o.remove("voucherAttachments");}format!("{:x}",Sha256::digest(serde_json::to_vec(&json!(["rental-form.v2",source,defaults])).unwrap()))}
+fn revision(item:&Value,defaults:&Value)->String {let mut source=item.clone();if let Some(o)=source.as_object_mut(){o.remove("voucherAttachments");o.remove("financeSummary");}format!("{:x}",Sha256::digest(serde_json::to_vec(&json!(["rental-form.v2",source,defaults])).unwrap()))}
 fn voucher_revision(v:&Value)->String {format!("{:x}",Sha256::digest(serde_json::to_vec(v).unwrap()))}
 async fn attach_vouchers(ctx:&Ctx,item:&mut Value,data:&Value)->ApiResult<()> {
  let ids:Vec<i64>=data["rentApplications"].as_array().and_then(|a|a.iter().find(|d|same_cycle(item,d))).and_then(|d|d["voucherAttachmentIds"].as_array()).map(|a|a.iter().filter_map(Value::as_i64).collect()).unwrap_or_default();
@@ -27,7 +40,8 @@ fn apply(item:&mut Value,data:&Value,can_review:bool){
  for &key in FIELDS {
   let generated=if key=="voucherStatus" {Some(&voucher)}else{item.get(key)};
   let value=[saved["fields"].get(key),data["easyflowDefaults"].get(key),generated].into_iter().flatten()
-   .find(|v|v.as_str().is_some_and(|s|!s.trim().is_empty())).cloned().unwrap_or(Value::Null);
+   .find(|v|v.as_str().is_some_and(|s|!s.trim().is_empty())).cloned()
+   .or_else(||eo_domain::easyflow::confirmed_actor_default("rent",key).map(|s|json!(s))).unwrap_or(Value::Null);
   fields.insert(key.into(),value);
  }
  let missing:Vec<_>=FIELDS.iter().filter(|k|!fields[**k].as_str().is_some_and(|v|!v.trim().is_empty())).copied().collect();
@@ -129,7 +143,7 @@ pub async fn save(core:web::Data<CoreRef>,user:CurrentUser,meta:RequestMeta,path
   assert_eq!(f["voucherStatus"],"無，發票後補");
   assert_eq!(f["companyCode"],"002");
   assert_eq!(f["summary"],"承辦已修訂摘要");
-  assert!(f["applicant"].is_null());
+  assert_eq!(f["applicant"],"JVSS02");
  }
  #[test]fn source_change_invalidates_confirmation_without_losing_fields(){let original=json!({"ruleId":1,"periodStart":"2026-01-01","periodEnd":"2026-12-31","grossRent":"100"});let mut i=original.clone();apply(&mut i,&json!({}),true);let data=json!({"rentApplications":[{"ruleId":1,"periodStart":"2026-01-01","periodEnd":"2026-12-31","sourceRevision":i["application"]["sourceRevision"],"draftRevision":1,"state":"dataConfirmed","fields":{"applicant":"王"}}]});let mut current=original.clone();apply(&mut current,&data,true);assert_eq!(current["application"]["state"],"dataConfirmed");let mut changed=original;changed["grossRent"]=json!("101");apply(&mut changed,&data,true);assert_eq!(changed["application"]["state"],"stale");assert_eq!(changed["application"]["fields"]["applicant"],"王");assert_eq!(changed["paymentAllowed"],false);}
  #[test]fn removed_voucher_invalidates_confirmation(){
