@@ -9,7 +9,7 @@ Copy-Item -LiteralPath $Binary -Destination (Join-Path $target 'energy-ops')
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Dockerfile'),(Join-Path $PSScriptRoot 'Update-Windows.ps1') -Destination $target
 Copy-Item -LiteralPath (Join-Path $repo 'web\dist') -Destination (Join-Path $target 'web') -Recurse
 $worker=Join-Path $target 'ef-worker';New-Item -ItemType Directory -Path $worker|Out-Null
-$names=@('task-worker.mjs','session.mjs','unified-demo.mjs','csv-fields.mjs','form-completion.mjs','ef-live-completion.mjs','rental-csv.generated.mjs','rent-calculation-document.mjs','Start-Worker.ps1','Start-Worker.cmd','Recover-Worker.ps1','Start-EF.ps1','Start-EF.cmd','Install-Worker.ps1')
+$names=@('worker-lock.mjs','Install-EF-Autostart.ps1','Run-EF-Background.ps1','task-worker.mjs','session.mjs','unified-demo.mjs','csv-fields.mjs','form-completion.mjs','ef-live-completion.mjs','rental-csv.generated.mjs','rent-calculation-document.mjs','Start-Worker.ps1','Start-Worker.cmd','Recover-Worker.ps1','Start-EF.ps1','Start-EF.cmd','Install-Worker.ps1')
 foreach($name in $names){Copy-Item -LiteralPath (Join-Path $repo ('scripts\ef-automation\'+$name)) -Destination (Join-Path $worker $name)}
 $intake=Join-Path $target 'mail-intake';New-Item -ItemType Directory -Path $intake|Out-Null
 foreach($name in @('ingest-folder.mjs','form-fields.generated.mjs')){Copy-Item -LiteralPath (Join-Path $repo ('scripts\mail-intake\'+$name)) -Destination (Join-Path $intake $name)}

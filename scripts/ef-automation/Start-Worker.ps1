@@ -25,7 +25,11 @@ try{
    [Environment]::SetEnvironmentVariable($key,$value,'Process')
   }
  }
- & $node (Join-Path $PSScriptRoot 'task-worker.mjs')
+ # Windows PowerShell 5.1 converts redirected native stderr into ErrorRecord.
+ # The worker logs recoverable connection errors there; only its exit code is fatal.
+ $nativePreference=$ErrorActionPreference
+ try{$ErrorActionPreference='Continue'; & $node (Join-Path $PSScriptRoot 'task-worker.mjs')}
+ finally{$ErrorActionPreference=$nativePreference}
  if($LASTEXITCODE -ne 0){throw "EF worker stopped: $LASTEXITCODE"}
 }finally{
  foreach($key in $old.Keys){[Environment]::SetEnvironmentVariable($key,$old[$key],'Process')}

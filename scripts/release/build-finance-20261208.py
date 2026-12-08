@@ -25,9 +25,14 @@ shutil.copytree(repo / 'web/dist', dest / 'web')
 p = dest / 'Update-Windows.ps1'
 s = p.read_text(encoding='utf-8-sig')
 assert "$new='local/energy-ops:20261207-archive-r2'" in s
-s = s.replace("$new='local/energy-ops:20261207-archive-r2'", "$new='local/energy-ops:20261208-finance-r2'")
+s = s.replace("$new='local/energy-ops:20261207-archive-r2'", "$new='local/energy-ops:20261208-finance-r3'")
 assert '20261207-archive-r2)' in s
-s = s.replace('20261207-archive-r2)', '20261207-archive-r2|20261208-finance-r1|20261208-finance-r2)')
+s = s.replace('20261207-archive-r2)', '20261207-archive-r2|20261208-finance-r1|20261208-finance-r2|20261208-finance-r3)')
+gate = "Write-Warning 'Business data fingerprint differs. Keep writes paused; compare backup/business-before.txt and reports/business-after.txt.'"
+assert gate in s
+s = s.replace(gate, "throw 'BUSINESS DATA DIFFERENCE: keep writes paused. Compare backup/business-before.txt and reports/business-after.txt. EF background startup was not performed.'")
+s = s.replace('Open existing Start-EF.ps1 and choose 3 to poll approved tasks.', 'Continue with Update-All to install automatic EF background startup.')
+s = s.replace('Open existing Start-EF.ps1 and choose 3.', 'Finance preview confirmation queues automatic EF filling after Update-All.')
 p.write_text(s, encoding='utf-8-sig')
 # Replace every worker runtime module, retaining the installed customer's config/state/credentials.
 worker=dest / 'ef-worker'
@@ -41,11 +46,12 @@ s=s.replace("Write-Host 'ALL UPDATED.", "& (Join-Path $EfDirectory 'Install-EF-A
 s=s.replace('use the SAME intake and EF entries.', 'EF now runs in background after Windows login. Confirm the preview in the platform.')
 p.write_text(s,encoding='utf-8-sig')
 shutil.copyfile(repo / 'docs/finance-delivery-20261208.md', dest / 'START-HERE.md')
+shutil.copyfile(repo / 'docs/finance-verification-20261208.md', dest / 'VERIFICATION.md')
 commit = subprocess.check_output(['git', '-C', str(repo), 'rev-parse', 'HEAD'], text=True).strip()
 (dest / 'version.json').write_text(json.dumps({
-    'release': '20261208-R2-finance', 'sourceCommit': commit,
+    'release': '20261208-R3-finance', 'sourceCommit': commit,
     'baseImage': 'local/energy-ops:20261202-r3-csv',
-    'image': 'local/energy-ops:20261208-finance-r2',
+    'image': 'local/energy-ops:20261208-finance-r3',
     'includes': ['20261207-R2 platform archive', 'existing EF and intake workers', 'platform autostart', 'EF autostart with preserved credentials and deduplication', 'finance inbox, review, preview confirmation and live EF status', 'rental voucher filename selection', 'finance preview and confirmed actors'],
     'customerDeployed': False, 'efSaved': False, 'efSubmitted': False,
 }, ensure_ascii=False, indent=2), encoding='utf-8-sig')

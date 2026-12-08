@@ -1,6 +1,6 @@
-# 12/08 R2：財務待辦到 EF 自動填表整合更新
+# 12/08 R3：財務待辦到 EF 自動填表整合更新
 
-本包取代 12/08 R1，包含 12/07 R2 公槽歸檔、平台啟動、匯入與 EF 工具；使用者不用下載 CSV 或貼檔案路徑。
+本包取代尚未交付的 12/08 R2，也包含 12/08 R1、12/07 R2 公槽歸檔、平台啟動、匯入與 EF 工具；使用者不用下載 CSV 或貼檔案路徑。複驗結果見同包 VERIFICATION.md。
 
 ## 財務人員實際操作
 
@@ -16,7 +16,7 @@
 
 ## 安裝條件與保留資料
 
-- 適用既有 C:\EnergyOps\Package、WSL EnergyOps、組織 1。可由 12/07 R1／R2、12/08 R1 更新。
+- 適用既有 C:\EnergyOps\Package、WSL EnergyOps、組織 1。可由 12/07 R1／R2、12/08 R1／R2 更新。
 - 依賴既有 local/energy-ops:20261202-r3-csv 基礎映像；不是新機完整安裝包。
 - 不重建資料庫、不重匯大表。保留帳密、附件、案場、租金規則、工具設定及去重／任務紀錄。更新包不放客戶主檔或測試資料庫。
 - 沿用已安裝 OCR、收信下載器與收信排程。此次主要更新平台和原 EF 工具，不建立第二套工具。
@@ -29,13 +29,13 @@
 
 ```powershell
 $ErrorActionPreference = 'Stop'
-Set-Location "$env:USERPROFILE\Desktop\EnergyOps_Delivery_Update_20261208_R2"
+Set-Location "$env:USERPROFILE\Desktop\EnergyOps_Delivery_Update_20261208_R3"
 Get-ChildItem -LiteralPath . -Filter '*.ps1' -File -Recurse | Unblock-File
 .\Update-All.ps1
 ```
 
 依序檢查、備份、離線更新、驗證登入及 API、更新原工具，最後建立並啟動 `EnergyOps-EF-AutoFill` 登入後背景排程。
-若原 EF 工具仍在執行，更新會先停止並提示關閉；不會強制關掉已填一半的表單。
+若原 EF 工具仍在執行，更新程序會中止並提示關閉工具；不會強制關掉已填一半的表單。已設定背景排程時，先確認 EF 測試表單已關閉，再執行 `Stop-ScheduledTask -TaskName 'EnergyOps-EF-AutoFill'`，然後重跑更新。
 原工具不在預設位置時用 `-IntakeDirectory`、`-EfDirectory` 指定原目錄。
 
 ```powershell
@@ -53,6 +53,6 @@ Start-Process 'http://127.0.0.1:11950'
 - 開票 127,848 元；公司 002／京承能源、JVSS01／J05000、台電北市區營業處與統編、摘要、原 PDF 都自動帶入。預計收款依已提供 SOP 用申請日起七個工作日預估（排除週末，不包含未提供的特殊休假表），保留已儲存日期。
 - 麻豆 2026/10 租金 12,982 元；付款對象力寶、JVSS02／J03102、一般付款有合約、匯款、發票後補、明細、計算表及付款通知 PDF，已在本地 EF 測試頁驗證。12/15 付款日是既存本地測試值，並非客戶已核准日期；實際日期仍依承辦已保存資料或確定規則帶入，不由此次更新寫入。
 - 立法院租金能顯示單筆試算 19,292.2632 元（未進位）；仍缺完整六個月結算起訖／整期來源，不能把單張試算當正式應付租金。
-- 相關回歸：EF 工具 29、前端 12、EF 任務整合 5、租金整合 10，共 56 項通過；另通過 TypeScript／Vite 與 Rust release 建置。
-- PowerShell 5.1 重複安裝保留憑證、設定、任務紀錄；背景排程參數以替身驗證，未在本機註冊客戶排程。
+- 擴大回歸：EF 工具 29、前端 285、能源後端整合 139，共 453 項通過；另通過 TypeScript／Vite 與 Rust release 建置。
+- PowerShell 5.1 重複安裝保留憑證、設定、任務紀錄；另外以真實 Windows 工作排程器註冊獨立測試排程並執行隱藏程序，測完移除；未註冊客戶正式排程。
 - EF 使用先前採集的真實定位建立本地測試頁，驗證定位、帶值、附件與禁止儲存送出。這不等於已在雲豹實站完成此次更新的驗證。更新後仍須在同一台遠端電腦按一次平台確認，核對實際 EF 欄位／附件；不要按儲存或送出。
