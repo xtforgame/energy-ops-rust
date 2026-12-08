@@ -51,7 +51,7 @@ export default function ProjectSelector() {
     : o.projectName || '');
 
   return (
-    <Box sx={{ px: 2, py: '6px', minWidth: 260, maxWidth: 360, flex: '0 1 360px' }}>
+    <Box sx={{ px: { xs: 0.5, sm: 2 }, py: '6px', minWidth: { xs: 0, sm: 260 }, maxWidth: 360, flex: '0 1 360px' }}>
       <Autocomplete<SelectionOption, false, true>
         size="small"
         disableClearable
