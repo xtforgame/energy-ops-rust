@@ -27,14 +27,15 @@ export type TierRow = {
 export const fieldDomId = (prefix: string, key: string) => `${prefix}-field-${key}`;
 
 /** 開啟編輯後，等輸入框畫出來再聚焦（最多等 10 個 frame）。 */
+const later = (fn: () => void) => (typeof requestAnimationFrame === 'function' ? requestAnimationFrame(fn) : setTimeout(fn, 16));
 export function focusFieldLater(id: string) {
   let tries = 0;
   const attempt = () => {
     const el = document.getElementById(id) as HTMLElement | null;
     if (el) { el.focus(); el.scrollIntoView?.({ block: 'center' }); return; }
-    if (tries++ < 10) requestAnimationFrame(attempt);
+    if (tries++ < 10) later(attempt);
   };
-  requestAnimationFrame(attempt);
+  later(attempt);
 }
 
 export function SourceTag({ kind, detail }: { kind?: SourceKind; detail?: string }) {
@@ -128,7 +129,7 @@ export function EditableFieldGroup({
               slotProps={{ inputLabel: { shrink: true } }}
               value={values[row.key] ?? ''} onChange={(e) => onChange(row.key, e.target.value)}
               error={row.state === 'missing' && !(values[row.key] ?? '').trim()}
-              helperText={row.source ? `目前來源：${sourceLabels[row.source]}${row.source === 'stationDefault' ? '（在這裡改只影響本次）' : ''}` : ' '}
+              helperText={row.source ? `目前來源：${sourceLabels[row.source]}${row.source === 'stationDefault' ? '（在這裡改只影響本次）' : row.source === 'draft' ? '（清空後恢復案場預設或系統值）' : ''}` : ' '}
               sx={{ gridColumn: row.wide ? '1 / -1' : undefined }} />
           ) : (
             <Box key={row.key} sx={{ gridColumn: row.wide ? '1 / -1' : undefined, minWidth: 0 }}><FieldList rows={[row]} /></Box>
