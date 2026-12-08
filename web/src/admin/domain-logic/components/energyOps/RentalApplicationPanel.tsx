@@ -1,7 +1,7 @@
 import * as React from 'react';
 import {Alert,Autocomplete,Box,Button,MenuItem,Stack,TextField,Typography} from '@mui/material';
 import {energyHttp} from '@/api/energy';
-import {rentalLabels,rentalEditable,type RentalApplication} from './rentalFormFields';
+import {rentalFieldName,rentalEditable,type RentalApplication} from './rentalFormFields';
 import {changedValues,classifyRentSource,money,valueState} from './fieldTiers';
 import {EditableFieldGroup,FieldList,PendingList,fieldDomId,focusFieldLater,type PendingItem,type TierRow} from './FieldTierViews';
 import {stationRoute} from './routes';
@@ -9,7 +9,6 @@ type Case={efTask?:{state:string};availableVoucherAttachments?:{id:number;origin
 /** ③ 申請資料：依 EF 租金付款單順序；收款人、金額、幣別、小計、費用說明是計算結果，放首屏與計算說明，不做成輸入框。 */
 const appKeys=['companyName','contractOption','summary','paymentMethod','paymentDate','voucherStatus','companyCode','department','applicant','applicationDate'];
 const editableKeys=[...rentalEditable,'companyName'];
-const plainLabel=(k:string)=>(rentalLabels[k]??k).replace(/^\d+\.\s*/,'');
 const timingLabels:Record<string,string>={unknown:'待確認',before:'先附發票',later:'發票後補'};
 const stateText=(a:RentalApplication)=>a.stale?'來源已變更，需重新確認':a.state==='dataConfirmed'?'已確認資料':a.state==='confirmed_for_handoff'?'已確認，待交接':(a.draftRevision??0)>0?'草稿已儲存':'尚未確認';
 export default function RentalApplicationPanel({base,r,onSaved,onDirty}:{base:string;r:Case;onSaved:(r:any)=>void;onDirty:(dirty:boolean)=>void}){
@@ -31,8 +30,8 @@ export default function RentalApplicationPanel({base,r,onSaved,onDirty}:{base:st
   const {data}=await energyHttp.post(`${base}/stations/${r.stationId}/rent-payment/application`,{ruleId:r.ruleId??null,periodStart:r.periodStart,periodEnd:r.periodEnd,sourceRevision:a.sourceRevision,draftRevision:a.draftRevision,fields,invoiceTiming:timing,voucherDueDate:voucherDueDate||null,voucherAttachmentIds,action});onSaved(data);
  }catch(e:any){setError(e?.response?.status===409?'來源或草稿已更新，請重新開啟表單，避免覆蓋他人修改。':e?.response?.status===403?'目前帳號沒有租金覆核權限。':'未儲存，請核對計算缺項、選取的附件與權限。');}finally{setBusy(false);}};
  const missing=new Set(a.missingFields??[]);
- const rows:TierRow[]=appKeys.map(k=>({key:k,label:rentalLabels[k]??k,value:a.fields[k],state:valueState(a.fields[k],{required:missing.has(k)}),source:a.fields[k]==null||a.fields[k]===''?(a.fieldSources?.[k]==='stationDefault'?'stationDefault':undefined):classifyRentSource(a.fieldSources?.[k]),wide:k==='summary',input:k==='paymentDate'||k==='applicationDate'?'date':'text'}));
- const pending:PendingItem[]=[...(a.missingFields??[]).map(k=>({key:k,label:plainLabel(k),...(canEdit?{actionLabel:'填寫',onAction:()=>startEdit(k)}:{reason:'需由承辦補上'})})),...(a.confirmationBlockers??[]).map((b,i)=>({key:`blocker-${i}`,label:b,reason:'確認前須處理'}))];
+ const rows:TierRow[]=appKeys.map(k=>({key:k,label:rentalFieldName(k),value:a.fields[k],state:valueState(a.fields[k],{required:missing.has(k)}),source:a.fields[k]==null||a.fields[k]===''?(a.fieldSources?.[k]==='stationDefault'?'stationDefault':undefined):classifyRentSource(a.fieldSources?.[k]),wide:k==='summary',input:k==='paymentDate'||k==='applicationDate'?'date':'text'}));
+ const pending:PendingItem[]=[...(a.missingFields??[]).map(k=>({key:k,label:rentalFieldName(k),...(canEdit?{actionLabel:'填寫',onAction:()=>startEdit(k)}:{reason:'需由承辦補上'})})),...(a.confirmationBlockers??[]).map((b,i)=>({key:`blocker-${i}`,label:b,reason:'確認前須處理'}))];
  const fileName=(id:number)=>r.voucherAttachments?.find(x=>x.id===id)?.originalFilename??r.availableVoucherAttachments?.find(x=>x.id===id)?.originalFilename??'已關聯附件（檔名暫無法讀取）';
  const arrangeRows:TierRow[]=[
   {key:'invoiceTiming',label:'發票方式',value:timingLabels[timing]??timing,state:timing==='unknown'?'uncertain':'filled'},
@@ -67,9 +66,9 @@ export default function RentalApplicationPanel({base,r,onSaved,onDirty}:{base:st
   <Typography component="h3" fontWeight={700} sx={{fontSize:16,mb:1}}>付款與憑證安排</Typography>
   {!editing&&<FieldList rows={arrangeRows}/>}
   {editing&&<Box sx={{display:'grid',gridTemplateColumns:{xs:'1fr',md:'1fr 1fr'},columnGap:3,rowGap:2}}>
-   <TextField fullWidth size="small" select label="發票方式（儲存後生效）" value={timing} disabled={busy} onChange={e=>{setTiming(e.target.value as typeof timing);touch();}}><MenuItem value="unknown">待確認</MenuItem><MenuItem value="before">先附發票</MenuItem><MenuItem value="later">發票後補</MenuItem></TextField>
+   <TextField fullWidth size="small" select label="發票方式" helperText="儲存草稿後生效" value={timing} disabled={busy} onChange={e=>{setTiming(e.target.value as typeof timing);touch();}}><MenuItem value="unknown">待確認</MenuItem><MenuItem value="before">先附發票</MenuItem><MenuItem value="later">發票後補</MenuItem></TextField>
    <TextField fullWidth size="small" type="date" label="發票／收據後補期限" slotProps={{inputLabel:{shrink:true}}} helperText="依承辦確認日期設定；未設定不猜催收期限。" value={voucherDueDate} disabled={busy} onChange={e=>{setVoucherDueDate(e.target.value);touch();}}/>
-   <Autocomplete multiple disabled={busy} sx={{gridColumn:'1 / -1'}} options={[...new Map([...(r.availableVoucherAttachments??[]),...(r.voucherAttachments??[]),...ids.map(id=>({id,originalFilename:fileName(id)}))].map(x=>[x.id,x])).values()]} value={ids.map(id=>({id,originalFilename:fileName(id)}))} isOptionEqualToValue={(x,y)=>x.id===y.id} getOptionLabel={x=>x.originalFilename} onChange={(_,v)=>{setIds(v.map(x=>x.id));touch();}} renderInput={p=><TextField {...p} size="small" label="選擇已收到的發票／收據" helperText="從本案場已上傳附件選擇；發票後補可留空。原始電費單與合約附件由系統另外帶入。"/>}/>
+   <Autocomplete multiple disabled={busy} sx={{gridColumn:'1 / -1'}} options={[...new Map([...(r.availableVoucherAttachments??[]),...(r.voucherAttachments??[]),...ids.map(id=>({id,originalFilename:fileName(id)}))].map(x=>[x.id,x])).values()]} value={ids.map(id=>({id,originalFilename:fileName(id)}))} isOptionEqualToValue={(x,y)=>x.id===y.id} getOptionLabel={x=>x.originalFilename} onChange={(_,v)=>{setIds(v.map(x=>x.id));touch();}} renderInput={p=><TextField {...p} size="small" label="已選發票／收據" helperText="從本案場已上傳附件選擇；發票後補可留空。原始電費單與合約附件由系統另外帶入。"/>}/>
   </Box>}
  </Box>
  {r.formulaSummary&&<Box component="details" sx={{mb:2}}><Box component="summary" sx={{cursor:'pointer',fontWeight:700,py:.5}}>計算說明（費用說明欄內容）</Box><Typography variant="body2" sx={{pt:1,whiteSpace:'pre-wrap'}}>{r.formulaSummary}</Typography></Box>}

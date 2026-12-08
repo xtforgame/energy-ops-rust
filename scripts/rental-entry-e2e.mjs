@@ -37,9 +37,10 @@ try{
  assert.equal((await api('GET',E+'/ef-tasks')).items.length,0);
  await page.getByRole('button',{name:'預覽地主租金付款',exact:true}).click();
  await page.getByLabel('指定租金週期內日期（固定租金可無電費單）').fill('2026-10-01');await page.getByRole('button',{name:'查看該期',exact:true}).click();
- await page.getByLabel('1. 公司名稱（負責付款公司）',{exact:true}).fill('京承能源股份有限公司');
- for(const [label,value] of [['公司代碼','002'],['申請部門','J03102'],['申請人','JVSS02'],['8. 請安排於指定時間付款','2027-01-15']])await page.getByRole('dialog').getByLabel(label,{exact:true}).fill(value);
- await choose('發票方式（儲存後生效）','發票後補');
+ await page.getByRole('button',{name:'修改本期申請',exact:true}).click(); // 2026-12-09 欄位分級：按修改才出現輸入框
+ await page.getByLabel('公司名稱（負責付款公司）',{exact:true}).fill('京承能源股份有限公司');
+ for(const [label,value] of [['公司代碼','002'],['申請部門','J03102'],['申請人','JVSS02'],['指定付款日','2027-01-15']])await page.getByRole('dialog').getByLabel(label,{exact:true}).fill(value);
+ await choose('發票方式','發票後補');
  await Promise.all([page.waitForResponse(r=>r.url().includes('/rent-payment/application')&&r.status()===200),page.getByRole('button',{name:'儲存租金申請草稿',exact:true}).click()]);
  assert.equal((await api('GET',E+'/ef-tasks')).items.length,0);console.log('PASS draft never queues EF');
  const reviewers=[];const departments=await api('GET',E+'/departments');

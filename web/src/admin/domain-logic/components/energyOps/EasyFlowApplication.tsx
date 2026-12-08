@@ -42,7 +42,7 @@ export default function EasyFlowApplication({base,billId,autoOpen=false,stationI
   accept((await energyHttp.post(endpoint,{sourceRevision:data.sourceRevision,draftRevision:data.draftRevision,action,values:changedValues(saved,values)})).data);}catch(e:any){const status=e?.response?.status,body=e?.response?.data;
  const missing=body?.details?.missingFields;
  if(status===422&&body?.code==='application_source_incomplete'&&Array.isArray(missing)){
-  const labels=missing.map((k:string)=>data.fields.find(f=>f.key===k)?.label??({sourceAttachment:'來源附件'} as Record<string,string>)[k]??k);
+  const labels=missing.map((k:string)=>(data.applicationType==='payment'?efLabels[k]:undefined)??data.fields.find(f=>f.key===k)?.label??({sourceAttachment:'原單附件'} as Record<string,string>)[k]??k);
   setRejected(missing);
   setError(`尚未確認申請：${labels.join('、')}尚未取得。其他已帶入資料仍保留，可先儲存草稿。`);
   const first=missing.find((k:string)=>editable.includes(k));if(first)startEdit(first);
@@ -53,6 +53,8 @@ export default function EasyFlowApplication({base,billId,autoOpen=false,stationI
  React.useEffect(()=>{if(!open||!data?.efTask||!['queued','claimed'].includes(data.efTask.state)||dirty)return;const t=setInterval(()=>{energyHttp.get(endpoint).then(r=>setData(r.data)).catch(()=>setError('狀態暫時無法更新，申請內容已保留。'));},3000);return()=>clearInterval(t);},[open,data?.efTask?.state,dirty,endpoint]);
  const title=data?.applicationType==='invoice'?'開立發票申請單':data?.applicationType==='payment'?'付款申請單':'申請類型待確認';
  const find=(k:string)=>data?.fields.find(f=>f.key===k);
+ /** 待補清單、讀值、編輯欄與錯誤訊息共用同一個欄名（付款型別用 EF 付款單上的名稱）。 */
+ const labelOf=(k:string)=>(data?.applicationType==='payment'?efLabels[k]:undefined)??find(k)?.label??({sourceAttachment:'原單附件',applicationType:'申請類型'} as Record<string,string>)[k]??k;
  const formHtml=()=>{if(!data)return "";const rows=applicationFieldRows(data);return `<!doctype html><html lang="zh-Hant"><meta charset="utf-8"><title>${title}</title><style>body{font:16px "Microsoft JhengHei",sans-serif;max-width:900px;margin:40px auto;color:#302440}h1{color:#654389}table{width:100%;border-collapse:collapse}th,td{padding:12px;border:1px solid #ddd;text-align:left}th{width:32%}.pending{background:#fff6dc}li{margin:8px 0}@media print{body{margin:0}}</style><h1>EasyFlow ${title}｜預覽草稿</h1><p>依電費單及案場主檔產生。空白表示尚未取得或未設定；不代表每個空白都必填。申請所需缺項另列於下方；本表尚未送出 EasyFlow。</p>${paymentFormHtml(data)}<table>${rows}</table>${data.reconciliation?`<p>${esc(data.reconciliation.message)} 明細合計 ${esc(data.reconciliation.lineSum)} 元，整元 ${esc(data.reconciliation.roundedLineSum)} 元，顯示精度差額 ${esc(data.reconciliation.roundingDifference)} 元。</p>`:''}<h2>送交 EasyFlow 前待補</h2><p>${esc((data.missingHandoffFields??[]).map(k=>data.fields.find(f=>f.key===k)?.label??k).join("、")||"申請必填欄位已齊；仍須人工確認，尚未送出。")}</p><h2>來源附件</h2><ul>${data.attachments.map(a=>`<li>${esc(a.originalFilename)}</li>`).join('')}</ul><h2>待確認事項</h2><ul>${data.pending.map(p=>`<li>${esc(p.message)}</li>`).join('')}</ul></html>`;};
  const exportForm=()=>download(formHtml(),'text/html;charset=utf-8',`EasyFlow-${title}-${billId}.html`);
  const exportPackage=async()=>{if(!data)return;setSaving(true);setError('');try{const result=await makeHandoffPackage(formHtml(),data.attachments.map(a=>({id:a.id,filename:a.originalFilename})),async id=>({bytes:(await energyHttp.get(`${base}/attachments/${id}/download`,{responseType:'arraybuffer'})).data}),[...(data.missingHandoffFields??[]).map(k=>`待補：${data.fields.find(f=>f.key===k)?.label??k}`),...data.pending.map(p=>p.message)]);download(result.bytes as BlobPart,'application/zip',`電費EasyFlow申請附件包-${billId}.zip`);if(result.failures.length)setError(result.failures.join('；'));}catch{setError('附件包下載失敗');}finally{setSaving(false);}};
@@ -60,10 +62,10 @@ export default function EasyFlowApplication({base,billId,autoOpen=false,stationI
  const canEdit=!!data?.canReview;
  const missing=[...new Set([...(data?.missingHandoffFields??[]),...rejected])];
  const missingSet=new Set(missing);
- const row=(k:string,label?:string):TierRow|null=>{const f=find(k);if(!f)return null;return {key:k,label:label??(data?.applicationType==='payment'?efLabels[k]:undefined)??f.label,value:f.value,state:valueState(f.value,{required:missingSet.has(k),numeric:numericKeys.has(k)}),source:(()=>{const kind=classifyBillSource(f.source);return f.value==null&&kind!=='stationDefault'?undefined:kind;})(),sourceDetail:f.source,wide:k==='summary',input:['applicationDate','expectedReceiptDate'].includes(k)?'date':k==='summary'?'multiline':'text'};};
+ const row=(k:string,label?:string):TierRow|null=>{const f=find(k);if(!f)return null;return {key:k,label:label??labelOf(k),value:f.value,state:valueState(f.value,{required:missingSet.has(k),numeric:numericKeys.has(k)}),source:(()=>{const kind=classifyBillSource(f.source);return f.value==null&&kind!=='stationDefault'?undefined:kind;})(),sourceDetail:f.source,wide:k==='summary',input:['applicationDate','expectedReceiptDate'].includes(k)?'date':k==='summary'?'multiline':'text'};};
  const appRows=(data?.applicationType==='invoice'?invoiceKeys:paymentKeys).map(k=>row(k)).filter((r):r is TierRow=>!!r);
  const billRows=billKeys.map(k=>row(k)).filter((r):r is TierRow=>!!r&&!(r.state==='notProvided'&&!numericKeys.has(r.key)));
- const pendingItems:PendingItem[]=missing.map(k=>{const label=find(k)?.label??({sourceAttachment:'原單附件',applicationType:'申請類型'} as Record<string,string>)[k]??k;
+ const pendingItems:PendingItem[]=missing.map(k=>{const label=labelOf(k);
   if(canEdit&&editable.includes(k))return {key:k,label,reason:find(k)?.source?.includes('easyflowDefaults')?'案場預設未設定，可在本次填寫':undefined,actionLabel:'填寫',onAction:()=>startEdit(k)};
   return {key:k,label,reason:missingReasons[k]??(canEdit?undefined:'需由有處理權限的承辦補上'),...(stationId&&['companyName','counterpartyName'].includes(k)?{href:`#${stationRoute(stationId)}?focus=easyflow-defaults`,actionLabel:'到案場設定'}:{})};});
  const site=find('siteName')?.value;

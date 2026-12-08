@@ -10,7 +10,7 @@ describe('EasyFlow application preparation', () => {
     vi.mocked(energyHttp.post).mockRejectedValue({response:{status:422,data:{code:'application_source_incomplete',details:{missingFields:['paymentMethod','voucherStatus']}}}});
     render(<EasyFlowApplication base="/api/test" billId={54} autoOpen/>);
     fireEvent.click(await screen.findByText('確認申請內容（未送 EF）'));
-    expect(await screen.findByText('尚未確認申請：付款方式、憑證狀態尚未取得。其他已帶入資料仍保留，可先儲存草稿。')).toBeTruthy();
+    expect(await screen.findByText('尚未確認申請：付款方式、憑證單據尚未取得。其他已帶入資料仍保留，可先儲存草稿。')).toBeTruthy();
     expect(screen.queryByText(/請確認案場、金額及來源附件齊全/)).toBeNull();
   });
   it('shows signed inverter charges and the explicit rounding explanation',async()=>{
@@ -110,6 +110,9 @@ describe('欄位分級：電費 EF 付款預覽', () => {
     const list=await screen.findByTestId('pending-list');
     expect(list.textContent).toContain('還缺什麼（2 項）');
     expect(list.querySelector('[data-pending=companyName] a')?.getAttribute('href')).toBe('#/energyStationConsole/4/show?focus=easyflow-defaults');
+    // 待補清單與申請資料用同一個欄名。
+    const fields=screen.getByTestId('ef-application-fields');
+    for(const k of ['companyCode','companyName'])expect(list.querySelector(`[data-pending=${k}] span`)?.textContent).toBe(fields.querySelector(`[data-field=${k}] dt`)?.firstChild?.textContent);
     fireEvent.click(within(list.querySelector('[data-pending=companyCode]') as HTMLElement).getByRole('button',{name:'填寫'}));
     await waitFor(()=>expect(document.activeElement?.id).toBe('ef-field-companyCode'));
   });

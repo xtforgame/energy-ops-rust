@@ -18,7 +18,7 @@ it('preserves edits when the preview parent rerenders to disable downloads',asyn
  render(<Preview/>);
  edit();
  fireEvent.change(screen.getByLabelText('公司代碼'),{target:{value:'003'}});
- fireEvent.change(screen.getByLabelText('8. 請安排於指定時間付款'),{target:{value:'2027-01-15'}});
+ fireEvent.change(screen.getByLabelText('指定付款日'),{target:{value:'2027-01-15'}});
  expect(screen.getByLabelText('公司代碼')).toHaveValue('003');expect(screen.getByText('unsaved')).toBeTruthy();
  fireEvent.click(screen.getByRole('button',{name:'儲存租金申請草稿'}));
  await waitFor(()=>expect(energyHttp.post).toHaveBeenCalledWith(expect.any(String),expect.objectContaining({fields:{companyCode:'003',paymentDate:'2027-01-15'}})));
@@ -103,7 +103,7 @@ describe('欄位分級：租金付款預覽',()=>{
   const view=render(<RentalApplicationPanel base="/energy" r={first} onSaved={onSaved} onDirty={()=>{}}/>);
   edit();fireEvent.change(screen.getByLabelText('申請人'),{target:{value:'臨時改'}});fireEvent.click(screen.getByRole('button',{name:'取消修改'}));
   expect(fieldText('applicant')).toContain('陳承辦');
-  edit();fireEvent.change(screen.getByLabelText('3. 申請摘要'),{target:{value:'本期摘要'}});
+  edit();fireEvent.change(screen.getByLabelText('申請摘要'),{target:{value:'本期摘要'}});
   fireEvent.click(screen.getByRole('button',{name:'儲存租金申請草稿'}));
   await waitFor(()=>expect(energyHttp.post).toHaveBeenLastCalledWith(expect.any(String),expect.objectContaining({fields:{summary:'本期摘要'}})));
   // 重開：父層帶回存好的版本，摘要標本次修改，公司代碼仍是案場預設。
@@ -111,7 +111,7 @@ describe('欄位分級：租金付款預覽',()=>{
   view.rerender(<RentalApplicationPanel base="/energy" r={reopened} onSaved={onSaved} onDirty={()=>{}}/>);
   expect(fieldText('summary')).toContain('本期摘要');expect(fieldText('summary')).toContain('本次修改');expect(fieldText('companyCode')).toContain('案場預設');
   // 再次修改另一欄＋清空摘要。
-  edit();fireEvent.change(screen.getByLabelText('公司代碼'),{target:{value:'009'}});fireEvent.change(screen.getByLabelText('3. 申請摘要'),{target:{value:''}});
+  edit();fireEvent.change(screen.getByLabelText('公司代碼'),{target:{value:'009'}});fireEvent.change(screen.getByLabelText('申請摘要'),{target:{value:''}});
   fireEvent.click(screen.getByRole('button',{name:'儲存租金申請草稿'}));
   await waitFor(()=>expect(energyHttp.post).toHaveBeenLastCalledWith(expect.any(String),expect.objectContaining({draftRevision:4,fields:{companyCode:'009',summary:null}})));
  });
@@ -130,4 +130,16 @@ it('草稿裡存了與預設相同的值：標「同預設值（本期已存）�
  expect(tag('companyCode')).toBe('同預設值（本期已存）');expect(tag('applicant')).toBe('同預設值（本期已存）');expect(tag('paymentDate')).toBe('本次修改');
  fireEvent.click(screen.getByRole('button',{name:'修改本期申請'}));
  expect(screen.getAllByText(/已存在本期，不跟隨之後的預設變動；清空即恢復跟隨/)).toHaveLength(2);
+});
+
+it('待補清單、讀值與編輯欄位用同一個欄名（沒有只在一處出現的編號）',()=>{
+ const r=rental();r.application={...r.application,missingFields:['companyCode','paymentDate'],canEdit:true};r.application.fields={...fields,companyCode:null,paymentDate:null};
+ render(<RentalApplicationPanel base="/energy" r={r} onSaved={()=>{}} onDirty={()=>{}}/>);
+ const pendingName=(k:string)=>screen.getByTestId('pending-list').querySelector(`[data-pending=${k}] span`)?.textContent;
+ const readName=(k:string)=>screen.getByTestId('rent-application-fields').querySelector(`[data-field=${k}] dt`)?.firstChild?.textContent;
+ for(const [k,name] of [['companyCode','公司代碼'],['paymentDate','指定付款日']]){expect(pendingName(k)).toBe(name);expect(readName(k)).toBe(name);}
+ expect(readName('companyName')).toBe('公司名稱（負責付款公司）');
+ expect(screen.getByTestId('rent-application-fields').textContent).not.toMatch(/\d+\.\s/);
+ fireEvent.click(screen.getByRole('button',{name:'修改本期申請'}));
+ expect(screen.getByLabelText('公司代碼')).toBeTruthy();expect(screen.getByLabelText('指定付款日')).toBeTruthy();expect(screen.getByLabelText('發票方式')).toBeTruthy();
 });

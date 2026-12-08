@@ -120,6 +120,54 @@ try {
     }
     await ctx.close();
   }
-} finally { await browser.close(); }
+} catch (e) { console.log('FAIL walk', String(e).split('\n')[0]); }
+// 顯示設定（<600px 收進一顆選單）：實際切語言、主題、深淺，確認生效後還原。
+{
+  const ctx = await browser.createBrowserContext();
+  const page = await ctx.newPage();
+  await page.setViewport({ width: W, height: 844, isMobile: true, hasTouch: true, deviceScaleFactor: 2 });
+  await page.goto(APP + '/');
+  await page.evaluate(async () => fetch('/api/v1/auth/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ username: 'admin@demo.energy', password: 'demo12345' }) }));
+  await page.goto(`${APP}/?org=${ORG}#/energyStationConsole/7/show`, { waitUntil: 'networkidle2' });
+  const store = () => page.evaluate(() => Object.fromEntries(Object.keys(localStorage).filter((k) => /(^|\.)(locale|themeName|theme)$/.test(k)).map((k) => [k.split('.').pop(), localStorage.getItem(k)])));
+  const bg = () => page.evaluate(() => getComputedStyle(document.body).backgroundColor);
+  const barBg = () => page.evaluate(() => getComputedStyle(document.querySelector('header.MuiAppBar-root')).backgroundColor);
+  const navText = () => page.evaluate(() => document.querySelector('header')?.innerText.slice(0, 40) ?? '');
+  const openMenu = async () => {
+    const btn = await page.waitForSelector('[data-testid=mobile-display-menu]', { visible: true, timeout: 10000 });
+    const r = await btn.evaluate((e) => { const b = e.getBoundingClientRect(); return { left: Math.round(b.left), right: Math.round(b.right) }; });
+    await btn.tap(); await page.waitForFunction(() => [...document.querySelectorAll('[role=menuitem]')].some((e) => e.innerText.trim() === 'Jv' && e.getBoundingClientRect().height > 0), { timeout: 10000 });
+    await new Promise((r) => setTimeout(r, 400)); // 等選單展開動畫停下再點，避免點到相鄰項目
+    const items = await page.evaluate((W) => [...document.querySelectorAll('[role=menuitem]')].filter((e) => e.innerText.trim() && e.getBoundingClientRect().height > 0).map((e) => { const b = e.getBoundingClientRect(); return { text: e.innerText.trim(), within: b.left >= 0 && b.right <= W }; }), W);
+    return { button: r, items };
+  };
+  const pick = async (text) => { const h = await page.waitForFunction((t) => [...document.querySelectorAll('[role=menuitem]')].find((e) => e.innerText.trim() === t && e.getBoundingClientRect().height > 0) || null, { timeout: 10000 }, text); await h.asElement().tap(); await new Promise((r) => setTimeout(r, 800)); };
+  const display = { flow: 'display', tag, steps: [] };
+  const rec = async (name, extra = {}) => { const s = { step: name, docWidth: await page.evaluate(() => document.documentElement.scrollWidth), store: await store(), bodyBg: await bg(), appBarBg: await barBg(), headerText: await navText(), ...extra }; display.steps.push(s); console.log('    display', name, JSON.stringify(s).slice(0, 240)); await mask(page); await page.screenshot({ path: path.join(outDir, `${tag}-display-${display.steps.length}-${name}.png`) }); };
+  try {
+    const m1 = await openMenu();
+    await rec('開選單', { button: m1.button, items: m1.items });
+    const english = m1.items.find((i) => /English/i.test(i.text))?.text;
+    if (english) { await pick(english); await rec('切英文', { navText: await page.evaluate(() => document.querySelector('[data-testid=mobile-display-menu]') ? document.body.innerText.slice(0, 80) : '') }); }
+    const m2 = await openMenu(); const zh = m2.items.find((i) => /中文/.test(i.text))?.text;
+    if (zh) { await pick(zh); await rec('切回中文'); }
+    await openMenu(); await pick('Soft'); await rec('主題 Soft');
+    const m3 = await openMenu(); const toggle = m3.items.find((i) => /深色|dark/i.test(i.text))?.text;
+    if (toggle) { await pick(toggle); await rec('切深色'); }
+    const m4 = await openMenu(); const back = m4.items.find((i) => /淺色|light/i.test(i.text))?.text;
+    if (back) { await pick(back); await rec('切回淺色'); }
+    await openMenu(); await pick('Jv'); await rec('主題還原 Jv');
+    const st = display.steps;
+    const s = (n) => st.find((x) => x.step === n);
+    display.ok = st.every((x) => x.docWidth <= W) && st[0].items?.every((i) => i.within) && st[0].button.right <= W
+      && !!english && /Organization/.test(s('切英文')?.headerText ?? '') && /組織/.test(s('切回中文')?.headerText ?? '')
+      && /soft/.test(s('主題 Soft')?.store.themeName ?? '') && /dark/.test(s('切深色')?.store.theme ?? '') && s('切深色')?.bodyBg !== s('主題 Soft')?.bodyBg
+      && /light/.test(s('切回淺色')?.store.theme ?? '') && s('切回淺色')?.bodyBg === s('主題 Soft')?.bodyBg && /jv/.test(s('主題還原 Jv')?.store.themeName ?? '');
+  } catch (e) { display.ok = false; display.error = String(e).split('\n')[0]; }
+  console.log(display.ok ? 'OK  ' : 'FAIL', 'display 語言／主題／深淺', display.error ?? '');
+  results.push(display);
+  await ctx.close();
+}
+await browser.close();
 await fs.writeFile(path.join(outDir, `${tag}-mobile-walk.json`), JSON.stringify(results, null, 2));
 console.log('done', results.filter((r) => !r.ok).length, 'failed of', results.length);
