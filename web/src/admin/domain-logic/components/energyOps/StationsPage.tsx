@@ -19,6 +19,7 @@ import {
 import { stationRoute } from './routes';
 import OnboardDialog from './OnboardDialog';
 import CoreTableImportDialog from './CoreTableImportDialog';
+import { LaneCell, LaneSummaryLine, useSiteReadiness } from './SiteLanes';
 
 interface StationRow {
   id: number; name: string; status: string; projectCode: string | null; siteType: string | null;
@@ -72,6 +73,8 @@ const StationsPage: React.FC = () => {
   const [importing, setImporting] = React.useState(false);
   const [onboardOpen, setOnboardOpen] = React.useState(false);
   const [coreTableImportOpen, setCoreTableImportOpen] = React.useState(false);
+  const readiness = useSiteReadiness(base, !!orgId);
+  const laneOf = (id: number) => readiness.data?.items.find((x) => x.stationId === id);
 
   const load = React.useCallback(async () => {
     if (!orgId) { setRows([]); setDenied(false); return; }
@@ -152,7 +155,7 @@ const StationsPage: React.FC = () => {
       }
       notify('ra.notification.updated', { type: 'info', messageArgs: { smart_count: 1 } });
       setOpen(false);
-      load();
+      load(); readiness.reload();
     } catch (e: any) {
       notify(apiErrorCode(e) || e?.message || 'save failed', { type: 'error' });
     } finally {
@@ -239,11 +242,14 @@ const StationsPage: React.FC = () => {
 
       <Card>
         <CardContent>
+          {readiness.data && <Box mb={1.5}><LaneSummaryLine summary={readiness.data.summary} /></Box>}
           <Table size="small" data-testid="station-list-table">
             <TableHead>
               <TableRow>
                 <TableCell>{translate('energy.stations.projectCode')}</TableCell>
                 <TableCell>{translate('energy.stations.name')}</TableCell>
+                <TableCell>電費</TableCell>
+                <TableCell>租金</TableCell>
                 <TableCell>{translate('energy.stations.siteType')}</TableCell>
                 <TableCell>{translate('energy.stations.spv')}</TableCell>
                 <TableCell>{translate('energy.stations.region')}</TableCell>
@@ -277,6 +283,8 @@ const StationsPage: React.FC = () => {
                       )}
                     </Stack>
                   </TableCell>
+                  <TableCell sx={{ minWidth: 200 }}>{laneOf(r.id) ? <LaneCell lane={laneOf(r.id)!.bill} testId="lane-bill" /> : '—'}</TableCell>
+                  <TableCell sx={{ minWidth: 200 }}>{laneOf(r.id) ? <LaneCell lane={laneOf(r.id)!.rent} testId="lane-rent" /> : '—'}</TableCell>
                   <TableCell>{r.siteType ? translate(`energy.siteType.${r.siteType}`) : '—'}</TableCell>
                   <TableCell>{landowners.find((l) => l.id === r.spvPayeeId)?.name ?? '—'}</TableCell>
                   <TableCell>{r.region ?? '—'}</TableCell>
@@ -293,7 +301,7 @@ const StationsPage: React.FC = () => {
                     </Button>
                   </TableCell>
                 </TableRow>
-              )) : <EmptyRow colSpan={10} loading={loading} />}
+              )) : <EmptyRow colSpan={12} loading={loading} />}
             </TableBody>
           </Table>
         </CardContent>

@@ -11,6 +11,7 @@ mod meters;
 mod overview;
 mod station_import;
 mod core_table_import;
+pub mod readiness;
 
 use crate::audit::{self, AuditInput};
 use crate::common::{day, day_opt, err, err_d, parse_day, Ctx, RequestMeta, Tx};
@@ -51,6 +52,7 @@ impl AppPlugin for MasterDataPlugin {
         cfg.post(&path("/stations"), web::post().to(create_station_handler));
         cfg.post(&path("/onboard"), web::post().to(onboard_handler));
         cfg.get(&path("/station-list"), web::get().to(station_list));
+        cfg.get(&path("/station-readiness"), web::get().to(readiness::readiness_handler));
         cfg.patch(&path("/stations/{stationId}"), web::patch().to(update_station_handler));
         cfg.get(&path("/stations/{stationId}/overview"), web::get().to(station_overview_handler));
         cfg.get(&path("/stations/{stationId}/easyflow-defaults"), web::get().to(get_easyflow_defaults));
