@@ -18,6 +18,7 @@ import {
 } from './shared';
 import { billListRoute, stationRoute } from './routes';
 import CoreTableImportDialog from './CoreTableImportDialog';
+import { SiteTaskPanel } from './siteTasks/SiteTaskPanel';
 import {
   ActionButtons, FILTER_LABEL, LaneDetail, LaneSummaryLine, matchFilter, myActions, turnText, useSiteReadiness,
   type SiteAction, type SiteFilter, type SiteReadiness,
@@ -526,6 +527,14 @@ const StationsPage: React.FC = () => {
           </Button>
         </DialogActions>
       </Dialog>
+
+      {(task || newSiteOpen) && (
+        <SiteTaskPanel
+          base={base} task={task} newSite={newSiteOpen} subsidiaries={subsidiaries}
+          onClose={() => { setTask(null); setNewSiteOpen(false); }}
+          onChanged={() => { load(); readiness.reload(); loadLandowners(); }}
+        />
+      )}
 
       <CoreTableImportDialog
         open={coreTableImportOpen}
