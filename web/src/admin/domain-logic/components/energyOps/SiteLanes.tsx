@@ -20,7 +20,7 @@ export interface Lane {
   actions: LaneAction[]; hints?: string[];
   /** 電費才有：收單／送審、付款交接、自動流程綁定（Q1）三段。 */
   collect?: { state: LaneState; label: string; text: string };
-  handoff?: { state: LaneState; label: string; text: string; missing: LaneItem[]; notes?: string[] };
+  handoff?: { state: LaneState; label: string; short?: string; text: string; missing: LaneItem[]; notes?: string[] };
   autoFlow?: { text: string; missing: LaneItem[] };
 }
 export interface SiteReadiness {
@@ -126,7 +126,7 @@ export function turnText(item: SiteReadiness): string {
   const b = who(item.bill); const r = who(item.rent);
   if (!b && !r) return '沒有人要動';
   if (b === r) return b!;
-  return [b && `電費：${b}`, r && `租金：${r}`].filter(Boolean).join('；');
+  return [b && `${b}（電費）`, r && `${r}（租金）`].filter(Boolean).join('、');
 }
 
 /** 一個案場的兩條線＋輪到誰＋我能做的動作。桌面放在表格列裡，手機成為一段。 */
@@ -136,7 +136,7 @@ export const LaneDetail: React.FC<{ lane: Lane; kind: 'bill' | 'rent'; testId: s
     {kind === 'bill' && lane.collect && lane.handoff ? (
       <Box component="ul" sx={{ m: 0, mt: 0.5, pl: 2, '& li': { typography: 'body2' } }}>
         <li data-testid="lane-bill-collect"><b>收單送審</b>：{lane.collect.label}</li>
-        <li data-testid="lane-bill-handoff"><b>付款交接</b>：{lane.handoff.label}{lane.handoff.missing.length ? `（${lane.handoff.missing.map((m) => m.label).join('、')}）` : ''}</li>
+        <li data-testid="lane-bill-handoff" title={lane.handoff.text}><b>付款交接</b>：{lane.handoff.label}{lane.handoff.short ? `（${lane.handoff.short}）` : ''}</li>
         {!!lane.autoFlow?.missing.length && (
           <li data-testid="lane-bill-autoflow" style={{ color: jvTokens.caption }}>
             自動流程綁定缺{lane.autoFlow.missing.map((m) => m.label).join('、')}（現行送審不需要）
@@ -147,8 +147,9 @@ export const LaneDetail: React.FC<{ lane: Lane; kind: 'bill' | 'rent'; testId: s
       <Typography variant="body2" sx={{ mt: 0.5 }}>{lane.text}</Typography>
     )}
     {lane.flags.map((f) => (
-      <Typography key={f.key} variant="body2" data-flag={f.key} title={f.detail} sx={{ color: f.key === 'payeeUnverified' ? jvTokens.primary : jvTokens.caption, fontWeight: f.key === 'payeeUnverified' ? 700 : 400 }}>
-        {f.label}{f.key === 'payeeUnverified' && f.detail ? `：${f.detail}` : ''}
+      <Typography key={f.key} variant="body2" data-flag={f.key} title={f.detail} sx={{ color: f.key === 'payeeUnverified' ? jvTokens.primary : jvTokens.caption }}>
+        {/* 狀態說明已經寫了旗標名稱時只補細節，不重複同一句。 */}
+        {f.key === 'payeeUnverified' ? (lane.text.startsWith(f.label) ? f.detail : `${f.label}：${f.detail}`) : f.label}
       </Typography>
     ))}
   </Box>

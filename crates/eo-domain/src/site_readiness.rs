@@ -162,16 +162,18 @@ pub fn bill_lane(f: &SiteFacts) -> Value {
     let collect = if f.meter_count == 0 {
         json!({ "state": "waitBill", "label": "等第一張單", "text": "尚無電號：第一張電費單到件時，收單人在「待指認」選這個案場，系統就把電號記到案場。" })
     } else {
-        json!({ "state": "ready", "label": "可收單送審", "text": format!("電號表 {} 筆：電費單會自動配對到這個案場，可送審（台電／天能審核組）。", f.meter_count) })
+        json!({ "state": "ready", "label": "可以", "text": format!("電號表 {} 筆：電費單會自動配對到這個案場，可送審（台電／天能審核組）。", f.meter_count) })
     };
     let (core, payment, notes) = handoff_gaps(f);
     let all: Vec<Value> = core.iter().chain(payment.iter()).cloned().collect();
     let handoff = if all.is_empty() {
-        json!({ "state": "ready", "label": "交接資料齊", "text": "EasyFlow 交接需要的案場預設都已設定。", "missing": [], "notes": notes })
+        json!({ "state": "ready", "label": "資料齊", "short": "", "text": "EasyFlow 交接需要的案場預設都已設定。", "missing": [], "notes": notes })
     } else {
         let names: Vec<&str> = all.iter().filter_map(|m| m["label"].as_str()).collect();
         let pay_note = if payment.is_empty() { String::new() } else { "（付款方式等 4 項只有付款類單據需要）".into() };
-        json!({ "state": "todo", "label": format!("交接缺 {} 項", all.len()),
+        let mut short: Vec<String> = core.iter().filter_map(|m| m["label"].as_str().map(String::from)).collect();
+        if !payment.is_empty() { short.push(format!("付款類 {} 欄", payment.len())); }
+        json!({ "state": "todo", "label": format!("缺 {} 項", all.len()), "short": short.join("、"),
                 "text": format!("案場預設缺：{}{}。未補時，每張單開 EasyFlow 前要逐張填。", names.join("、"), pay_note),
                 "missing": all, "notes": notes })
     };

@@ -20,7 +20,7 @@ import { billListRoute, stationRoute } from './routes';
 import CoreTableImportDialog from './CoreTableImportDialog';
 import { SiteTaskPanel } from './siteTasks/SiteTaskPanel';
 import {
-  ActionButtons, FILTER_LABEL, LaneDetail, LaneSummaryLine, matchFilter, myActions, turnText, useSiteReadiness,
+  ActionButtons, FILTER_LABEL, LaneChip, LaneDetail, LaneSummaryLine, matchFilter, myActions, turnText, useSiteReadiness,
   type SiteAction, type SiteFilter, type SiteReadiness,
 } from './SiteLanes';
 
@@ -99,7 +99,7 @@ const StationsPage: React.FC = () => {
       <Box>
         <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap">
           <Typography component="a" href={`#${stationRoute(r.id)}`} variant="body2" fontWeight={700} data-testid="station-name-link" sx={{ color: 'inherit' }}>{r.name}</Typography>
-          <StatusChip i18nKey="energy.stations.enabledChip" value={r.enabled ? 'yes' : 'no'} />
+          <LaneChip state="off" label={r.enabled ? '已啟用' : '已停用'} />
         </Stack>
         <Typography variant="caption" color="text.secondary" component="div" data-testid="station-project-code">
           {r.projectCode ?? (
