@@ -1,5 +1,6 @@
 import fs from 'node:fs/promises';
 import {acquireWorkerLock} from './worker-lock.mjs';
+import {installDialogPolicy,handoffToOperator} from './operator-handoff.mjs';
 import path from 'node:path';
 import os from 'node:os';
 import {pathToFileURL,fileURLToPath} from 'node:url';
@@ -135,22 +136,34 @@ async function main(){
  try{while(true){
   try{
    const {task}=await api.claim(worker);
-   if(task){let browser;
+   if(task){let browser,context,opened,policy;
     const attemptDir=path.join(dir,`${task.id}-attempt-${task.attempt??1}`);
     await fs.mkdir(attemptDir,{recursive:true});
     const outcome=await processTask(api,task,dir,async(fields,recheck)=>{
      const type=fields.applicationType,key=type==='payment'?'EF_PAYMENT':'EF_INVOICE';
      browser=await chromium.launch({channel:'msedge',headless:false});
-     const context=await browser.newContext({viewport:null});context.setDefaultTimeout(7000);
-     context.on('page',p=>p.on('dialog',d=>d.dismiss()));
-     const opened=await loginAndOpen(context,{type,username:process.env[key+'_USER'],password:process.env[key+'_PASSWORD']});
+     context=await browser.newContext({viewport:null});context.setDefaultTimeout(7000);
+     policy=installDialogPolicy(context);
+     opened=await loginAndOpen(context,{type,username:process.env[key+'_USER'],password:process.env[key+'_PASSWORD']});
      await recheck();
      const map=config.formMappings?.[type]||liveMappings[type];
      return fillApprovedTask({chromium,context,opened,fields,task,api,attemptDir,map,username:process.env[key+'_USER'],recheck});
     });
     console.log(`任務 ${task.id}：${outcome?.state||'needs_attention'}；未儲存、未送出。`);
     // Hold this browser until the operator closes it; do not overwrite an unsaved form with the next task.
-    if(browser?.isConnected()){console.log('請查看EF畫面。測試期間不要送出；關閉該Edge視窗後自動處理下一件。');await new Promise(r=>browser.once('disconnected',r));}
+    if(browser?.isConnected()){
+     try{
+      const handoff=await handoffToOperator({browser,context,page:opened?.page,policy});
+      if(['next','stop'].includes(handoff.action)){
+       try{
+        await api.post(`/${task.id}/resolve`,{action:outcome.state==='awaiting_manual_submit'?'close':'cancel',attempt:task.attempt??1,expectedState:outcome.state,oldFormClosed:true,reason:'使用者於 EF 填表控制確認結束本張；工具未儲存、未送出，不代表 EF 已送件。'});
+        handoff.platformResolved=true;
+       }catch(e){handoff.platformResolved=false;handoff.error=e.message;console.error('視窗已關閉，平台交接狀態未更新：'+e.message);}
+      }
+      await fs.writeFile(path.join(attemptDir,'operator-handoff.json'),JSON.stringify(handoff,null,2));
+      if(handoff.action==='stop')break;
+     }catch(e){console.error(e.message);break;}
+    }
    }else await new Promise(r=>setTimeout(r,config.pollMs||15000));
   }catch(e){console.error('取件暫停：'+e.message);await new Promise(r=>setTimeout(r,30000));}
  }}finally{await releaseLock();}
