@@ -1,7 +1,8 @@
 import * as React from 'react';
 import RentRuleContract from './RentRuleContract';
 import {rentReferenceFields,type RentReferenceData} from './rentPreviewFields';
-import {Accordion, AccordionSummary, AccordionDetails, Alert, Button, Card, CardContent, Chip, Dialog, DialogActions, DialogContent, DialogTitle, MenuItem, Stack, Table, TableBody, TableCell, TableRow, TextField, Typography} from '@mui/material';
+import {Accordion, AccordionSummary, AccordionDetails, Alert, Button, Card, CardContent, Chip, Dialog, DialogActions, DialogContent, DialogTitle, MenuItem, Stack, Table, TableBody, TableCell, TableRow, TextField, Typography, useMediaQuery, useTheme} from '@mui/material';
+import {PendingList} from './FieldTierViews';
 import {energyHttp} from '@/api/energy';
 import {apiErrorPayload} from '../../../dataProvider/apiError';
 
@@ -14,6 +15,7 @@ const emptyRule = ():Rule => ({payee:'',basis:'untaxed',percent:'',taxPercent:''
 
 /** The rule is reusable; lease evidence is tracked independently of confirmation. */
 export default function StationRentRules({base,stationId}:{base:string;stationId:number}) {
+ const theme=useTheme();const phone=useMediaQuery(theme.breakpoints.down('sm'));
   const [items,setItems]=React.useState<Entry[]>([]),[canManage,setCanManage]=React.useState(false);
   const [loading,setLoading]=React.useState(true),[saving,setSaving]=React.useState(false),[error,setError]=React.useState('');
   const [open,setOpen]=React.useState(false),[editing,setEditing]=React.useState<Entry|null>(null),[form,setForm]=React.useState<Rule>(emptyRule),[attachments,setAttachments]=React.useState('');
@@ -65,7 +67,8 @@ export default function StationRentRules({base,stationId}:{base:string;stationId
       {entry.rule.leaseEvidence.attachmentIds.map(id=><Button key={id} size="small" href={`${base}/attachments/${id}/download`} target="_blank" rel="noreferrer">查看租約附件 #{id}</Button>)}
       {canManage&&<Button onClick={()=>edit(entry)}>編輯規則 #{entry.id}</Button>}
     </CardContent></Card>)}
-    <Dialog open={open} onClose={()=>!saving&&setOpen(false)} fullWidth maxWidth="md"><DialogTitle>{editing?`編輯租金規則（第 ${editing.version} 版）`:'新增租金規則'}</DialogTitle><DialogContent><Stack spacing={2} sx={{mt:1}}>{error&&<Alert severity="error">{error}</Alert>}
+    <Dialog open={open} onClose={()=>!saving&&setOpen(false)} fullWidth maxWidth="md" fullScreen={phone}><DialogTitle>{editing?`編輯租金規則（第 ${editing.version} 版）`:'新增租金規則'}</DialogTitle><DialogContent><Stack spacing={2} sx={{mt:1}}>{error&&<Alert severity="error">{error}</Alert>}
+      {form.status==='confirmed'?<PendingList title="存為「已確認」前還缺" items={confirmBlockers(form,isPercentage,confirmationUnsupported).map(label=>({key:label,label}))} doneText="確認所需欄位已齊，可儲存為已確認規則。"/>:<Alert severity="info">目前存為「待確認」：可先保存未完成的資料；改為「已確認」時會列出還缺的欄位。</Alert>}
       <Alert severity="info">既有來源原值與備註會保留；未確認欄位可以保持待確認。</Alert>{unsupported&&<Alert severity="warning">此規則類型（{form.calculationType}）尚未支援確認；可更新備件及保留待確認狀態，不會轉換為比例租金。</Alert>}
       {confirmationUnsupported&&!unsupported&&<Alert severity="info">此公式可供手動試算；正式確認與自動付款週期仍待核對，請保留待確認狀態。</Alert>}
       <RentRuleContract base={base} stationId={stationId} busy={saving} ids={attachments.split(/[,，、\s]+/).map(Number).filter(n=>Number.isSafeInteger(n)&&n>0)} onIds={ids=>setAttachments(ids.join('、'))} onUse={values=>setForm(f=>({...f,...Object.fromEntries(Object.entries(values).filter(([k,v])=>v!=null&&v!==''&&(k==='payee'||!f[k as keyof Rule])))}))}/>
@@ -93,6 +96,10 @@ export default function StationRentRules({base,stationId}:{base:string;stationId
   </CardContent></Card>;
 }
 
+/** 與「儲存租金規則」按鈕的停用條件相同，只是把原因列出來（2026-12-08 欄位分級：② 待補集中）。 */
+export function confirmBlockers(form:{payee?:string|null;ruleSource?:string|null;percent?:string|null;taxPercent?:string|null;validFrom?:string|null;cycleAnchor?:string|null},isPercentage:boolean,unsupported:boolean):string[]{
+ return [unsupported&&'此公式尚不支援確認（請保留待確認）',!form.payee?.trim()&&'收款對象',!form.ruleSource?.trim()&&'規則來源／確認依據',isPercentage&&!form.percent?.trim()&&'租金比例（%）',!form.taxPercent?.trim()&&'租金稅率（%）',!form.validFrom&&'規則生效日',!form.cycleAnchor&&'週期起算日'].filter((x):x is string=>!!x);
+}
 const calculationLabels:Record<string,string>={notApplicable:'不需付租金',percentage:'收入比例',fixed:'固定租金',areaRate:'面積計租',percentageFloor:'收入比例與保底比較',annualReference:'年租金參考比較'};
 function fallbackFormula(r:Rule){
  if(r.calculationType==='notApplicable'&&r.rentRequired===false)return '業主自建案，不需付租金；不影響電費流程';

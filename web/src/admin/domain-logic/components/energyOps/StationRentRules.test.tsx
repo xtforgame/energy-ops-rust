@@ -1,7 +1,7 @@
 import {cleanup,fireEvent,render,screen,waitFor} from '@testing-library/react';
 import {afterEach,beforeEach,describe,expect,it,vi} from 'vitest';
 import {energyHttp} from '@/api/energy';
-import StationRentRules from './StationRentRules';
+import StationRentRules,{confirmBlockers} from './StationRentRules';
 vi.mock('@/api/energy',()=>({energyHttp:{get:vi.fn(),post:vi.fn()}}));
 const entry={id:7,version:2,rule:{payee:'地主甲',basis:'untaxed',percent:'8',taxPercent:'5',rounding:'total',transfer:true,cycleMonths:3,cycleAnchor:'2026-01-01',validFrom:'2026-01-01',validTo:null,status:'confirmed',ruleSource:'承辦確認',leaseEvidence:{status:'missing',attachmentIds:[]}}};
 beforeEach(()=>vi.resetAllMocks());
@@ -114,4 +114,12 @@ it('labels owner built stations as no rent without a missing formula',async()=>{
  vi.mocked(energyHttp.get).mockResolvedValue({data:{items:[{...entry,rule:{...entry.rule,calculationType:'notApplicable',rentRequired:false}}],canManage:false}} as any);
  render(<StationRentRules base="/api/test" stationId={70}/>);
  expect(await screen.findByText('計算方式：業主自建案，不需付租金；不影響電費流程')).toBeTruthy();expect(screen.queryByText(/來源公式尚待釐清/)).toBeNull();expect(screen.getByText('租金適用狀態：不需付租金；不影響電費流程')).toBeTruthy();
+});
+
+it('存為已確認前列出與儲存按鈕停用條件相同的缺項', () => {
+ const full={payee:'合成地主',ruleSource:'合約第 3 條',percent:'8',taxPercent:'5',validFrom:'2026-01-01',cycleAnchor:'2026-01-01'};
+ expect(confirmBlockers(full,true,false)).toEqual([]);
+ expect(confirmBlockers({...full,percent:'',taxPercent:' '},true,false)).toEqual(['租金比例（%）','租金稅率（%）']);
+ expect(confirmBlockers({...full,percent:''},false,false)).toEqual([]);
+ expect(confirmBlockers({...full,payee:null,cycleAnchor:''},false,true)).toEqual(['此公式尚不支援確認（請保留待確認）','收款對象','週期起算日']);
 });

@@ -390,6 +390,9 @@ export async function run(cfg: RealRunConfig, opts: { stopAfterSeg?: string } = 
     await waitFor(page, '[data-testid="easyflow-defaults-section"]');
     await page.evaluate(() => document.querySelector('[data-testid="easyflow-defaults-section"]')?.scrollIntoView({ block: 'center' }));
     await sleep(800);
+    // 2026-12-08 欄位分級：預設先以摘要呈現，按「編輯案場預設」才出現輸入框。
+    const editDefaults = await page.$('[data-testid="easyflow-defaults-edit"]');
+    if (editDefaults) { await editDefaults.click(); await sleep(300); }
     const fill = async (key: string, val: string) => {
       const h = await page.$(`[data-testid="easyflow-defaults-${key}"] input`);
       if (h) { await h.click({ clickCount: 3 }); await h.type(val); } else { log(`  !! easyflow-defaults-${key} 找不到 input`); }
