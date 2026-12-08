@@ -48,8 +48,9 @@ fn apply(item:&mut Value,data:&Value,can_review:bool){
    .or_else(||eo_domain::easyflow::confirmed_actor_default("rent",key).map(|s|("confirmedActor",json!(s))));
   let draft=saved["fields"].get(key).filter(filled).cloned();
   let (kind,value)=match (draft,fallback) {
-   // 改版前的畫面存草稿會連預設值一起存；與預設相同的值仍標預設來源，只有真的不同才算本期修改。
-   (Some(d),Some((k,f))) if d.as_str().map(str::trim)==f.as_str().map(str::trim)=>(json!(k),d),
+   // 草稿裡存了與預設相同的值（改版前畫面存草稿會連預設一起存；確認時也會凍結全部值）：
+   // 值已固定在本期、之後不跟隨預設變動，所以標「<來源>Saved」，畫面顯示「同預設值（本期已存）」。
+   (Some(d),Some((k,f))) if d.as_str().map(str::trim)==f.as_str().map(str::trim)=>(json!(format!("{k}Saved")),d),
    (Some(d),_)=>(json!("draft"),d),
    (None,Some((k,f)))=>(json!(k),f),
    (None,None)=>(Value::Null,Value::Null),
@@ -217,8 +218,8 @@ pub async fn save(core:web::Data<CoreRef>,user:CurrentUser,meta:RequestMeta,path
   apply(&mut item,&json!({"rentApplications":[{"ruleId":1,"periodStart":"a","periodEnd":"b","fields":legacy,"draftRevision":2}]}),true);
   assert_eq!(item["application"]["missingFields"],json!([]));assert_eq!(item["application"]["draftRevision"],2);
   assert_eq!(item["application"]["fields"]["paymentDate"],"2027-01-15");assert_eq!(item["application"]["fieldSources"]["companyCode"],"draft");
-  // 與預設相同的值不誤標為本期修改：摘要等於系統產生值、申請人等於已確認承辦帳號。
-  assert_eq!(item["application"]["fieldSources"]["summary"],"system");assert_eq!(item["application"]["fieldSources"]["applicant"],"confirmedActor");
+  // 與預設相同的值不誤標為本期修改，但標明已存在本期（不再跟隨預設）：摘要等於系統產生值、申請人等於已確認承辦帳號。
+  assert_eq!(item["application"]["fieldSources"]["summary"],"systemSaved");assert_eq!(item["application"]["fieldSources"]["applicant"],"confirmedActorSaved");
   assert_eq!(item["application"]["fieldSources"]["paymentDate"],"draft");
  }
  #[test]fn same_period_different_rules_stay_separate(){assert!(!same_cycle(&json!({"ruleId":1,"periodStart":"x","periodEnd":"y"}),&json!({"ruleId":2,"periodStart":"x","periodEnd":"y"})));}

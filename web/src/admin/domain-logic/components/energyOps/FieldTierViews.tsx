@@ -40,7 +40,7 @@ export function focusFieldLater(id: string) {
 
 export function SourceTag({ kind, detail }: { kind?: SourceKind; detail?: string }) {
   if (!kind) return null;
-  const color = kind === 'draft' ? 'secondary.main' : kind === 'stationDefault' ? 'info.main' : 'text.secondary';
+  const color = kind === 'draft' ? 'secondary.main' : kind === 'stationDefault' ? 'info.main' : kind === 'pinned' ? 'warning.dark' : 'text.secondary';
   return (
     <Typography component="span" variant="caption" title={detail} data-source={kind}
       sx={{ ml: 1, color, whiteSpace: 'nowrap', fontWeight: kind === 'draft' ? 700 : 400 }}>
@@ -129,7 +129,7 @@ export function EditableFieldGroup({
               slotProps={{ inputLabel: { shrink: true } }}
               value={values[row.key] ?? ''} onChange={(e) => onChange(row.key, e.target.value)}
               error={row.state === 'missing' && !(values[row.key] ?? '').trim()}
-              helperText={row.source ? `目前來源：${sourceLabels[row.source]}${row.source === 'stationDefault' ? '（在這裡改只影響本次）' : row.source === 'draft' ? '（清空後恢復案場預設或系統值）' : ''}` : ' '}
+              helperText={row.source ? `目前來源：${sourceLabels[row.source]}${row.source === 'stationDefault' ? '（在這裡改只影響本次）' : row.source === 'draft' ? '（清空後恢復案場預設或系統值）' : row.source === 'pinned' ? '（已存在本期，不跟隨之後的預設變動；清空即恢復跟隨）' : ''}` : ' '}
               sx={{ gridColumn: row.wide ? '1 / -1' : undefined }} />
           ) : (
             <Box key={row.key} sx={{ gridColumn: row.wide ? '1 / -1' : undefined, minWidth: 0 }}><FieldList rows={[row]} /></Box>

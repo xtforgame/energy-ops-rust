@@ -122,3 +122,12 @@ describe('欄位分級：租金付款預覽',()=>{
   expect(screen.getByTestId('rent-application-fields').querySelectorAll('[data-source]').length).toBe(0);
  });
 });
+
+it('草稿裡存了與預設相同的值：標「同預設值（本期已存）」，編修時說明清空會恢復跟隨預設',()=>{
+ const r=rental();r.application={...r.application,missingFields:[],canEdit:true,fieldSources:{companyCode:'stationDefaultSaved',applicant:'confirmedActorSaved',paymentDate:'draft'}};
+ render(<RentalApplicationPanel base="/energy" r={r} onSaved={()=>{}} onDirty={()=>{}}/>);
+ const tag=(k:string)=>screen.getByTestId('rent-application-fields').querySelector(`[data-field=${k}] [data-source]`)?.textContent;
+ expect(tag('companyCode')).toBe('同預設值（本期已存）');expect(tag('applicant')).toBe('同預設值（本期已存）');expect(tag('paymentDate')).toBe('本次修改');
+ fireEvent.click(screen.getByRole('button',{name:'修改本期申請'}));
+ expect(screen.getAllByText(/已存在本期，不跟隨之後的預設變動；清空即恢復跟隨/)).toHaveLength(2);
+});

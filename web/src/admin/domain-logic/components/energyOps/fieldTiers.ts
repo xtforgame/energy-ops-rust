@@ -6,7 +6,7 @@
  */
 
 /** 值從哪裡來。決定旁邊的來源標籤，也決定「改哪裡」：本次修改改草稿，案場預設改案場設定。 */
-export type SourceKind = 'bill' | 'station' | 'stationDefault' | 'rule' | 'system' | 'draft';
+export type SourceKind = 'bill' | 'station' | 'stationDefault' | 'rule' | 'system' | 'draft' | 'pinned';
 
 export const sourceLabels: Record<SourceKind, string> = {
   bill: '原單',
@@ -15,11 +15,14 @@ export const sourceLabels: Record<SourceKind, string> = {
   rule: '系統規則',
   system: '系統預設',
   draft: '本次修改',
+  /** 草稿裡存了與預設相同的值：目前一樣，但已固定在本期，之後不跟隨預設變動；清空即恢復跟隨。 */
+  pinned: '同預設值（本期已存）',
 };
 
 /** 電費 EF 申請：後端每欄回一段 source 文字（easyflow.rs build_application），依前綴分類。 */
 export function classifyBillSource(source: string | null | undefined): SourceKind {
   const s = (source ?? '').trim();
+  if (s.includes('本期草稿已存同值')) return 'pinned';
   if (s.includes('承辦人填寫')) return 'draft';
   if (s.includes('easyflowDefaults')) return 'stationDefault';
   if (/^今天|工作日|^申請日期 \+/.test(s)) return 'system';
@@ -30,6 +33,7 @@ export function classifyBillSource(source: string | null | undefined): SourceKin
 
 /** 租金申請：後端 fieldSources（rent_cases.rs apply）。舊後端沒有這欄時回 undefined，畫面就不標來源。 */
 export function classifyRentSource(source: string | null | undefined): SourceKind | undefined {
+  if (source?.endsWith('Saved')) return 'pinned';
   switch (source) {
     case 'draft': return 'draft';
     case 'stationDefault': return 'stationDefault';

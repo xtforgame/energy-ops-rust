@@ -15,6 +15,7 @@ describe('欄位來源分類', () => {
     expect(classifyBillSource('依已提供台電開票作業範例：申請日起七個工作日預估（排除週末；特殊休假可修正）')).toBe('system');
     expect(classifyBillSource('承辦人填寫（申請草稿）')).toBe('draft');
     expect(classifyBillSource(undefined)).toBe('rule');
+    expect(classifyBillSource('station.data.easyflowDefaults.companyCode（未設定則待確認）（本期草稿已存同值）')).toBe('pinned');
   });
   it('租金 fieldSources 對應；舊後端沒有來源時不猜', () => {
     expect(classifyRentSource('draft')).toBe('draft');
@@ -22,6 +23,8 @@ describe('欄位來源分類', () => {
     expect(classifyRentSource('confirmedActor')).toBe('rule');
     expect(classifyRentSource('today')).toBe('system');
     expect(classifyRentSource(undefined)).toBeUndefined();
+    expect(classifyRentSource('stationDefaultSaved')).toBe('pinned');
+    expect(classifyRentSource('confirmedActorSaved')).toBe('pinned');
   });
 });
 
