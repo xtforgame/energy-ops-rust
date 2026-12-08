@@ -154,6 +154,7 @@
 | POST | `E/contracts`（新增；`contractNo`／`landownerId`／`validFrom` 必填；`stationIds` 同步 `mn_energy_contract_station`；寫 `contract.created`） | MASTER_MANAGE |
 | GET | `E/contracts/{contractId}` | FLOW_VIEW |
 | PATCH | `E/contracts/{contractId}`（整包送上來；`validTo` 早於 `validFrom` 回 400 `bad_date_range`；`paymentFrequency` 不在白名單回 400 `bad_payment_frequency`；寫 `contract.updated`） | MASTER_MANAGE |
+| PUT | `E/contracts/{contractId}/bill-codes`（body `billCodes`、`expectedBillCodes`；同一交易鎖住合約、比對讀到的舊代號，不同回 409 `contract_bill_codes_changed`、不寫入也不建綁定；相同才只寫 `bill_codes` 並依代號建工作流綁定，回合約＋`workflowBindings`；其他欄位與案場、地主關聯不碰） | MASTER_MANAGE |
 | GET | `E/contracts/{contractId}/attachments`（卡 20261118-0810-a2 S2：合約檔清單） | `energy:attachment:download` |
 | POST | `E/contracts/{contractId}/attachments`（multipart；合約檔上傳，照抄 `upload_to_execution`） | `energy:attachment:upload` |
 | POST | `E/imports/stations`（卡 20261118-0810-a2 S3：multipart `file`＋`dryRun=1|0`，匯入「發電案場清單」；有任何錯整批不寫，回 `{dryRun, created, updated, skipped, errors}`） | MASTER_MANAGE |

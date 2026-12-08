@@ -170,6 +170,8 @@ export const ENERGY_ROUTES: EnergyRoute[] = [
   { method: 'POST', path: '/contracts' },
   { method: 'GET', path: '/contracts/:contractId' },
   { method: 'PATCH', path: '/contracts/:contractId' },
+  // 卡 20261209-0450 驗收 1：只改電費代號（比對讀到的舊代號，衝突 409）。
+  { method: 'PUT', path: '/contracts/:contractId/bill-codes' },
   { method: 'GET', path: '/contracts/:contractId/attachments', adapt: unwrapItems },
   { method: 'POST', path: '/contracts/:contractId/attachments' },
   { method: 'POST', path: '/imports/stations' },

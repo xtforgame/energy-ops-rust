@@ -4,7 +4,7 @@ import { energyHttp } from '@/api/energy';
 import { LaneDetail, myActions, turnText, type SiteReadiness } from './SiteLanes';
 import { RentRuleTask } from './siteTasks/RentRuleTask';
 import { ContractTask } from './siteTasks/ContractTask';
-import { contractPatchBody } from './siteTasks/BillCodeTask';
+import { BillCodeTask, billCodesBody } from './siteTasks/BillCodeTask';
 import { SiteTaskPanel } from './siteTasks/SiteTaskPanel';
 
 vi.mock('@/api/energy', () => ({ energyHttp: { get: vi.fn(), post: vi.fn(), patch: vi.fn(), put: vi.fn() }, energyBase: () => '/api/test' }));
@@ -90,9 +90,19 @@ describe('從列表開任務：帶入已知資料、不重選', () => {
     fireEvent.click(screen.getByTestId('contract-save'));
     await waitFor(() => expect(energyHttp.post).toHaveBeenCalledWith('/api/test/contracts', expect.objectContaining({ contractNo: 'C-1', stationIds: [247], landownerIds: [10], billCodes: [], rentCalcCode: undefined })));
   });
-  it('補電費代號的整包更新保留案場與地主關聯', () => {
-    const body = contractPatchBody({ contractNo: 'C', validFrom: '2022-01-01', stations: [{ id: 1 }, { id: 2 }], landowners: [{ id: 5 }], billCodes: [], rentCalcCode: 'R-B', stage: 'operating' }, { billCodes: ['E-A'] });
-    expect(body).toMatchObject({ stationIds: [1, 2], landownerIds: [5], billCodes: ['E-A'], rentCalcCode: 'R-B', stage: 'operating' });
+  it('補電費代號只送代號與讀到的舊代號（不送其他合約欄位）', () => {
+    expect(billCodesBody(['E-B'], ['E-A'])).toEqual({ billCodes: ['E-A'], expectedBillCodes: ['E-B'] });
+    expect(billCodesBody(undefined, ['E-A'])).toEqual({ billCodes: ['E-A'], expectedBillCodes: [] });
+  });
+  it('補電費代號走只改代號的端點；別人已改過時提示重開、不覆蓋', async () => {
+    vi.mocked(energyHttp.get).mockResolvedValue({ data: { id: 9, contractNo: 'C-1', validFrom: '2022-01-01', billCodes: [], note: '原備註' } } as any);
+    vi.mocked(energyHttp.put).mockRejectedValue({ response: { status: 409, data: { details: { current: ['E-B'] } } } });
+    render(<BillCodeTask base="/api/test" item={site()} open onClose={() => {}} onDone={() => {}} />);
+    fireEvent.click(await screen.findByTestId('bill-code-E-A'));
+    fireEvent.click(screen.getByTestId('bill-code-save'));
+    await screen.findByText(/剛被別人改成「E-B」/);
+    expect(energyHttp.put).toHaveBeenCalledWith('/api/test/contracts/9/bill-codes', { billCodes: ['E-A'], expectedBillCodes: [] });
+    expect(energyHttp.patch).not.toHaveBeenCalled();
   });
 });
 

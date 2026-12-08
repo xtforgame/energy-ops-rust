@@ -5,23 +5,14 @@ import { BILL_CODE_NAMES } from '../contractCodes';
 import { TaskShell, apiMessage, known } from './TaskShell';
 import type { SiteReadiness } from '../SiteLanes';
 
-/** 合約 GET 回來的形狀 → PATCH 要的整包（後端是整包覆寫；案場、地主要轉成 id 陣列，不然關聯會被軟刪）。 */
-export function contractPatchBody(view: any, override: Record<string, unknown>) {
-  return {
-    contractNo: view.contractNo, contractType: view.contractType ?? undefined,
-    landownerIds: view.landowners?.length ? view.landowners.map((l: any) => l.id) : (view.landownerId ? [view.landownerId] : []),
-    stationIds: (view.stations ?? []).map((s: any) => s.id),
-    signedOn: view.signedOn ?? undefined, validFrom: view.validFrom, validTo: view.validTo ?? undefined,
-    renewalRemindOn: view.renewalRemindOn ?? undefined, termsVersion: view.termsVersion ?? undefined,
-    paymentFrequency: view.paymentFrequency ?? undefined, paymentTerms: view.paymentTerms ?? undefined, stage: view.stage ?? undefined,
-    billCodes: view.billCodes ?? [], rentCalcCode: view.rentCalcCode ?? undefined, rentPayCode: view.rentPayCode ?? undefined,
-    ...override,
-  };
+/** 送到只改代號的端點：新代號＋畫面讀到的舊代號（後端在同一交易比對，不同就 409，不覆蓋別人剛存的）。 */
+export function billCodesBody(readCodes: string[] | null | undefined, codes: string[]) {
+  return { billCodes: codes, expectedBillCodes: readCodes ?? [] };
 }
 
 /**
  * 既有合約補電費代號（研究 Q1）。現行電費送審不看代號；代號決定「存合約時自動建立哪種工作流綁定」，案場有主電號才綁得上。
- * 只改代號，其他合約欄位原樣帶回。
+ * 只改代號：走 `PUT /contracts/{id}/bill-codes`，其他合約欄位與案場、地主關聯都不碰（卡 20261209-0450 驗收 1）。
  */
 export const BillCodeTask: React.FC<{ base: string; item: SiteReadiness; open: boolean; onClose: () => void; onDone: () => void }> = ({ base, item, open, onClose, onDone }) => {
   const contractId = item.context?.contract?.id;
@@ -41,14 +32,19 @@ export const BillCodeTask: React.FC<{ base: string; item: SiteReadiness; open: b
   const save = async () => {
     setSaving(true); setError(null);
     try {
-      const { data } = await energyHttp.patch(`${base}/contracts/${contractId}`, contractPatchBody(view, { billCodes: codes }));
+      const { data } = await energyHttp.put(`${base}/contracts/${contractId}/bill-codes`, billCodesBody(view?.billCodes, codes));
       const b = Array.isArray(data?.workflowBindings) ? data.workflowBindings : [];
       const created = b.filter((x: any) => x.result === 'created').length;
       const noMeter = b.some((x: any) => x.result === 'noMeter');
       setResult(created ? `已建立 ${created} 條工作流綁定。` : noMeter ? '代號已存；案場沒有主電號，工作流綁定等主電號補上後再綁。' : '代號已存。');
       onDone();
     } catch (e: any) {
-      setError(apiMessage(e, '代號沒有存進去'));
+      if (e?.response?.status === 409) {
+        const current = e?.response?.data?.details?.current as string[] | undefined;
+        setError(`這份合約的電費代號剛被別人改成「${current?.length ? current.join('、') : '未設定'}」，這次沒有存。請關閉後重新開啟，看過最新的代號再決定。`);
+      } else {
+        setError(apiMessage(e, '代號沒有存進去'));
+      }
     } finally { setSaving(false); }
   };
 
@@ -64,7 +60,7 @@ export const BillCodeTask: React.FC<{ base: string; item: SiteReadiness; open: b
         {Object.entries(BILL_CODE_NAMES).map(([k, v]) => (
           <FormControlLabel key={k} label={`${k} ${v}`} control={<Checkbox checked={codes.includes(k)} onChange={(e) => setCodes((c) => (e.target.checked ? [...c, k] : c.filter((x) => x !== k)))} inputProps={{ 'data-testid': `bill-code-${k}` } as any} />} />
         ))}
-        <Typography variant="body2" color="text.secondary">一個案場可以同時有開票與付款（例如 E-A＋E-B）。合約的其他欄位不會被改動。</Typography>
+        <Typography variant="body2" color="text.secondary">一個案場可以同時有開票與付款（例如 E-A＋E-B）。這裡只改代號；合約的其他欄位、掛的案場與地主都不會被改動。</Typography>
       </Stack>}
       after={result ?? '列表電費格的「自動流程綁定缺電費代號」會消失；送審狀態不變。'}
       error={error}

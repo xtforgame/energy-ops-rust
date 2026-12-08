@@ -178,3 +178,48 @@ async fn main_meter_fill_only_when_unique_and_empty() {
     let again = in_tx!(app, tx => eo_energy::master_data::fill_main_meter_if_unique(&mut tx, &ctx, unique, false, "測試").await).unwrap();
     assert_eq!(again, "kept");
 }
+
+/// 驗收 1：補電費代號只改代號。原本有值的簽約方式、分期數、備註與案場／地主關聯都保留；
+/// 別人在讀取後改過代號時回 409，代號維持別人的值，工作流綁定沒有任何變更；沒有主檔權的人 403。
+#[actix_web::test]
+async fn bill_codes_only_update_keeps_other_fields_and_rejects_stale() {
+    let app = TestApp::new().await;
+    let (admin, org) = app.energy_org("bill-codes-only").await;
+    let lo = app.landowner(org, "地主").await;
+    let lo2 = app.landowner(org, "地主二").await;
+    let sid = app.station(org, lo, "77-77-7777-77-7", "代號案場").await;
+    let sid2 = app.station(org, lo2, "77-77-7777-77-8", "代號案場二").await;
+    let c = expect_status!(app.post(&admin, &app.e(org, "/contracts"), json!({"contractNo": "C-BILL", "landownerIds": [lo, lo2], "stationIds": [sid, sid2],
+        "validFrom": "2022-01-01", "rentCalcCode": "R-B", "rentPayCode": "RP-1"})).await, 200);
+    let cid = c["id"].as_i64().unwrap();
+    sqlx::query("UPDATE tbl_energy_contract SET sign_method = '公證', installment_total = 3, note = '原備註' WHERE id = $1").bind(cid).execute(&app.core.pool).await.unwrap();
+    let url = app.e(org, &format!("/contracts/{cid}/bill-codes"));
+    let operator = app.member(org, "operator", Some("energy:operator")).await;
+    expect_status!(app.put(&operator, &url, json!({"billCodes": ["E-A"], "expectedBillCodes": []})).await, 403);
+
+    let ok = expect_status!(app.put(&admin, &url, json!({"billCodes": ["E-A"], "expectedBillCodes": []})).await, 200);
+    assert_eq!(ok["billCodes"], json!(["E-A"]));
+    assert!(ok["workflowBindings"].is_array(), "與整包編輯合約相同，回傳綁定結果");
+    let row: (Option<String>, Option<i32>, Option<String>, Option<String>, Option<String>, Vec<String>) = sqlx::query_as(
+        "SELECT sign_method, installment_total, note, rent_calc_code, rent_pay_code, bill_codes FROM tbl_energy_contract WHERE id = $1",
+    ).bind(cid).fetch_one(&app.core.pool).await.unwrap();
+    assert_eq!(row, (Some("公證".into()), Some(3), Some("原備註".into()), Some("R-B".into()), Some("RP-1".into()), vec!["E-A".to_string()]));
+    let stations: i64 = app.scalar_i64(&format!("SELECT count(*) FROM mn_energy_contract_station WHERE contract_id = {cid} AND deleted_at IS NULL")).await;
+    let owners: i64 = app.scalar_i64(&format!("SELECT count(*) FROM mn_energy_contract_landowner WHERE contract_id = {cid} AND deleted_at IS NULL")).await;
+    assert_eq!((stations, owners), (2, 2), "案場與地主關聯不動");
+
+    // 另一個人先把代號改成 E-B；畫面還停在讀到 E-A 時送出 → 409，不覆蓋，綁定不變。
+    expect_status!(app.put(&admin, &url, json!({"billCodes": ["E-B"], "expectedBillCodes": ["E-A"]})).await, 200);
+    let bindings_before = app.scalar_i64("SELECT count(*) FROM tbl_energy_workflow_binding WHERE deleted_at IS NULL").await;
+    let audits_before = app.scalar_i64(&format!("SELECT count(*) FROM tbl_energy_audit_event WHERE target_id = '{cid}' AND type = 'contract.updated'")).await;
+    let stale = app.put(&admin, &url, json!({"billCodes": ["E-A", "E-C"], "expectedBillCodes": ["E-A"]})).await;
+    assert_eq!(stale.0.as_u16(), 409, "{:?}", stale.1);
+    assert_eq!(stale.1["details"]["current"], json!(["E-B"]));
+    let codes: Vec<String> = sqlx::query_scalar("SELECT bill_codes FROM tbl_energy_contract WHERE id = $1").bind(cid).fetch_one(&app.core.pool).await.unwrap();
+    assert_eq!(codes, vec!["E-B".to_string()]);
+    assert_eq!(app.scalar_i64("SELECT count(*) FROM tbl_energy_workflow_binding WHERE deleted_at IS NULL").await, bindings_before, "衝突時不留工作流變更");
+    assert_eq!(app.scalar_i64(&format!("SELECT count(*) FROM tbl_energy_audit_event WHERE target_id = '{cid}' AND type = 'contract.updated'")).await, audits_before);
+    // 其他欄位到最後都還在。
+    let note: Option<String> = sqlx::query_scalar("SELECT note FROM tbl_energy_contract WHERE id = $1").bind(cid).fetch_one(&app.core.pool).await.unwrap();
+    assert_eq!(note.as_deref(), Some("原備註"));
+}
