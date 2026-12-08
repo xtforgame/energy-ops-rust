@@ -133,6 +133,8 @@ export const ENERGY_ROUTES: EnergyRoute[] = [
   { method: 'GET', path: '/stations', adapt: unwrapItems },
   { method: 'POST', path: '/stations' },
   { method: 'GET', path: '/station-list', adapt: unwrapItems },
+  // 卡 20261209-0450：兩條線就緒（回 canManage／canAct／summary，不拆 items）。
+  { method: 'GET', path: '/station-readiness' },
   { method: 'PATCH', path: '/stations/:stationId' },
   { method: 'GET', path: '/unbound-stations', adapt: unwrapItems },
   { method: 'GET', path: '/stations/:stationId/overview' },

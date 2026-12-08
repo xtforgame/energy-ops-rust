@@ -122,6 +122,7 @@ pub fn assess(f: &SiteFacts) -> Value {
                 "landownerIds": c.landowner_ids, "attachmentCount": c.attachment_count,
             })),
             "activeContracts": f.active_contracts.len(),
+            "latestExpiredTo": f.latest_expired_to,
             "allocationOwnerIds": owner_ids,
             "owners": f.owners.iter().map(|o| json!({ "id": o.id, "name": o.name })).collect::<Vec<_>>(),
             "ruleId": f.rule.as_ref().map(|r| r.id),
