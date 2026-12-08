@@ -128,7 +128,7 @@ pub fn assess(f: &SiteFacts) -> Value {
             "ruleId": f.rule.as_ref().map(|r| r.id),
             "ruleVersion": f.rule.as_ref().map(|r| r.version),
             "ruleStatus": f.rule.as_ref().map(|r| r.status.clone()),
-            "meterCount": f.meter_count, "hasMainMeter": f.has_main_meter,
+            "meterCount": f.meter_count, "hasMainMeter": f.has_main_meter, "spvName": f.spv_name,
             "payeeUnverified": payee_differs(f),
         },
     })
