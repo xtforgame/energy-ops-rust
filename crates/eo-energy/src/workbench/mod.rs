@@ -214,8 +214,9 @@ pub async fn update_calendar_event(tx: &mut Tx<'_>, ctx: &Ctx, id: i64, b: &Valu
 
 /// 呼叫者在這個組織實際持有的能源權限（逐一問，分區判斷用）。
 pub async fn energy_permissions_of(ctx: &Ctx) -> ApiResult<Vec<String>> {
-    const CANDIDATES: [&str; 10] = [
+    const CANDIDATES: [&str; 11] = [
         "energy:operator",
+        "energy:master:manage",
         "energy:flow:act",
         "energy:flow:view",
         "energy:flow:view-all",
@@ -260,6 +261,9 @@ pub async fn landing(tx: &mut Tx<'_>, ctx: &Ctx, user_id: i64) -> ApiResult<Valu
     let has = |p: &str| perms.iter().any(|x| x == p);
     let (route, reason) = if has("energy:workflow:manage") {
         ("energyWorkflowConsole", "admin")
+    } else if has("energy:master:manage") && !has("energy:workflow:manage") {
+        // 卡 20261209-0450：只持有主檔維護權（自訂建檔角色）落在建檔首頁；內建角色的落點不變（系統管理員仍是流程總覽）。
+        ("energyOnboardingConsole", "builder")
     } else if has("energy:member:manage") {
         // 高階主管必須排在財務前面：CXO 也綁了 finance:act。
         ("energyDashboardConsole", "cxo")
