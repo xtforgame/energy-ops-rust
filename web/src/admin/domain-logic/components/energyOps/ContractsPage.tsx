@@ -12,7 +12,7 @@ import { energyHttp, energyBase, attachmentDownloadUrl } from '@/api/energy';
 import { useNotify, useTranslate } from 'react-admin';
 import { useSelection } from '@/platform/selection/store';
 import { apiErrorCode } from '../../../dataProvider/apiError';
-import { EnergyPageFrame, EmptyRow } from './shared';
+import { EnergyPageFrame, EmptyRow, useCanManageMasters } from './shared';
 
 /** 卡 20261118-0810-a2 小修（照卡 A commit fdbc0db 的寫法）：附件上傳時間存的是 UTC ISO 字串，
  *  直接印出來給人看會變成 UTC，要轉成本地時間。後端存的 UTC 不動，只管顯示這一層。 */
@@ -82,6 +82,7 @@ const ContractsPage: React.FC = () => {
   const notify = useNotify();
   const translate = useTranslate();
   const orgId = useSelection()?.organizationId;
+  const canManage = useCanManageMasters();
   const base = energyBase(orgId);
 
   const [loading, setLoading] = React.useState(false);
@@ -229,9 +230,13 @@ const ContractsPage: React.FC = () => {
           <Tooltip title={translate('ra.action.refresh')}>
             <IconButton onClick={load} disabled={loading}><RefreshIcon /></IconButton>
           </Tooltip>
-          <Button variant="contained" startIcon={<AddIcon />} onClick={openCreate} data-testid="contract-new">
-            {translate('energy.contracts.newContract')}
-          </Button>
+          {canManage ? (
+            <Button variant="contained" startIcon={<AddIcon />} onClick={openCreate} data-testid="contract-new">
+              {translate('energy.contracts.newContract')}
+            </Button>
+          ) : (
+            <Typography variant="body2" color="text.secondary" data-testid="contract-no-manage-note">新增或修改合約要有主檔維護權限（目前是系統管理員）。</Typography>
+          )}
         </Stack>
       </Stack>
 
@@ -272,7 +277,7 @@ const ContractsPage: React.FC = () => {
                   <TableCell align="right" data-testid="contract-attachment-count">{r.attachmentCount}</TableCell>
                   <TableCell>
                     <Button size="small" onClick={() => openEdit(r)} data-testid="contract-edit">
-                      {translate('ra.action.edit')}
+                      {canManage ? translate('ra.action.edit') : translate('ra.action.show')}
                     </Button>
                   </TableCell>
                 </TableRow>
@@ -460,9 +465,9 @@ const ContractsPage: React.FC = () => {
         </DialogContent>
         <DialogActions>
           <Button onClick={() => setOpen(false)}>{translate('ra.action.cancel')}</Button>
-          <Button variant="contained" onClick={save} disabled={saving || !form.contractNo || !form.validFrom} data-testid="contract-form-save">
+          {canManage && <Button variant="contained" onClick={save} disabled={saving || !form.contractNo || !form.validFrom} data-testid="contract-form-save">
             {translate('ra.action.save')}
-          </Button>
+          </Button>}
         </DialogActions>
       </Dialog>
     </EnergyPageFrame>

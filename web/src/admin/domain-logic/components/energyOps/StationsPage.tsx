@@ -3,7 +3,7 @@ import * as React from 'react';
 import {
   Box, Card, CardContent, Typography, Table, TableHead, TableBody, TableRow, TableCell,
   Stack, Tooltip, IconButton, TextField, Button, Dialog, DialogTitle, DialogContent, DialogActions,
-  MenuItem, Select, InputLabel, FormControl, Chip, FormControlLabel, Switch,
+  MenuItem, Select, InputLabel, FormControl, FormControlLabel, Switch, ToggleButton, ToggleButtonGroup, useMediaQuery, useTheme,
 } from '@mui/material';
 import RefreshIcon from '@mui/icons-material/Refresh';
 import AddIcon from '@mui/icons-material/Add';
@@ -16,10 +16,12 @@ import { apiErrorCode } from '../../../dataProvider/apiError';
 import {
   EnergyPageFrame, EmptyRow, StatusChip, jvTokens,
 } from './shared';
-import { stationRoute } from './routes';
-import OnboardDialog from './OnboardDialog';
+import { billListRoute, stationRoute } from './routes';
 import CoreTableImportDialog from './CoreTableImportDialog';
-import { LaneCell, LaneSummaryLine, useSiteReadiness } from './SiteLanes';
+import {
+  ActionButtons, FILTER_LABEL, LaneDetail, LaneSummaryLine, matchFilter, myActions, turnText, useSiteReadiness,
+  type SiteAction, type SiteFilter, type SiteReadiness,
+} from './SiteLanes';
 
 interface StationRow {
   id: number; name: string; status: string; projectCode: string | null; siteType: string | null;
@@ -71,10 +73,44 @@ const StationsPage: React.FC = () => {
     skipped: number; errors: Array<{ row: number; column: string; code: string; message: string }>;
   } | null>(null);
   const [importing, setImporting] = React.useState(false);
-  const [onboardOpen, setOnboardOpen] = React.useState(false);
   const [coreTableImportOpen, setCoreTableImportOpen] = React.useState(false);
   const readiness = useSiteReadiness(base, !!orgId);
   const laneOf = (id: number) => readiness.data?.items.find((x) => x.stationId === id);
+  const perms = { canManage: !!readiness.data?.canManage, canAct: !!readiness.data?.canAct };
+  const theme = useTheme();
+  const wide = useMediaQuery(theme.breakpoints.up('md'));
+  const [filter, setFilter] = React.useState<SiteFilter>('all');
+  const [task, setTask] = React.useState<{ item: SiteReadiness; action: SiteAction } | null>(null);
+  const [newSiteOpen, setNewSiteOpen] = React.useState(false);
+  const shown = rows.filter((r) => { const it = laneOf(r.id); return !it || matchFilter(it, filter, perms); });
+  const openTask = (item: SiteReadiness, action: SiteAction) => {
+    if (action.task === 'pendingMatch') { navigate(billListRoute({ tab: 'pendingMatch' })); return; }
+    setTask({ item, action });
+  };
+  const nameBlock = (r: StationRow) => {
+    const it = laneOf(r.id);
+    const facts = [
+      r.siteType ? translate(`energy.siteType.${r.siteType}`) : null,
+      landowners.find((l) => l.id === r.spvPayeeId)?.name ?? null,
+      r.region, r.capacityKw ? `${r.capacityKw} kW` : null, `電號 ${r.meterCount}`,
+    ].filter(Boolean).join('・');
+    return (
+      <Box>
+        <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap">
+          <Typography component="a" href={`#${stationRoute(r.id)}`} variant="body2" fontWeight={700} data-testid="station-name-link" sx={{ color: 'inherit' }}>{r.name}</Typography>
+          <StatusChip i18nKey="energy.stations.enabledChip" value={r.enabled ? 'yes' : 'no'} />
+        </Stack>
+        <Typography variant="caption" color="text.secondary" component="div" data-testid="station-project-code">
+          {r.projectCode ?? (
+            <Tooltip title={`${translate('energy.stations.projectCodeMissing')}：${r.projectCodeMissing.join('、')}`}>
+              <span style={{ color: jvTokens.warn }}>{translate('energy.stations.projectCodeIncomplete')}</span>
+            </Tooltip>
+          )}{facts ? `・${facts}` : ''}
+        </Typography>
+        {it?.onboarding && <Typography variant="body2" sx={{ color: jvTokens.warn, fontWeight: 700 }} data-testid="site-onboarding-step">{it.onboarding.text}</Typography>}
+      </Box>
+    );
+  };
 
   const load = React.useCallback(async () => {
     if (!orgId) { setRows([]); setDenied(false); return; }
@@ -122,7 +158,6 @@ const StationsPage: React.FC = () => {
     ...(formSpv && !formSpv.code ? [`${translate('energy.stations.spv')}代號`] : []),
   ];
 
-  const openCreate = () => { setForm(emptyForm); setOpen(true); };
   const openEdit = (r: StationRow) => {
     // 編輯是整包送上來（後端：缺的欄位視同清空）——**一定要把現有值全部帶回表單**，
     // 不然使用者只改一個欄位，其他欄位（尤其序號，專案編號靠它）會被靜默清掉。
@@ -225,85 +260,95 @@ const StationsPage: React.FC = () => {
           <Tooltip title={translate('ra.action.refresh')}>
             <IconButton onClick={load} disabled={loading}><RefreshIcon /></IconButton>
           </Tooltip>
-          <Button variant="outlined" startIcon={<UploadFileIcon />} onClick={openImport} data-testid="station-import-open" sx={{ whiteSpace: 'nowrap' }}>
-            {translate('energy.stations.importExcel')}
-          </Button>
-          <Button variant="outlined" startIcon={<UploadFileIcon />} onClick={() => setCoreTableImportOpen(true)} data-testid="core-table-import-open" sx={{ whiteSpace: 'nowrap' }}>
-            {translate('energy.coreTableImport.title')}
-          </Button>
-          <Button variant="outlined" startIcon={<AddIcon />} onClick={() => setOnboardOpen(true)} data-testid="station-onboard-open" sx={{ whiteSpace: 'nowrap' }}>
-            {translate('energy.stations.onboard')}
-          </Button>
-          <Button variant="contained" startIcon={<AddIcon />} onClick={openCreate} data-testid="station-new" sx={{ whiteSpace: 'nowrap' }}>
-            {translate('energy.stations.newStation')}
-          </Button>
+          {perms.canManage && (
+            <>
+              <Button variant="outlined" startIcon={<UploadFileIcon />} onClick={openImport} data-testid="station-import-open" sx={{ whiteSpace: 'nowrap' }}>
+                {translate('energy.stations.importExcel')}
+              </Button>
+              <Button variant="outlined" startIcon={<UploadFileIcon />} onClick={() => setCoreTableImportOpen(true)} data-testid="core-table-import-open" sx={{ whiteSpace: 'nowrap' }}>
+                {translate('energy.coreTableImport.title')}
+              </Button>
+              <Button variant="contained" startIcon={<AddIcon />} onClick={() => setNewSiteOpen(true)} data-testid="station-new" sx={{ whiteSpace: 'nowrap' }}>
+                新增案場（分步建檔）
+              </Button>
+            </>
+          )}
         </Stack>
       </Stack>
 
       <Card>
         <CardContent>
-          {readiness.data && <Box mb={1.5}><LaneSummaryLine summary={readiness.data.summary} /></Box>}
-          <Table size="small" data-testid="station-list-table">
-            <TableHead>
-              <TableRow>
-                <TableCell>{translate('energy.stations.projectCode')}</TableCell>
-                <TableCell>{translate('energy.stations.name')}</TableCell>
-                <TableCell>電費</TableCell>
-                <TableCell>租金</TableCell>
-                <TableCell>{translate('energy.stations.siteType')}</TableCell>
-                <TableCell>{translate('energy.stations.spv')}</TableCell>
-                <TableCell>{translate('energy.stations.region')}</TableCell>
-                <TableCell>{translate('energy.stations.serviceDistrict')}</TableCell>
-                <TableCell align="right">{translate('energy.stations.capacityKw')}</TableCell>
-                <TableCell>{translate('energy.stations.gridDate')}</TableCell>
-                <TableCell align="right">{translate('energy.stations.meterCount')}</TableCell>
-                <TableCell>{translate('energy.stations.enabled')}</TableCell>
-                <TableCell />
-              </TableRow>
-            </TableHead>
-            <TableBody>
-              {rows.length ? rows.map((r) => (
-                <TableRow key={r.id} hover data-testid="station-row">
-                  <TableCell
-                    sx={{ cursor: 'pointer' }}
-                    onClick={() => navigate(stationRoute(r.id))}
-                    data-testid="station-project-code"
-                  >
-                    {r.projectCode ?? (
-                      <Tooltip title={`${translate('energy.stations.projectCodeMissing')}：${r.projectCodeMissing.join('、')}`}>
-                        <Chip size="small" variant="outlined" label={translate('energy.stations.projectCodeIncomplete')} sx={{ color: jvTokens.warn, borderColor: jvTokens.warn }} />
-                      </Tooltip>
-                    )}
-                  </TableCell>
-                  <TableCell sx={{ cursor: 'pointer' }} onClick={() => navigate(stationRoute(r.id))}>
-                    <Stack direction="row" gap={1} alignItems="center">
-                      <Typography variant="body2" fontWeight={600}>{r.name}</Typography>
-                      {r.meterCount === 0 && (
-                        <Chip size="small" variant="outlined" label={translate('energy.stations.noMeter')} data-testid="station-no-meter-chip" />
-                      )}
-                    </Stack>
-                  </TableCell>
-                  <TableCell sx={{ minWidth: 200 }}>{laneOf(r.id) ? <LaneCell lane={laneOf(r.id)!.bill} testId="lane-bill" /> : '—'}</TableCell>
-                  <TableCell sx={{ minWidth: 200 }}>{laneOf(r.id) ? <LaneCell lane={laneOf(r.id)!.rent} testId="lane-rent" /> : '—'}</TableCell>
-                  <TableCell>{r.siteType ? translate(`energy.siteType.${r.siteType}`) : '—'}</TableCell>
-                  <TableCell>{landowners.find((l) => l.id === r.spvPayeeId)?.name ?? '—'}</TableCell>
-                  <TableCell>{r.region ?? '—'}</TableCell>
-                  <TableCell>{r.serviceDistrict ?? '—'}</TableCell>
-                  <TableCell align="right">{r.capacityKw ?? '—'}</TableCell>
-                  <TableCell>{r.gridDate ?? '—'}</TableCell>
-                  <TableCell align="right">{r.meterCount}</TableCell>
-                  <TableCell>
-                    <StatusChip i18nKey="energy.stations.enabledChip" value={r.enabled ? 'yes' : 'no'} />
-                  </TableCell>
-                  <TableCell>
-                    <Button size="small" onClick={() => openEdit(r)} data-testid="station-edit">
-                      {translate('ra.action.edit')}
-                    </Button>
-                  </TableCell>
+          {readiness.data && (
+            <Stack direction={{ xs: 'column', md: 'row' }} justifyContent="space-between" alignItems={{ md: 'center' }} gap={1} mb={1.5}>
+              <LaneSummaryLine summary={readiness.data.summary} />
+              <ToggleButtonGroup size="small" exclusive value={filter} onChange={(_, v) => v && setFilter(v)} data-testid="site-filter" sx={{ flexWrap: 'wrap' }}>
+                {(Object.keys(FILTER_LABEL) as SiteFilter[]).map((k) => (
+                  <ToggleButton key={k} value={k} data-testid={`site-filter-${k}`} sx={{ whiteSpace: 'nowrap', px: 1.25 }}>
+                    {FILTER_LABEL[k]}{k !== 'all' && readiness.data ? `（${readiness.data.items.filter((it) => matchFilter(it, k, perms)).length}）` : ''}
+                  </ToggleButton>
+                ))}
+              </ToggleButtonGroup>
+            </Stack>
+          )}
+          {!perms.canManage && readiness.data && (
+            <Typography variant="body2" color="text.secondary" mb={1} data-testid="site-no-manage-note">
+              建檔、匯入與補主檔要有主檔維護權限（目前是系統管理員）；你在這裡可以看每個案場輪到誰{perms.canAct ? '，以及處理待指認的電費單' : ''}。
+            </Typography>
+          )}
+          {wide ? (
+            <Table size="small" data-testid="station-list-table">
+              <TableHead>
+                <TableRow>
+                  <TableCell sx={{ width: '22%' }}>{translate('energy.stations.name')}</TableCell>
+                  <TableCell sx={{ width: '27%' }}>電費</TableCell>
+                  <TableCell sx={{ width: '27%' }}>租金</TableCell>
+                  <TableCell>輪到誰・下一步</TableCell>
                 </TableRow>
-              )) : <EmptyRow colSpan={12} loading={loading} />}
-            </TableBody>
-          </Table>
+              </TableHead>
+              <TableBody>
+                {shown.length ? shown.map((r) => {
+                  const it = laneOf(r.id);
+                  const acts = it ? myActions(it, perms) : [];
+                  return (
+                    <TableRow key={r.id} hover data-testid="station-row" data-station-id={r.id} sx={{ verticalAlign: 'top' }}>
+                      <TableCell>{nameBlock(r)}</TableCell>
+                      <TableCell>{it ? <LaneDetail lane={it.bill} kind="bill" testId="lane-bill" /> : '—'}</TableCell>
+                      <TableCell>{it ? <LaneDetail lane={it.rent} kind="rent" testId="lane-rent" /> : '—'}</TableCell>
+                      <TableCell>
+                        {it && <Typography variant="body2" fontWeight={600} data-testid="site-turn">輪到：{turnText(it)}</Typography>}
+                        {it && <Box mt={0.75}><ActionButtons actions={acts} onAction={(a) => openTask(it, a)} /></Box>}
+                        {perms.canManage && (
+                          <Button size="small" onClick={() => openEdit(r)} data-testid="station-edit" sx={{ mt: 0.5, px: 0 }}>
+                            {translate('ra.action.edit')}案場資料
+                          </Button>
+                        )}
+                      </TableCell>
+                    </TableRow>
+                  );
+                }) : <EmptyRow colSpan={4} loading={loading} />}
+              </TableBody>
+            </Table>
+          ) : (
+            <Box data-testid="station-list-cards">
+              {shown.length ? shown.map((r) => {
+                const it = laneOf(r.id);
+                const acts = it ? myActions(it, perms) : [];
+                return (
+                  <Box key={r.id} component="section" data-testid="station-row" data-station-id={r.id} sx={{ py: 1.5, borderTop: 1, borderColor: 'divider' }}>
+                    {nameBlock(r)}
+                    {it && (
+                      <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr', columnGap: 1.5, mt: 1 }}>
+                        <Box><Typography variant="caption" color="text.secondary">電費</Typography><LaneDetail lane={it.bill} kind="bill" testId="lane-bill" /></Box>
+                        <Box><Typography variant="caption" color="text.secondary">租金</Typography><LaneDetail lane={it.rent} kind="rent" testId="lane-rent" /></Box>
+                      </Box>
+                    )}
+                    {it && <Typography variant="body2" fontWeight={600} mt={1} data-testid="site-turn">輪到：{turnText(it)}</Typography>}
+                    {it && acts.length > 0 && <Box mt={0.75}><ActionButtons actions={acts} onAction={(a) => openTask(it, a)} /></Box>}
+                  </Box>
+                );
+              }) : <Typography variant="body2" color="text.secondary">{loading ? '載入中…' : '沒有資料'}</Typography>}
+            </Box>
+          )}
         </CardContent>
       </Card>
 
@@ -481,14 +526,6 @@ const StationsPage: React.FC = () => {
           </Button>
         </DialogActions>
       </Dialog>
-
-      <OnboardDialog
-        open={onboardOpen}
-        onClose={() => setOnboardOpen(false)}
-        base={base}
-        landowners={landowners}
-        onCreated={() => { load(); loadLandowners(); }}
-      />
 
       <CoreTableImportDialog
         open={coreTableImportOpen}

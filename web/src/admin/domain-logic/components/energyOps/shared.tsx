@@ -136,6 +136,18 @@ export const useCanViewAllExecutions = (): boolean => {
 };
 
 /**
+ * 卡 20261209-0450：能不能寫主檔（案場、地主、合約、規則、EF 預設）。只用來決定按鈕要不要畫，後端仍是真相。
+ * 未載入時回 false（保守）：寧可晚一點出現按鈕，也不要讓沒權限的人按了才吃 403。
+ */
+export const useCanManageMasters = (): boolean => {
+  const { permissions } = usePermissions<string[]>();
+  if (!permissions) return false;
+  return permissions.includes('*')
+    || permissions.includes('energy:master:manage')
+    || permissions.includes('platform:rbac:manage');
+};
+
+/**
  * 四頁共用的外框：處理「沒選組織 / 沒權限 / 載入中」三種狀態。
  *
  * 前端 gating 只是 UX —— **後端 BFF 才是真相**。

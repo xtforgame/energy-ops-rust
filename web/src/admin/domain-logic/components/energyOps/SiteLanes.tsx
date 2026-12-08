@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { Box, Chip, Stack, Typography } from '@mui/material';
+import { Box, Button, Chip, Stack, Typography } from '@mui/material';
 import { energyHttp } from '@/api/energy';
 import { jvTokens } from './shared';
 
@@ -9,13 +9,15 @@ import { jvTokens } from './shared';
  */
 export type LaneState = 'ready' | 'waitBill' | 'todo' | 'waitOthers' | 'notApplicable' | 'off';
 export type Owner = 'builder' | 'collector' | 'asset' | 'rentReview' | 'system';
-export type TaskKey = 'landowner' | 'contract' | 'billCode' | 'rentRule' | 'easyflow' | 'allocation';
+export type TaskKey = 'landowner' | 'contract' | 'billCode' | 'rentRule' | 'easyflow' | 'allocation' | 'pendingMatch';
 
 export interface LaneNext { owner: Owner; task: TaskKey | null; taskLabel: string | null }
 export interface LaneFlag { key: string; label: string; detail?: string }
 export interface LaneItem { key: string; label: string }
+export interface LaneAction { owner: Owner; task: TaskKey; label: string }
 export interface Lane {
   state: LaneState; label: string; text: string; next: LaneNext; flags: LaneFlag[]; missing: LaneItem[];
+  actions: LaneAction[]; hints?: string[];
   /** 電費才有：收單／送審、付款交接、自動流程綁定（Q1）三段。 */
   collect?: { state: LaneState; label: string; text: string };
   handoff?: { state: LaneState; label: string; text: string; missing: LaneItem[]; notes?: string[] };
@@ -96,3 +98,76 @@ export const LaneSummaryLine: React.FC<{ summary: ReadinessResponse['summary'] }
     </Stack>
   );
 };
+
+/** 目前角色能做的動作：主檔維護權 → 建檔任務；流程操作權 → 收單（待指認）。沒有權限就沒有按鈕，只寫輪到誰。 */
+export function canDo(action: LaneAction, perms: { canManage: boolean; canAct: boolean }) {
+  return action.owner === 'builder' ? perms.canManage : action.owner === 'collector' ? perms.canAct : false;
+}
+
+export interface SiteAction extends LaneAction { lane: 'bill' | 'rent' | 'onboarding' }
+
+/** 這個案場「我」能做的動作，依「建檔進度 → 租金 → 電費」排（租金建完規則就能跑，先做）。 */
+export function myActions(item: SiteReadiness, perms: { canManage: boolean; canAct: boolean }): SiteAction[] {
+  const out: SiteAction[] = [];
+  const seen = new Set<string>();
+  const add = (a: LaneAction, lane: SiteAction['lane']) => {
+    if (!canDo(a, perms) || seen.has(a.task)) return;
+    seen.add(a.task); out.push({ ...a, lane });
+  };
+  if (item.onboarding) add({ owner: 'builder', task: item.onboarding.task, label: item.onboarding.text.replace(/^建檔第 \d 步：/, '') }, 'onboarding');
+  (item.rent.actions ?? []).forEach((a) => add(a, 'rent'));
+  (item.bill.actions ?? []).forEach((a) => add(a, 'bill'));
+  return out;
+}
+
+/** 「現在輪到誰」：兩條線各一句；同一人就合成一句。 */
+export function turnText(item: SiteReadiness): string {
+  const who = (l: Lane) => (l.state === 'ready' || l.state === 'notApplicable' || l.state === 'off' ? null : OWNER_LABEL[l.next.owner]);
+  const b = who(item.bill); const r = who(item.rent);
+  if (!b && !r) return '沒有人要動';
+  if (b === r) return b!;
+  return [b && `電費：${b}`, r && `租金：${r}`].filter(Boolean).join('；');
+}
+
+/** 一個案場的兩條線＋輪到誰＋我能做的動作。桌面放在表格列裡，手機成為一段。 */
+export const LaneDetail: React.FC<{ lane: Lane; kind: 'bill' | 'rent'; testId: string }> = ({ lane, kind, testId }) => (
+  <Box data-testid={testId} data-state={lane.state} sx={{ minWidth: 0 }}>
+    <LaneChip state={lane.state} label={lane.label} />
+    {kind === 'bill' && lane.collect && lane.handoff ? (
+      <Box component="ul" sx={{ m: 0, mt: 0.5, pl: 2, '& li': { typography: 'body2' } }}>
+        <li data-testid="lane-bill-collect"><b>收單送審</b>：{lane.collect.label}</li>
+        <li data-testid="lane-bill-handoff"><b>付款交接</b>：{lane.handoff.label}{lane.handoff.missing.length ? `（${lane.handoff.missing.map((m) => m.label).join('、')}）` : ''}</li>
+        {!!lane.autoFlow?.missing.length && (
+          <li data-testid="lane-bill-autoflow" style={{ color: jvTokens.caption }}>
+            自動流程綁定缺{lane.autoFlow.missing.map((m) => m.label).join('、')}（現行送審不需要）
+          </li>
+        )}
+      </Box>
+    ) : (
+      <Typography variant="body2" sx={{ mt: 0.5 }}>{lane.text}</Typography>
+    )}
+    {lane.flags.map((f) => (
+      <Typography key={f.key} variant="body2" data-flag={f.key} title={f.detail} sx={{ color: f.key === 'payeeUnverified' ? jvTokens.primary : jvTokens.caption, fontWeight: f.key === 'payeeUnverified' ? 700 : 400 }}>
+        {f.label}{f.key === 'payeeUnverified' && f.detail ? `：${f.detail}` : ''}
+      </Typography>
+    ))}
+  </Box>
+);
+
+export const ActionButtons: React.FC<{ actions: SiteAction[]; onAction: (a: SiteAction) => void; max?: number }> = ({ actions, onAction, max = 2 }) => (
+  <Stack direction="row" gap={1} flexWrap="wrap">
+    {actions.slice(0, max).map((a, i) => (
+      <Button key={a.task} size="small" variant={i === 0 ? 'contained' : 'outlined'} onClick={() => onAction(a)} data-testid={`site-action-${a.task}`} sx={{ whiteSpace: 'nowrap' }}>
+        {a.label}
+      </Button>
+    ))}
+  </Stack>
+);
+
+export type SiteFilter = 'all' | 'mine' | 'todo' | 'waitOthers' | 'waitBill' | 'ready';
+export const FILTER_LABEL: Record<SiteFilter, string> = { all: '全部', mine: '我能處理', todo: '要補', waitOthers: '等別人', waitBill: '等單', ready: '可跑' };
+export function matchFilter(item: SiteReadiness, filter: SiteFilter, perms: { canManage: boolean; canAct: boolean }) {
+  if (filter === 'all') return true;
+  if (filter === 'mine') return myActions(item, perms).length > 0;
+  return item.bill.state === filter || item.rent.state === filter;
+}
