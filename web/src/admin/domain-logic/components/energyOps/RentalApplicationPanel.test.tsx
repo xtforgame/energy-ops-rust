@@ -83,6 +83,8 @@ describe('欄位分級：租金付款預覽',()=>{
   fireEvent.click(within(list.querySelector('[data-pending=paymentDate]') as HTMLElement).getByRole('button',{name:'填寫'}));
   await waitFor(()=>expect(document.activeElement?.id).toBe('rent-field-paymentDate'));
   expect(fieldText('paymentDate')).toBeUndefined();
+  expect(screen.getByTestId('rent-application-fields').querySelectorAll('input,textarea,select')).toHaveLength(1);
+  expect(screen.getByTestId('rent-arrangement').querySelector('input,select,textarea')).toBeNull();
  });
  it('唯讀：canEdit=false 時沒有輸入框、沒有修改與儲存按鈕',()=>{
   const {container}=render(<RentalApplicationPanel base="/energy" r={withApp({canEdit:false,missingFields:['paymentDate']})} onSaved={()=>{}} onDirty={()=>{}}/>);

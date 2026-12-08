@@ -4,7 +4,9 @@ const esc=(v:unknown)=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&l
 export function applicationFieldRows(data:{applicationType:string;fields:{key:string;label:string;value:string|null}[];missingHandoffFields?:string[]}):string{
  const missing=new Set(data.missingHandoffFields??[]);
  const primary=['companyName','companyCode','department','applicant','applicationDate','counterpartyName','counterpartyTaxId','amount','currency','summary',...(data.applicationType==='invoice'?['expectedReceiptDate']:['contractOption','paymentMethod','paymentTerms','voucherStatus'])];
- const fields=data.fields.filter(f=>primary.includes(f.key)||missing.has(f.key)||f.value!==null&&f.value!=='');
+ // 付款單的七個主欄與總額已列在前一張表，原單對照只補充其餘欄位。
+ const shown = new Set<string>(data.applicationType === 'payment' ? [...paymentFormSections.map(([key]) => key), 'amount'] : []);
+ const fields=data.fields.filter(f=>!shown.has(f.key)&&(primary.includes(f.key)||missing.has(f.key)||f.value!==null&&f.value!==''));
  fields.sort((a,b)=>(primary.includes(a.key)?primary.indexOf(a.key):100)-(primary.includes(b.key)?primary.indexOf(b.key):100));
  return fields.map(f=>`<tr${missing.has(f.key)?' class="pending"':''}><th>${esc(f.label)}</th><td>${esc(f.value??(missing.has(f.key)?'待補資料':'未提供（不代表必填）'))}</td></tr>`).join('');
 }

@@ -5,7 +5,7 @@ import {
 import { energyHttp, energyBase } from '@/api/energy';
 import { useNotify, useTranslate } from 'react-admin';
 import { apiErrorCode } from '../../../dataProvider/apiError';
-import { FieldList } from './FieldTierViews';
+import { contractOptions, FieldList } from './FieldTierViews';
 import { valueState } from './fieldTiers';
 
 /** 卡 20261126-0214：案場層 EasyFlow 預設值（`data.easyflowDefaults`）。
@@ -104,6 +104,9 @@ const EasyFlowDefaultsSection: React.FC<{ orgId?: number | null; stationId: numb
               {FIELDS.map((f) => (
                 <TextField
                   key={f.key}
+                  variant="standard"
+                  select={f.key === 'contractOption'}
+                  slotProps={{ select: { native: true }, inputLabel: { shrink: true } }}
                   label={translate(f.i18n)}
                   value={values[f.key] ?? ''}
                   disabled={saving}
@@ -113,7 +116,12 @@ const EasyFlowDefaultsSection: React.FC<{ orgId?: number | null; stationId: numb
                   data-testid={`easyflow-defaults-${f.key}`}
                   size="small"
                   fullWidth
-                />
+                >
+                  {f.key === 'contractOption' && [
+                    <option key="" value="">—</option>,
+                    ...contractOptions(saved.contractOption).map(value => <option key={value} value={value}>{value}</option>),
+                  ]}
+                </TextField>
               ))}
             </Box>
             <Stack direction="row" justifyContent="flex-end" spacing={1} mt={2}>

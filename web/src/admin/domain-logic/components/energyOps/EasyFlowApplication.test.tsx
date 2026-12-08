@@ -115,6 +115,24 @@ describe('欄位分級：電費 EF 付款預覽', () => {
     for(const k of ['companyCode','companyName'])expect(list.querySelector(`[data-pending=${k}] span`)?.textContent).toBe(fields.querySelector(`[data-field=${k}] dt`)?.firstChild?.textContent);
     fireEvent.click(within(list.querySelector('[data-pending=companyCode]') as HTMLElement).getByRole('button',{name:'填寫'}));
     await waitFor(()=>expect(document.activeElement?.id).toBe('ef-field-companyCode'));
+    expect(fields.querySelectorAll('input,select,textarea')).toHaveLength(1);
+    expect(fields.querySelectorAll('fieldset')).toHaveLength(0);
+    expect(fields.querySelector('[data-field=paymentMethod] dd')?.textContent).toBe('匯款');
+  });
+  it('修改付款申請時，合約選項與摘要各只有一個欄名，沒有多層欄框',async()=>{
+    const data=base();
+    data.fields.push(f('contractOption','有合約／簽呈選項','一般付款 > 有合約／簽呈','station.data.easyflowDefaults.contractOption'));
+    vi.mocked(energyHttp.get).mockResolvedValue({data} as any);
+    render(<EasyFlowApplication base="/api/test" billId={9} autoOpen/>);
+    fireEvent.click(await screen.findByRole('button',{name:'修改本次申請'}));
+    const group=screen.getByTestId('ef-application-fields');
+    const select=within(group).getByRole('combobox',{name:'有無合約'}) as HTMLSelectElement;
+    expect(select.value).toBe('一般付款 > 有合約／簽呈');
+    expect([...select.options].map(option=>option.value)).toEqual(['','一般付款 > 有合約／簽呈','無合約']);
+    expect(within(group).getAllByText('有無合約')).toHaveLength(1);
+    expect(within(group).getAllByText('申請摘要')).toHaveLength(1);
+    expect(within(group).getByRole('textbox',{name:'申請摘要'}).tagName).toBe('TEXTAREA');
+    expect(group.querySelector('fieldset,.MuiPaper-outlined')).toBeNull();
   });
   it('唯讀：沒有輸入框、沒有禁用框、沒有修改與儲存按鈕，值以文字呈現',async()=>{
     vi.mocked(energyHttp.get).mockResolvedValue({data:base({canReview:false})} as any);

@@ -4,7 +4,7 @@ import * as React from 'react';
 import { Alert, Box, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle, Divider, Stack, Typography, useMediaQuery, useTheme } from '@mui/material';
 import { energyHttp } from '@/api/energy';
 import { changedValues, classifyBillSource, money, valueState } from './fieldTiers';
-import { EditableFieldGroup, FieldList, PendingList, fieldDomId, focusFieldLater, type PendingItem, type TierRow } from './FieldTierViews';
+import { EditableFieldGroup, FieldList, PendingList, fieldDomId, focusFieldLater, openField, type FieldEditScope, type PendingItem, type TierRow } from './FieldTierViews';
 import { stationRoute } from './routes';
 type Field={key:string;label:string;value:string|null;source:string;status:string};
 type Application={approvalState?:string;efTask?:{state:string;updatedAt?:string;result?:{pending?:string[]}};missingHandoffFields?:string[];sourceRevision?:string;draftRevision?:string;canReview?:boolean;applicationReview?:{state:string;stale?:boolean;reviewedAt?:string};lineItemsReconciled?:boolean;reconciliation?:{lineSum:string;roundedLineSum:string;roundingDifference:string;taxBreakdownReconciled:boolean;message:string}|null;applicationType:string;fields:Field[];pending:Array<{key:string;message:string}>;attachments:Array<{id:number;originalFilename:string;downloadPath?:string}>;paymentLineItems?:Array<{key:string;description:string;amount:string;currency?:string}>;lineItems?:Array<{key:string;description:string;amount:string}>};
@@ -29,14 +29,14 @@ const esc=(v:string)=>v.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;
 const reviewStateText=(d:Application)=>d.applicationReview?.stale?'原單或主檔已更新，需重新確認':({confirmed_for_handoff:'申請內容已確認',needs_completion:'已確認，但仍缺交接資料',needs_recheck:'需重新確認',prepared:'草稿已儲存，尚未確認'} as Record<string,string>)[d.applicationReview?.state??'']??'尚未確認';
 export default function EasyFlowApplication({base,billId,autoOpen=false,stationId}:{base:string;billId:number;autoOpen?:boolean;stationId?:number|null}){
  const theme=useTheme();const phone=useMediaQuery(theme.breakpoints.down('sm'));
- const [values,setValues]=React.useState<Record<string,string>>({}),[saved,setSaved]=React.useState<Record<string,string>>({}),[saving,setSaving]=React.useState(false),[dirty,setDirty]=React.useState(false),[editing,setEditing]=React.useState(false);
+ const [values,setValues]=React.useState<Record<string,string>>({}),[saved,setSaved]=React.useState<Record<string,string>>({}),[saving,setSaving]=React.useState(false),[dirty,setDirty]=React.useState(false),[editing,setEditing]=React.useState<FieldEditScope>(null);
  const [open,setOpen]=React.useState(false),[loading,setLoading]=React.useState(false),[data,setData]=React.useState<Application|null>(null),[error,setError]=React.useState(''),[rejected,setRejected]=React.useState<string[]>([]);
  const endpoint=`${base}/bills/${billId}/easyflow-application`;
- const accept=(d:Application)=>{const v=Object.fromEntries(d.fields.filter(f=>editable.includes(f.key)).map(f=>[f.key,f.value??'']));setData(d);setValues(v);setSaved(v);setDirty(false);setEditing(false);setRejected([]);};
+ const accept=(d:Application)=>{const v=Object.fromEntries(d.fields.filter(f=>editable.includes(f.key)).map(f=>[f.key,f.value??'']));setData(d);setValues(v);setSaved(v);setDirty(false);setEditing(null);setRejected([]);};
  const load=async()=>{setOpen(true);setLoading(true);setData(null);setError('');try{accept((await energyHttp.get(endpoint)).data);}catch{setError('無法取得申請資料，請重試。');}finally{setLoading(false);}};
  React.useEffect(()=>{if(autoOpen)void load();},[autoOpen,billId,base]);
- const startEdit=(focusKey?:string)=>{setEditing(true);if(focusKey)focusFieldLater(fieldDomId('ef',focusKey));};
- const cancelEdit=()=>{setValues(saved);setDirty(false);setEditing(false);setError('');};
+ const startEdit=(focusKey?:string)=>{setEditing(scope=>openField(scope,focusKey));if(focusKey)focusFieldLater(fieldDomId('ef',focusKey));};
+ const cancelEdit=()=>{setValues(saved);setDirty(false);setEditing(null);setError('');};
  const save=async(action:'save'|'confirm')=>{if(!data?.sourceRevision)return;setSaving(true);setError('');try{
   // 只送本次有改的欄：沒改的案場預設、系統規則值不會被存成「承辦人填寫」。確認時後端會凍結畫面上全部值。
   accept((await energyHttp.post(endpoint,{sourceRevision:data.sourceRevision,draftRevision:data.draftRevision,action,values:changedValues(saved,values)})).data);}catch(e:any){const status=e?.response?.status,body=e?.response?.data;
