@@ -3,7 +3,7 @@ import { Box, Button, Card, CardContent, Stack, Tab, Tabs, Typography } from '@m
 import { useNavigate } from 'react-router-dom';
 import { energyBase } from '@/api/energy';
 import { useSelection } from '@/platform/selection/store';
-import { EnergyPageFrame, jvTokens } from './shared';
+import { EnergyPageFrame, jvTokens, useCanViewEnergy } from './shared';
 import {
   LaneChip, OWNER_LABEL, myActions, useSiteReadiness, type Lane, type SiteAction, type SiteReadiness,
 } from './SiteLanes';
@@ -26,7 +26,9 @@ const OnboardingHomePage: React.FC = () => {
   const orgId = useSelection()?.organizationId;
   const base = energyBase(orgId);
   const navigate = useNavigate();
-  const { data, error, reload } = useSiteReadiness(base, !!orgId);
+  // 驗收 2：讀資料要檢視權；只有主檔維護權的人在這裡看到說明，不打會 403 的 API。
+  const canView = useCanViewEnergy();
+  const { data, error, reload } = useSiteReadiness(base, !!orgId && canView === true);
   const [tab, setTab] = React.useState<'mine' | 'waitOthers' | 'waitBill'>('mine');
   const [shown, setShown] = React.useState(PAGE);
   const [task, setTask] = React.useState<{ item: SiteReadiness; action: SiteAction } | null>(null);
@@ -49,6 +51,21 @@ const OnboardingHomePage: React.FC = () => {
     if (a.task === 'pendingMatch') navigate(billListRoute({ tab: 'pendingMatch' }));
     else setTask({ item: it, action: a });
   };
+
+  if (canView === false) {
+    return (
+      <EnergyPageFrame orgId={orgId} denied={false} loading={false}>
+        <Typography variant="h6" mb={1}>建檔工作</Typography>
+        <Card data-testid="home-no-view">
+          <CardContent>
+            <Typography fontWeight={700} mb={1}>你的帳號有「主檔維護」權限，但還沒有「檢視能源資料」權限，所以這裡看不到案場清單與待辦。</Typography>
+            <Typography variant="body2" mb={1}>建檔工作、案場、合約、受款對象這幾頁都要先能檢視資料，才能列出要補的事項。這不是資料問題，是角色設定少了一項。</Typography>
+            <Typography variant="body2">請系統管理員在你的角色加上「energy:flow:view」（能源流程檢視），加好後重新整理這一頁即可。</Typography>
+          </CardContent>
+        </Card>
+      </EnergyPageFrame>
+    );
+  }
 
   return (
     <EnergyPageFrame orgId={orgId} denied={error === 'denied'} loading={!data && !error}>

@@ -223,3 +223,20 @@ async fn bill_codes_only_update_keeps_other_fields_and_rejects_stale() {
     let note: Option<String> = sqlx::query_scalar("SELECT note FROM tbl_energy_contract WHERE id = $1").bind(cid).fetch_one(&app.core.pool).await.unwrap();
     assert_eq!(note.as_deref(), Some("原備註"));
 }
+
+/// 驗收 2：只有主檔維護權（沒有檢視權）的帳號，登入落點是建檔首頁（畫面給說明），讀資料仍要 FLOW_VIEW（不放寬）。
+#[actix_web::test]
+async fn master_only_lands_on_onboarding_but_cannot_read_lanes() {
+    let app = TestApp::new().await;
+    let (_admin, org) = app.energy_org("master-only").await;
+    let role = format!("test:master-only-{org}");
+    sqlx::query("INSERT INTO tbl_rbac_role (scope, type, unique_name, name, owning_organization_id) VALUES ('organization','user-defined',$1,'只有主檔',$2)")
+        .bind(&role).bind(org).execute(&app.core.pool).await.unwrap();
+    sqlx::query("INSERT INTO mn_rbac_role_permission (role_id, permission_id) SELECT r.id, p.id FROM tbl_rbac_role r, tbl_rbac_permission p
+                  WHERE r.unique_name = $1 AND p.unique_name = 'energy:master:manage'")
+        .bind(&role).execute(&app.core.pool).await.unwrap();
+    let u = app.member(org, "master-only", Some(&role)).await;
+    let land = expect_status!(app.get(&u, &app.e(org, "/me/landing")).await, 200);
+    assert_eq!(land["route"], "energyOnboardingConsole");
+    expect_status!(app.get(&u, &app.e(org, "/station-readiness")).await, 403);
+}
