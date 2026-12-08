@@ -443,8 +443,13 @@ async fn update_calendar_event_handler(core: Core, user: CurrentUser, meta: Requ
     Ok(HttpResponse::Ok().json(json!({ "ok": true })))
 }
 
+/// 登入落點只回「該去哪一頁」，不回任何資料：檢視權或主檔維護權都可以問（卡 20261209-0450 驗收 2：
+/// 只有主檔權的帳號要有可用落點——建檔首頁會說明還缺檢視權；讀資料的端點仍只認 FLOW_VIEW，不放寬）。
+const LANDING_GATE: &[&str] = &["energy:flow:view", "energy:flow:view-all", "energy:master:manage"];
+
 async fn landing_handler(core: Core, user: CurrentUser, meta: RequestMeta, org: web::Path<i64>) -> ApiResult<HttpResponse> {
-    let ctx = view_ctx(&core, &user, org.into_inner(), &meta).await?;
+    let access = core.rbac.authorize_org(&user, org.into_inner(), LANDING_GATE).await?;
+    let ctx = Ctx::new(&core, access, &meta);
     let mut tx = core.pool.begin().await?;
     Ok(HttpResponse::Ok().json(landing(&mut tx, &ctx, user.id).await?))
 }
