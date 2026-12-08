@@ -41,7 +41,9 @@ const OnboardingHomePage: React.FC = () => {
   const others = waiting('waitOthers');
   const bills = waiting('waitBill');
   const firstBill = items.filter((it) => it.bill.state === 'waitBill').length;
-  const count = (k: 'bill' | 'rent') => mine.filter((m) => (m.a.lane === 'onboarding' ? 'rent' : m.a.lane) === k).length;
+  // 抬頭依「案場數」計（同一案場電費有兩件事也只算一個案場）；頁籤上是事項數。
+  const count = (k: 'bill' | 'rent') => new Set(mine.filter((m) => (m.a.lane === 'onboarding' ? 'rent' : m.a.lane) === k).map((m) => m.it.stationId)).size;
+  const sites = (rows: Array<{ it: SiteReadiness }>) => new Set(rows.map((r) => r.it.stationId)).size;
 
   const open = (it: SiteReadiness, a: SiteAction) => {
     if (a.task === 'pendingMatch') navigate(billListRoute({ tab: 'pendingMatch' }));
@@ -54,7 +56,7 @@ const OnboardingHomePage: React.FC = () => {
       {data && (
         <Typography variant="body2" mb={2} data-testid="home-counts">
           {perms.canManage
-            ? <>要你補：租金 <b>{count('rent')}</b> 件、電費 <b>{count('bill')}</b> 件｜等別人 {others.length} 件｜等單 {bills.length} 件</>
+            ? <>要你補的案場：租金 <b>{count('rent')}</b> 個、電費 <b>{count('bill')}</b> 個｜等別人 {sites(others)} 個｜等單 {sites(bills)} 個</>
             : <>主檔事項要有主檔維護權限（目前是系統管理員）才能處理；這裡可以看每件在等誰。</>}
         </Typography>
       )}
@@ -70,7 +72,7 @@ const OnboardingHomePage: React.FC = () => {
       )}
       <Card>
         <Tabs value={tab} onChange={(_, v) => { setTab(v); setShown(PAGE); }} variant="scrollable" sx={{ px: 1, borderBottom: 1, borderColor: 'divider' }}>
-          <Tab value="mine" label={`我能處理（${mine.length}）`} data-testid="home-tab-mine" />
+          <Tab value="mine" label={`我能處理（${mine.length} 件事）`} data-testid="home-tab-mine" />
           <Tab value="waitOthers" label={`等別人（${others.length}）`} data-testid="home-tab-others" />
           <Tab value="waitBill" label={`等單（${bills.length}）`} data-testid="home-tab-bills" />
         </Tabs>
