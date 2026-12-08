@@ -120,7 +120,7 @@ fn meter_match_key(row: &CoreRow) -> Option<String> {
 /// - 這一列不是共用電號；
 /// - 案場電號表的有效列恰好一個電號（正規化後）；
 /// - 這個電號沒有出現在別的案場（別人的主電號或電號表）。
-async fn fill_main_meter_if_unique(tx: &mut Tx<'_>, ctx: &Ctx, station_id: i64, row: &CoreRow) -> ApiResult<&'static str> {
+pub async fn fill_main_meter_if_unique(tx: &mut Tx<'_>, ctx: &Ctx, station_id: i64, shared_row: bool, label: &str) -> ApiResult<&'static str> {
     let org = ctx.org_id();
     let current: Option<String> = sqlx::query_scalar("SELECT customer_number FROM tbl_energy_station WHERE id = $1 AND organization_id = $2")
         .bind(station_id)
@@ -130,7 +130,7 @@ async fn fill_main_meter_if_unique(tx: &mut Tx<'_>, ctx: &Ctx, station_id: i64, 
     if current.is_some() {
         return Ok("kept");
     }
-    if row.station_status == "共用電號，待綁案場" {
+    if shared_row {
         return Ok("shared");
     }
     let meters: Vec<(String, String)> = sqlx::query_as(
@@ -169,7 +169,7 @@ async fn fill_main_meter_if_unique(tx: &mut Tx<'_>, ctx: &Ctx, station_id: i64, 
         tx,
         ctx,
         AuditInput::new("station.core_table_updated", station_id, format!("核心大表匯入補主電號「{number}」（電號表唯一一筆）"))
-            .label(row.station_name.clone())
+            .label(label.to_string())
             .payload(json!({ "changes": { "customerNumber": { "from": null, "to": number } } })),
     )
     .await?;
@@ -678,7 +678,7 @@ async fn run_import(
             "update" => summary.stations.updated += 1,
             _ => summary.stations.unchanged += 1,
         }
-        let main_meter = fill_main_meter_if_unique(tx, ctx, station_id, row).await?;
+        let main_meter = fill_main_meter_if_unique(tx, ctx, station_id, row.station_status == "共用電號，待綁案場", &row.station_name).await?;
         *summary.main_meter.entry(main_meter).or_default() += 1;
 
         // ── 地主：地主欄＋出租方欄的名字都建成地主 ──

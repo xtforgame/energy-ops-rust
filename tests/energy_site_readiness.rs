@@ -123,3 +123,58 @@ async fn landing_builder_role_goes_to_onboarding_home_and_builtin_roles_unchange
     let v = readiness(&app, &builder, org).await;
     assert_eq!((v["canManage"].clone(), v["canAct"].clone()), (json!(true), json!(false)));
 }
+
+/// 主電號補值的五種情況（審查第 1 次：多筆、被別的案場用到兩個分支在真實重匯裡沒跑到，要直接測）。
+/// 只有「恰好一筆且沒被別人用」會補；其餘回傳原因，主電號維持原狀。
+#[actix_web::test]
+async fn main_meter_fill_only_when_unique_and_empty() {
+    let app = TestApp::new().await;
+    let (admin, org) = app.energy_org("main-meter-unique").await;
+    let lo = app.landowner(org, "地主").await;
+    // 建案場後把主電號清空，再照需要寫電號表。
+    let site = |n: &'static str, name: &'static str| {
+        let app = &app;
+        async move {
+            let sid = app.station(org, lo, n, name).await;
+            sqlx::query("UPDATE tbl_energy_station SET customer_number = NULL WHERE id = $1").bind(sid).execute(&app.core.pool).await.unwrap();
+            sid
+        }
+    };
+    let meter = |sid: i64, n: &'static str| {
+        let app = &app;
+        async move {
+            sqlx::query("INSERT INTO tbl_energy_station_meter (organization_id, station_id, customer_number, usage) VALUES ($1,$2,$3,'wholesale')")
+                .bind(org).bind(sid).bind(n).execute(&app.core.pool).await.unwrap();
+        }
+    };
+    let unique = site("00-00-0000-01-1", "唯一").await; meter(unique, "11-11-1111-11-1").await;
+    let multiple = site("00-00-0000-02-2", "多筆").await; meter(multiple, "22-22-2222-22-2").await; meter(multiple, "22-22-2222-22-3").await;
+    let in_other_meter = site("00-00-0000-03-3", "別人電號表也有").await; meter(in_other_meter, "33-33-3333-33-3").await;
+    let other = site("00-00-0000-04-4", "別人").await; meter(other, "33-33-3333-33-3").await;
+    let in_other_main = site("00-00-0000-05-5", "別人主電號").await; meter(in_other_main, "44-44-4444-44-4").await;
+    let owner_main = app.station(org, lo, "44-44-4444-44-4", "主電號持有者").await;
+    let kept = app.station(org, lo, "55-55-5555-55-5", "已有主電號").await; meter(kept, "55-55-5555-55-6").await;
+    let shared_row = site("00-00-0000-06-6", "共用電號列").await; meter(shared_row, "66-66-6666-66-6").await;
+    let empty = site("00-00-0000-07-7", "沒有電號").await;
+    let _ = owner_main;
+
+    let ctx = app.ctx(&admin, org).await;
+    let mut got = Vec::new();
+    for (sid, shared) in [(unique, false), (multiple, false), (in_other_meter, false), (in_other_main, false), (kept, false), (shared_row, true), (empty, false)] {
+        let r = in_tx!(app, tx => eo_energy::master_data::fill_main_meter_if_unique(&mut tx, &ctx, sid, shared, "測試").await).unwrap();
+        got.push(r);
+    }
+    assert_eq!(got, ["filled", "multiple", "shared", "shared", "kept", "shared", "noMeter"]);
+    let main = |sid: i64| {
+        let app = &app;
+        async move { sqlx::query_scalar::<_, Option<String>>("SELECT customer_number FROM tbl_energy_station WHERE id = $1").bind(sid).fetch_one(&app.core.pool).await.unwrap() }
+    };
+    assert_eq!(main(unique).await.as_deref(), Some("11-11-1111-11-1"));
+    for sid in [multiple, in_other_meter, in_other_main, shared_row, empty] {
+        assert_eq!(main(sid).await, None, "跳過的案場主電號要維持空值");
+    }
+    assert_eq!(main(kept).await.as_deref(), Some("55-55-5555-55-5"), "已有主電號不覆蓋");
+    // 再跑一次：補過的變 kept，其他維持原因（重匯冪等）。
+    let again = in_tx!(app, tx => eo_energy::master_data::fill_main_meter_if_unique(&mut tx, &ctx, unique, false, "測試").await).unwrap();
+    assert_eq!(again, "kept");
+}

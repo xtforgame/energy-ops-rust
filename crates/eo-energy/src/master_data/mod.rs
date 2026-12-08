@@ -33,6 +33,7 @@ use std::sync::Arc;
 
 pub use allocations::{allocation_history, create_allocation, end_allocation, list_allocations, update_allocation};
 pub use contracts::contract_in_org;
+pub use core_table_import::fill_main_meter_if_unique;
 pub use meters::{create_meter, list_meters, record_match_meter, update_meter};
 pub use overview::{landowner_overview, station_overview};
 
