@@ -22,6 +22,12 @@ shutil.copytree(seed, dest, ignore=shutil.ignore_patterns('reports', 'checksums.
 (dest / 'reports').mkdir()
 shutil.copyfile(binary, dest / 'energy-ops')
 shutil.copytree(repo / 'web/dist', dest / 'web')
+for name in ['ingest-folder.mjs', 'form-fields.generated.mjs', 'process-lock.mjs']:
+    shutil.copyfile(repo / 'scripts/mail-intake' / name, dest / 'mail-intake' / name)
+p = dest / 'Update-Intake.ps1'
+s = p.read_text(encoding='utf-8-sig')
+s = s.replace("'ingest-folder.mjs','form-fields.generated.mjs'", "'ingest-folder.mjs','form-fields.generated.mjs','process-lock.mjs'")
+p.write_text(s, encoding='utf-8-sig')
 p = dest / 'Update-Windows.ps1'
 s = p.read_text(encoding='utf-8-sig')
 assert "$new='local/energy-ops:20261207-archive-r2'" in s

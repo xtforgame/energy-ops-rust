@@ -12,7 +12,7 @@ $worker=Join-Path $target 'ef-worker';New-Item -ItemType Directory -Path $worker
 $names=@('worker-lock.mjs','Install-EF-Autostart.ps1','Run-EF-Background.ps1','task-worker.mjs','session.mjs','unified-demo.mjs','csv-fields.mjs','form-completion.mjs','ef-live-completion.mjs','rental-csv.generated.mjs','rent-calculation-document.mjs','Start-Worker.ps1','Start-Worker.cmd','Recover-Worker.ps1','Start-EF.ps1','Start-EF.cmd','Install-Worker.ps1')
 foreach($name in $names){Copy-Item -LiteralPath (Join-Path $repo ('scripts\ef-automation\'+$name)) -Destination (Join-Path $worker $name)}
 $intake=Join-Path $target 'mail-intake';New-Item -ItemType Directory -Path $intake|Out-Null
-foreach($name in @('ingest-folder.mjs','form-fields.generated.mjs')){Copy-Item -LiteralPath (Join-Path $repo ('scripts\mail-intake\'+$name)) -Destination (Join-Path $intake $name)}
+foreach($name in @('ingest-folder.mjs','form-fields.generated.mjs','process-lock.mjs')){Copy-Item -LiteralPath (Join-Path $repo ('scripts\mail-intake\'+$name)) -Destination (Join-Path $intake $name)}
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Update-Intake.ps1') -Destination $target
 Copy-Item -LiteralPath (Join-Path $repo 'docs\2026-12-04-交付部署與驗證.md') -Destination (Join-Path $target '部署與驗證說明.md')
 Copy-Item -LiteralPath (Join-Path $repo 'docs\2026-12-04-本地交付驗證結果.md') -Destination (Join-Path $target '本地交付驗證結果.md')

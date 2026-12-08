@@ -1,10 +1,10 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import os from 'node:os';
 import { createHash } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import {archivePlatform} from './platform-archive.mjs';
 import {archiveBatch} from './share-archive.mjs';
+import {acquireLock} from './process-lock.mjs';
 import {applicationFieldRows,paymentFormHtml,rentApplicationHtml,rentPreviewFields,rentCalculationDescription,rentDocumentChecklistHtml} from './form-fields.generated.mjs';
 
 const escape = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -41,8 +41,7 @@ export async function ingestFolder(config, fetcher = fetch) {
   if (!config.username||!config.password) throw Error('請設定 EO_INTAKE_USER 與 EO_INTAKE_PASSWORD');
   await fs.mkdir(config.stateDir,{recursive:true});
   const lockPath=path.join(config.stateDir,'scan.lock');
-  const lock=await fs.open(lockPath,'wx').catch(()=>{throw Error('已有匯入程序或未清理的 scan.lock；先確認沒有其他程序執行');});
-  await lock.writeFile(JSON.stringify({pid:process.pid,host:os.hostname(),startedAt:new Date().toISOString(),target:base.origin,orgId:config.orgId}));
+  const releaseLock=await acquireLock(lockPath);
   try {
     const statePath=path.join(config.stateDir,'state.json');
     let state;
@@ -200,7 +199,7 @@ export async function ingestFolder(config, fetcher = fetch) {
     }
     await fs.writeFile(path.join(config.stateDir,'last-run.json'),JSON.stringify({at:new Date().toISOString(),report,archiveReport},null,2));
     return report;
-  } finally {await lock.close();await fs.unlink(lockPath);}
+  } finally {await releaseLock();}
 }
 
 if(process.argv[1]&&import.meta.url===pathToFileURL(path.resolve(process.argv[1])).href){

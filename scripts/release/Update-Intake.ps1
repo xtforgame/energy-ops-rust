@@ -8,7 +8,7 @@ if(!$TargetDirectory){
 if(!(Test-Path -LiteralPath (Join-Path $TargetDirectory 'Collect-And-Import.ps1'))){throw 'Existing intake entry missing; no changes made.'}
 $backup=Join-Path $TargetDirectory ('backup-before-preview-'+(Get-Date -Format 'yyyyMMdd-HHmmss'))
 New-Item -ItemType Directory -Path $backup|Out-Null
-foreach($name in @('ingest-folder.mjs','form-fields.generated.mjs')){
+foreach($name in @('ingest-folder.mjs','form-fields.generated.mjs','process-lock.mjs')){
  $old=Join-Path $TargetDirectory $name
  if(Test-Path -LiteralPath $old){Copy-Item -LiteralPath $old -Destination $backup}
  Copy-Item -LiteralPath (Join-Path $PSScriptRoot ('mail-intake\'+$name)) -Destination $old -Force
