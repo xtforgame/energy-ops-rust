@@ -31,3 +31,9 @@ it('renders the known shared amount without treating it as this station payable'
  render(<MemoryRouter><RentPaymentPreview base="/api/test" stationId={70}/></MemoryRouter>);fireEvent.click(screen.getByText('預覽地主租金付款'));
  expect(await screen.findByText('共用租金（整組，只計一次）')).toBeTruthy();expect(screen.getByText('213549')).toBeTruthy();expect(screen.getByText('尚未提供個別分攤；整組金額只計一次，不列為本案場應付')).toBeTruthy();expect(screen.getByText('埔心一、埔心二')).toBeTruthy();
 });
+
+it('keeps single-bill trials visible when a whole-period amount already exists',async()=>{
+ vi.mocked(energyHttp.get).mockResolvedValue({data:{items:[{stationId:70,stationName:'麻豆',grossRent:'12982',sourceContributions:[{billId:16,income:'149069',sourceContributionRaw:'11925.52',formulaSummary:'含稅收入 × 8%'}],issues:[],notes:[],lines:[]}]}} as any);
+ render(<MemoryRouter><RentPaymentPreview base="/api/test" billId={17}/></MemoryRouter>);fireEvent.click(screen.getByText('預覽地主租金付款'));
+ const summary=await screen.findByTestId('finance-rent-summary');expect(summary.textContent).toContain('11,925.52');expect(summary.textContent).toContain('含稅收入 × 8%');
+});
