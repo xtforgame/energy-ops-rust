@@ -13,7 +13,7 @@ it('新增與編輯規則連到案場管理頁（不開 modal）',async()=>{
  render(<StationRentRules base="/api/test" stationId={70}/>);
  const edit=await screen.findByText('編輯規則 #7');
  expect(edit.closest('a')?.getAttribute('href')).toBe('#/energyStationConsole/70/rent-rule?from=%2FenergyStationConsole%2F70%2Fshow&rule=7');
- expect(screen.getByText('新增租金規則').closest('a')?.getAttribute('href')).toContain('rule=new');
+ expect(screen.getByText('新增另一條規則（不同期間或受款人）').closest('a')?.getAttribute('href')).toContain('rule=new');
  expect(document.querySelector('[role=dialog]')).toBeNull();
 });
 describe('station recurring rental rules',()=>{
@@ -81,4 +81,32 @@ it('存為已確認前列出與儲存按鈕停用條件相同的缺項', () => {
  expect(confirmBlockers({...full,calculationType:'fixed',fixedAmount:'0',fixedUnit:null},false,false)).toEqual(['固定租金時間單位']);
  expect(confirmBlockers({...full,transfer:null,rounding:null},true,false)).toEqual(['進位方式','是否已轉供']);
  expect(confirmBlockers({...full,payee:null,cycleAnchor:''},false,true)).toEqual(['此公式尚不支援確認（請保留待確認）','收款對象','週期起算日']);
+});
+
+describe('第三輪驗收：入口不重複、空規則說明依權限',()=>{
+ it('沒有規則且租金區標題旁已有「建立租金規則」：這裡不再放同一個按鈕，也不說「請由主檔管理人員建立」',async()=>{
+  vi.mocked(energyHttp.get).mockResolvedValue({data:{items:[],canManage:true}} as any);
+  render(<StationRentRules base="/api/test" stationId={70} primaryShown/>);
+  expect((await screen.findByTestId('rr-empty')).textContent).toContain('從租金區上方的「建立租金規則」開始');
+  expect(screen.queryByTestId('rr-open-new')).toBeNull();
+  expect(screen.queryByText(/請由主檔管理人員建立/)).toBeNull();
+ });
+ it('沒有規則、標題旁沒有主動作（例如受款人待核實）：這裡提供「建立租金規則」',async()=>{
+  vi.mocked(energyHttp.get).mockResolvedValue({data:{items:[],canManage:true}} as any);
+  render(<StationRentRules base="/api/test" stationId={70}/>);
+  expect((await screen.findByTestId('rr-open-new')).textContent).toBe('建立租金規則');
+ });
+ it('唯讀：沒有按鈕，說明由主檔維護人員建立',async()=>{
+  vi.mocked(energyHttp.get).mockResolvedValue({data:{items:[],canManage:false}} as any);
+  render(<StationRentRules base="/api/test" stationId={70} primaryShown/>);
+  expect((await screen.findByTestId('rr-empty')).textContent).toContain('由主檔維護人員建立');
+  expect(screen.queryByTestId('rr-open-new')).toBeNull();
+ });
+ it('標題旁正在續作的那一條：列上不再放「編輯規則」；其他規則照常可編輯',async()=>{
+  const a={...entry,id:7},b={...entry,id:8,rule:{...entry.rule,status:'pending'}};
+  vi.mocked(energyHttp.get).mockResolvedValue({data:{items:[a,b],canManage:true}} as any);
+  render(<StationRentRules base="/api/test" stationId={70} primaryShown primaryRuleId={8}/>);
+  expect(await screen.findByText('編輯規則 #7')).toBeTruthy();
+  expect(screen.queryByText('編輯規則 #8')).toBeNull();
+ });
 });

@@ -16,7 +16,14 @@ const sourceTerms:Record<string,string> = {AS:'面積',AT:'申報地價',AU:'年
 const emptyRule = ():Rule => ({payee:'',basis:'untaxed',percent:'',taxPercent:'',rounding:'perReceipt',transfer:false,cycleMonths:3,cycleAnchor:'',validFrom:'',validTo:null,status:'pending',ruleSource:'',leaseEvidence:{status:'missing',attachmentIds:[]}});
 
 /** The rule is reusable; lease evidence is tracked independently of confirmation. */
-export default function StationRentRules({base,stationId}:{base:string;stationId:number}) {
+/**
+ * 卡 20261209-1202 第三輪驗收：入口不重複。
+ * - primaryShown＝租金區標題旁已經有「建立／續作租金規則」（這個案場的下一步）。這時還沒有任何規則，就不再放同一個按鈕；
+ * - 已經有規則時，這裡的按鈕是「新增另一條規則」（不同期間或受款人），與下一步不同；
+ * - 空規則的說明依權限：有維護權只說還沒建立（主動作在上方或這裡），沒有權限才說由主檔維護人員建立。
+ * - primaryRuleId＝標題旁「續作租金規則」要接著做的那一條：那一列不再放「編輯規則」（同一件事只留一個主要動作）。
+ */
+export default function StationRentRules({base,stationId,primaryShown=false,primaryRuleId=null}:{base:string;stationId:number;primaryShown?:boolean;primaryRuleId?:number|null}) {
  const theme=useTheme();const phone=useMediaQuery(theme.breakpoints.down('sm'));
   const [items,setItems]=React.useState<Entry[]>([]),[canManage,setCanManage]=React.useState(false);
   const [loading,setLoading]=React.useState(true),[saving,setSaving]=React.useState(false),[error,setError]=React.useState('');
@@ -54,12 +61,12 @@ export default function StationRentRules({base,stationId}:{base:string;stationId
       setError(e?.response?.status===409?'規則已被更新或效期重疊。請保留修改內容，關閉後重新載入確認；本次未覆蓋既有規則。':details?.message||'規則未儲存，請確認必填欄位、日期、附件與管理權限後重試。');
     } finally {setSaving(false);}
   };
-  return <Card sx={{my:2}}><CardContent><Stack direction="row" justifyContent="space-between" alignItems="center" flexWrap="wrap"><Typography variant="h6">案場租金規則</Typography><Stack direction="row" flexWrap="wrap"><Button onClick={load} disabled={loading||saving}>重新載入規則</Button>{canManage&&<Button href={`#${manageHref('new')}`} data-testid="rr-open-new">新增租金規則</Button>}</Stack></Stack>
+  return <Card sx={{my:2}}><CardContent><Stack direction="row" justifyContent="space-between" alignItems="center" flexWrap="wrap"><Typography variant="h6">案場租金規則</Typography><Stack direction="row" flexWrap="wrap"><Button onClick={load} disabled={loading||saving}>重新載入規則</Button>{canManage&&(items.length>0||!primaryShown)&&<Button href={`#${manageHref('new')}`} data-testid="rr-open-new">{items.length?'新增另一條規則（不同期間或受款人）':'建立租金規則'}</Button>}</Stack></Stack>
     <Typography variant="body2" color="text.secondary" sx={{my:1}}>規則確認後可沿用至後續帳單，依付款週期自動彙整租金預覽。租約備件狀態另外追蹤；預覽不代表付款核准。</Typography>
-    {error&&!open&&<Alert severity="error">{error}</Alert>}{loading&&<Typography>載入規則中…</Typography>}{!loading&&!items.length&&!error&&<Alert severity="info">尚無可沿用的租金規則。請由主檔管理人員建立。</Alert>}
+    {error&&!open&&<Alert severity="error">{error}</Alert>}{loading&&<Typography>載入規則中…</Typography>}{!loading&&!items.length&&!error&&<Typography variant="body2" color="text.secondary" data-testid="rr-empty">{canManage?(primaryShown?'尚未建立租金規則；從租金區上方的「建立租金規則」開始。':'尚未建立租金規則。'):'尚未建立租金規則；由主檔維護人員建立。'}</Typography>}
     {/* 每條規則一段摘要文字，段落間只用分隔線；細節、原表、試算收在無外框的展開區。 */}
     {items.map(entry=><Box key={entry.id} component="section" aria-label={`規則 #${entry.id}`} sx={{mt:2,pt:2,borderTop:1,borderColor:'divider'}}>
-      <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap><Typography fontWeight={600}>{entry.rule.payee}｜規則 #{entry.id} · 第 {entry.version} 版</Typography><Chip size="small" label={entry.rule.status==='confirmed'?'規則已確認':'來源條件已整理'}/><Chip size="small" variant="outlined" label={evidenceLabels[entry.rule.leaseEvidence.status]??'租約待確認'}/>{canManage&&<Button size="small" href={`#${manageHref(entry.id)}`} data-testid="rr-open-edit">編輯規則 #{entry.id}</Button>}</Stack>
+      <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap><Typography fontWeight={600}>{entry.rule.payee}｜規則 #{entry.id} · 第 {entry.version} 版</Typography><Chip size="small" label={entry.rule.status==='confirmed'?'規則已確認':'來源條件已整理'}/><Chip size="small" variant="outlined" label={evidenceLabels[entry.rule.leaseEvidence.status]??'租約待確認'}/>{canManage&&entry.id!==primaryRuleId&&<Button size="small" href={`#${manageHref(entry.id)}`} data-testid="rr-open-edit">編輯規則 #{entry.id}</Button>}</Stack>
       <Typography sx={{mt:1}}>計算方式：{formulaText(entry.assessment?.formulaSummary||fallbackFormula(entry.rule))}</Typography>
       {rentReferenceFields({...entry.rule,...entry.assessment}).map(([label,value])=><Typography key={label} fontWeight={600}>{label}：{value}</Typography>)}
       {entry.rule.partyGroup&&<Typography variant="body2" sx={{my:.5}}>收款群組：{entry.rule.partyGroup.label}（{entry.rule.partyGroup.count??'人數待確認'} 人）；成員：{entry.rule.partyGroup.members?.length?entry.rule.partyGroup.members.map(m=>`${m.name}${m.share?`（份額 ${m.share}）`:''}`).join('、'):'姓名待補'}。分配方式：{entry.rule.partyGroup.allocationStatus==='confirmed'?'已確認':'待確認，不推定均分'}。</Typography>}

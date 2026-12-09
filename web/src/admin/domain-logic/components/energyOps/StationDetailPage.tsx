@@ -794,7 +794,7 @@ const StationDetailPage: React.FC = () => {
         status={it ? <RentStatus item={it} landowner={data?.landowner ?? null} onLandowner={(lid) => navigate(landownerRoute(lid))} /> : null}
         actions={laneActions('rent').length ? <ActionButtons actions={laneActions('rent')} onAction={openAction} max={3} /> : null}
       >
-        {id && <StationRentRules key={`rr-${refresh}`} base={base} stationId={Number(id)} />}
+        {id && <StationRentRules key={`rr-${refresh}`} base={base} stationId={Number(id)} primaryShown={laneActions('rent').some((a) => a.task === 'rentRule')} primaryRuleId={laneActions('rent').some((a) => a.task === 'rentRule') ? (it?.context?.ruleId ?? null) : null} />}
         {id && <AllocationsSection key={`al-${refresh}`} orgId={orgId} stationId={Number(id)} />}
         {/* 卡 E S5：合約時間軸（簽約、起、迄、續約提醒、生效中）。 */}
         <Card sx={{ mb: 2 }}>
