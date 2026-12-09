@@ -21,9 +21,11 @@ describe('landlord rent cycle preparation',()=>{
     vi.mocked(energyHttp.post).mockResolvedValue(response({issues:[],sources:{taipower:{status:'received',amount:'0',kwh:'0'},transfer:{status:'missing',amount:null,kwh:null}},baseRent:null,periodStart:'2026-07-01',periodEnd:'2026-09-30'}));
     render(<RentCycle base="/api/test" contractId={2} stationId={1}/>);
     fireEvent.click(screen.getByRole('button',{name:'租金週期試算'}));
-    await waitFor(()=>expect((screen.getByLabelText('本次計算起日') as HTMLInputElement).value).toBe('2026-07-01'));
+    await waitFor(()=>expect((screen.getByLabelText(/^本次計算起日/) as HTMLInputElement).value).toBe('2026-07-01'));
     fireEvent.click(screen.getByRole('button',{name:'儲存試算設定並載入單據'}));
-    await screen.findByLabelText('7 untaxed');
+    const editBill = await screen.findByRole('button',{name:'修改單據'});
+    expect(screen.queryByLabelText('7 untaxed')).toBeNull();
+    fireEvent.click(editBill);
     expect((screen.getByLabelText('7 untaxed') as HTMLInputElement).value).toBe('0');
     fireEvent.click(screen.getByLabelText('選用單據 7'));
     fireEvent.click(screen.getByRole('button',{name:'檢查收齊狀態並試算'}));
@@ -45,10 +47,10 @@ describe('landlord rent cycle preparation',()=>{
     expect((screen.getByRole('button',{name:'儲存試算設定並載入單據'}) as HTMLButtonElement).disabled).toBe(true);
     expect(energyHttp.post).not.toHaveBeenCalled();
     fireEvent.click(screen.getByTestId('rent-cycle-confirm-rebind'));
-    fireEvent.change(screen.getByLabelText('第一期起日（每月一日）'),{target:{value:'2026-07-01'}});
-    fireEvent.mouseDown(screen.getByLabelText('此期間是否已轉供'));
+    fireEvent.change(screen.getByLabelText(/^第一期起日（每月一日）/),{target:{value:'2026-07-01'}});
+    fireEvent.mouseDown(screen.getByLabelText(/^此期間是否已轉供/));
     fireEvent.click(await screen.findByRole('option',{name:'未轉供'}));
-    fireEvent.change(screen.getByLabelText('租金比例（%）'),{target:{value:'10'}});
+    fireEvent.change(screen.getByLabelText(/^租金比例（%）/),{target:{value:'10'}});
     fireEvent.click(screen.getByRole('button',{name:'儲存試算設定並載入單據'}));
     await waitFor(()=>expect(energyHttp.post).toHaveBeenCalledWith('/api/test/contracts/2/rent-cycle?confirmStationChange=true',expect.objectContaining({stationId:1})));
   });

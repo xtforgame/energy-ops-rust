@@ -79,7 +79,7 @@ const InviteDialog: React.FC<{
       </DialogTitle>
       <DialogContent>
         <TextField
-          fullWidth
+          required fullWidth
           margin="dense"
           type="email"
           label="Email"
@@ -89,7 +89,7 @@ const InviteDialog: React.FC<{
           inputProps={{ 'data-testid': 'invite-email' }}
         />
         <TextField
-          select
+          required select
           fullWidth
           margin="dense"
           label={translate('tc.invite.role')}
@@ -136,7 +136,7 @@ const CreatedLinkDialog: React.FC<{ invitation: Invitation | null; onClose: () =
       <DialogTitle>{translate('eo.invitations.createdTitle')}</DialogTitle>
       <DialogContent>
         <Alert severity="info" sx={{ mb: 2 }}>{translate('eo.invitations.linkOnce')}</Alert>
-        <TextField fullWidth value={link} InputProps={{ readOnly: true }} inputProps={{ 'data-testid': 'invite-link' }} />
+        <Typography component="p" data-testid="invite-link" sx={{ overflowWrap: 'anywhere', userSelect: 'all' }}>{link}</Typography>
       </DialogContent>
       <DialogActions>
         <Button

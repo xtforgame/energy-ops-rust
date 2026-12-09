@@ -11,6 +11,7 @@ mod meters;
 mod overview;
 mod station_import;
 mod core_table_import;
+pub mod readiness;
 
 use crate::audit::{self, AuditInput};
 use crate::common::{day, day_opt, err, err_d, parse_day, Ctx, RequestMeta, Tx};
@@ -32,6 +33,7 @@ use std::sync::Arc;
 
 pub use allocations::{allocation_history, create_allocation, end_allocation, list_allocations, update_allocation};
 pub use contracts::contract_in_org;
+pub use core_table_import::fill_main_meter_if_unique;
 pub use meters::{create_meter, list_meters, record_match_meter, update_meter};
 pub use overview::{landowner_overview, station_overview};
 
@@ -51,6 +53,7 @@ impl AppPlugin for MasterDataPlugin {
         cfg.post(&path("/stations"), web::post().to(create_station_handler));
         cfg.post(&path("/onboard"), web::post().to(onboard_handler));
         cfg.get(&path("/station-list"), web::get().to(station_list));
+        cfg.get(&path("/station-readiness"), web::get().to(readiness::readiness_handler));
         cfg.patch(&path("/stations/{stationId}"), web::patch().to(update_station_handler));
         cfg.get(&path("/stations/{stationId}/overview"), web::get().to(station_overview_handler));
         cfg.get(&path("/stations/{stationId}/easyflow-defaults"), web::get().to(get_easyflow_defaults));
@@ -73,6 +76,7 @@ impl AppPlugin for MasterDataPlugin {
         cfg.post(&path("/contracts"), web::post().to(contracts::create_handler));
         cfg.get(&path("/contracts/{contractId}"), web::get().to(contracts::get_handler));
         cfg.patch(&path("/contracts/{contractId}"), web::patch().to(contracts::update_handler));
+        cfg.put(&path("/contracts/{contractId}/bill-codes"), web::put().to(contracts::update_bill_codes_handler));
         cfg.get(&path("/contracts/{contractId}/rent-cycle"), web::get().to(rent_cycle::get));
         cfg.post(&path("/contracts/{contractId}/rent-cycle"), web::post().to(rent_cycle::save));
         cfg.get(&path("/contracts/{contractId}/rent-cycle/bills"), web::get().to(rent_cycle::bills));

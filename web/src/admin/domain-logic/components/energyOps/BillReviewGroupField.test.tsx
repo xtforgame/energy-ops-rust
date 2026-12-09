@@ -15,7 +15,8 @@ it('requires an explicit selection and reloads the bill after saving',async()=>{
 });
 it('locks the group once editing is unavailable',()=>{
  render(<BillReviewGroupField base="/energy" billId={5} value="bill-reviewers" editable={false} onSaved={()=>{}}/>);
- expect(screen.getByRole('combobox').getAttribute('aria-disabled')).toBe('true');
+ expect(screen.queryByRole('combobox')).toBeNull();
+ expect(screen.getByText('台電電費單審核人員')).toBeVisible();
 });
 it('keeps a failed save visible and does not report success',async()=>{
  const saved=vi.fn();vi.mocked(energyHttp.patch).mockRejectedValue(new Error('offline'));

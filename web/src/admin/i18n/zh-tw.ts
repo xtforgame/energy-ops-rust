@@ -301,6 +301,7 @@ const customChineseTWMessages: TranslationMessages = {
       compareHint: '左邊是辨識出來的原值、右邊是實際要採用的值。改過的欄位會標記出來 —— 辨識值一律保留，看得出 OCR 準不準。',
       field: '欄位',
       ocrValue: '辨識值',
+      collapseFields: '收合',
       finalValue: '最終值',
       notExtracted: '（未辨識到）',
       save: '儲存最終值',
@@ -1255,6 +1256,7 @@ const customChineseTWMessages: TranslationMessages = {
     energyBillConsole: { name: '電費單' },
     energyExecutionConsole: { name: '流程單' },
     energyLandownerConsole: { name: '受款對象' },
+    energyOnboardingConsole: { name: '建檔工作' },
     energyStationConsole: { name: '案場' },
     energyContractConsole: { name: '合約' },
     // 收件台 ＋ 送單紀錄合併（LIFECYCLE.md §7.2）。名字用**動作**不用地點：

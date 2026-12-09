@@ -131,6 +131,7 @@ async function run() {
     // 順手把金額改掉：`changedFields` 一有值，P2 上就該出現「已修正」。
     await goto(page, `energyBillConsole/${orphanBillId}/show`, '[data-testid="review-field"], table');
     await waitIdle(page);
+    await page.click('[data-testid="review-field-edit"]');
     const corrected = await page.evaluate(async () => {
       const wait = (ms: number) => new Promise((res) => { setTimeout(res, ms); });
       const el = document.querySelector('[data-testid="final-totalAmount"]') as HTMLInputElement | null;

@@ -33,3 +33,4 @@ mod energy_rent_schedule;
 mod energy_reports;
 
 mod energy_archive;
+mod energy_site_readiness;

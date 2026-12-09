@@ -1,5 +1,5 @@
-import {fireEvent,render,screen,waitFor} from '@testing-library/react';
-import {describe,it,expect,vi} from 'vitest';
+import {cleanup,fireEvent,render,screen,waitFor,within} from '@testing-library/react';
+import {afterEach,describe,it,expect,vi} from 'vitest';
 import ReminderSettingsPage from './ReminderSettingsPage';
 import {energyHttp} from '@/api/energy';
 vi.mock('@/api/energy',()=>({energyBase:()=>'/api/test',energyHttp:{get:vi.fn(),put:vi.fn(),post:vi.fn(),delete:vi.fn()}}));
@@ -9,23 +9,40 @@ vi.mock('./shared',()=>({EnergyPageFrame:({children}:any)=><div>{children}</div>
 const notify=vi.fn();
 const translate=(s:string)=>s;
 const response=(data:any)=>({data,status:200,statusText:'OK',headers:{},config:{headers:{} as any}});
+afterEach(()=>{cleanup();vi.clearAllMocks();});
 describe('explicit bill schedules',()=>{
  it('does not invent cadence and saves explicit bimonthly anchors',async()=>{
   vi.mocked(energyHttp.get).mockImplementation(async url=>response(String(url).endsWith('bill-reminder-schedules')?[{id:8,name:'未設定案場',enabled:true,schedule:{state:'disabled'}}]:[]));vi.mocked(energyHttp.put).mockResolvedValue(response({ok:true}));
   render(<ReminderSettingsPage/>);await screen.findByText('未設定案場');
-  expect((screen.getByLabelText('首次收單月份') as HTMLInputElement).value).toBe('');
+  expect(screen.queryByLabelText('首次收單月份')).toBeNull();
+  fireEvent.click(screen.getByRole('button',{name:'修改排程'}));
+  expect((screen.getByLabelText(/^首次收單月份/) as HTMLInputElement).value).toBe('');
   expect(energyHttp.put).not.toHaveBeenCalled();
   expect(screen.getByText('任一有效單據（未限定種類）')).toBeTruthy();
   fireEvent.mouseDown(screen.getByLabelText('收單狀態'));fireEvent.click(await screen.findByRole('option',{name:'啟用'}));
-  fireEvent.mouseDown(screen.getByLabelText('頻率'));fireEvent.click(await screen.findByRole('option',{name:'每兩月'}));
-  fireEvent.change(screen.getByLabelText('首次收單月份'),{target:{value:'2026-03'}});
-  fireEvent.change(screen.getByLabelText('首次帳單期間起'),{target:{value:'2026-01-01'}});
-  fireEvent.change(screen.getByLabelText('首次帳單期間迄'),{target:{value:'2026-02-28'}});
+  fireEvent.mouseDown(screen.getByLabelText(/^頻率/));fireEvent.click(await screen.findByRole('option',{name:'每兩月'}));
+  fireEvent.change(screen.getByLabelText(/^首次收單月份/),{target:{value:'2026-03'}});
+  fireEvent.change(screen.getByLabelText(/^首次帳單期間起/),{target:{value:'2026-01-01'}});
+  fireEvent.change(screen.getByLabelText(/^首次帳單期間迄/),{target:{value:'2026-02-28'}});
   fireEvent.mouseDown(screen.getByLabelText('必須收齊的單據種類'));
   fireEvent.click(await screen.findByRole('option',{name:'energy.docType.renewableSurplus'}));
   fireEvent.click(await screen.findByRole('option',{name:'energy.docType.retailerSale'}));
   fireEvent.keyDown(screen.getByRole('listbox'),{key:'Escape'});
   fireEvent.click(screen.getByRole('button',{name:'儲存排程'}));
   await waitFor(()=>expect(energyHttp.put).toHaveBeenCalledWith('/api/test/bill-reminder-schedules/8',{state:'active',intervalMonths:2,firstDueMonth:'2026-03',firstPeriodStart:'2026-01-01',firstPeriodEnd:'2026-02-28',expectedDocTypes:['renewableSurplus','retailerSale']}));
+ });
+ it('edits only the selected rule, preserves policy values as text, and discards cancelled input',async()=>{
+  const rule={kind:'billExpected',leadDays:null,repeatDays:3,businessDays:true,dayOfMonth:null,enabled:true};
+  vi.mocked(energyHttp.get).mockImplementation(async url => response(String(url).endsWith('/reminder-rules') ? [rule] : []));
+  render(<ReminderSettingsPage/>);
+  const row=within(await screen.findByTestId('reminder-rule-row'));
+  expect(row.queryByRole('spinbutton')).toBeNull();
+  fireEvent.click(row.getByRole('button',{name:'ra.action.edit'}));
+  expect(row.getAllByRole('spinbutton')).toHaveLength(1);
+  expect(row.getByText('25')).toBeVisible();
+  fireEvent.change(row.getByRole('spinbutton'),{target:{value:'8'}});
+  fireEvent.click(row.getByRole('button',{name:'ra.action.cancel'}));
+  expect(row.getByText('3')).toBeVisible();
+  expect(energyHttp.put).not.toHaveBeenCalled();
  });
 });

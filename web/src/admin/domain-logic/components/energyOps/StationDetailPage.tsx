@@ -1,10 +1,11 @@
+import { FormDisclosure } from './FieldTierViews';
 import RentPaymentPreview from './RentPaymentPreview';
 import StationRentRules from './StationRentRules';
 import * as React from 'react';
 import {
   Box, Card, CardContent, Typography, Table, TableHead, TableBody, TableRow, TableCell,
   Stack, Chip, IconButton, Button, Alert, TextField, Dialog, DialogTitle, DialogContent, DialogActions,
-  MenuItem, Select, InputLabel, FormControl,
+  MenuItem, Select, InputLabel, FormControl, Link,
 } from '@mui/material';
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import RefreshIcon from '@mui/icons-material/Refresh';
@@ -15,14 +16,20 @@ import { useParams, useNavigate } from 'react-router-dom';
 import { useSelection } from '@/platform/selection/store';
 import { apiErrorCode } from '../../../dataProvider/apiError';
 import {
-  EnergyPageFrame, EmptyRow, StatusChip, Money, Period, jvTokens,
+  EnergyPageFrame, EmptyRow, StatusChip, Money, Period, jvTokens, useCanManageMasters,
 } from './shared';
-import { billRoute, executionListRoute, landownerRoute, myWorkRoute } from './routes';
+import { billListRoute, billRoute, executionListRoute, landownerRoute, myWorkRoute, stationRoute } from './routes';
+import { rentRuleManageRoute } from './rentRule/routes';
 // 綁定的三個具名動作（`FRONTEND.md §2.84`）——這一頁是動作的家。
 import BindingActions, { type BindingKind } from './BindingActions';
 import RentCycle from './RentCycle';
 import RentApplication from './RentApplication';
 import EasyFlowDefaultsSection from './EasyFlowDefaultsSection';
+import { ActionButtons, myActions, useSiteReadiness, type SiteAction, type SiteReadiness } from './SiteLanes';
+import { DetailSection, SubBlock } from './DetailSection';
+import { ShortCell } from './SiteRow';
+import { billShort, rentShort } from './siteStatus';
+import { SiteTaskPanel } from './siteTasks/SiteTaskPanel';
 
 /** 卡 20261118-0427-a 時區修正：`toISOString()`／`Date` 的 `.slice()` 都是 UTC，顯示給人看要轉本地時間。
  *  後端存的 UTC 不動（`occurredAt` 原樣送 PATCH／顯示其他地方），這裡只管「轉成人看的字串」這一層。 */
@@ -44,6 +51,8 @@ function localDateTime(iso: string): string {
 
 /** 卡 20261118-0427-a S2：電號區（一對多，有效期重疊回 409 `meter_overlap`）。 */
 const MetersSection: React.FC<{ orgId?: number | null; stationId: number; onDone?: () => void }> = ({ orgId, stationId, onDone }) => {
+  // 卡 20261209-0450：寫入要主檔維護權限；沒有的人不畫按鈕（按了只會 403）。
+  const canManage = useCanManageMasters();
   const notify = useNotify();
   const translate = useTranslate();
   const base = energyBase(orgId);
@@ -53,6 +62,8 @@ const MetersSection: React.FC<{ orgId?: number | null; stationId: number; onDone
     customerNumber: '', usage: 'wholesale', validFrom: '', note: '', taipowerContractNo: '', feedInRate: '',
   });
   const [saving, setSaving] = React.useState(false);
+  /** 409 `meter_overlap`：生效日在收合區裡，要打開並標出來，不能只靠一則會消失的通知。 */
+  const [overlap, setOverlap] = React.useState(false);
 
   const load = React.useCallback(async () => {
     if (!orgId) return;
@@ -75,6 +86,7 @@ const MetersSection: React.FC<{ orgId?: number | null; stationId: number; onDone
       onDone?.();
     } catch (e: any) {
       if (apiErrorCode(e) === 'meter_overlap') {
+        setOverlap(true);
         notify(translate('energy.meters.overlap'), { type: 'warning' });
       } else {
         notify(apiErrorCode(e) || e?.message || 'save failed', { type: 'error' });
@@ -89,9 +101,11 @@ const MetersSection: React.FC<{ orgId?: number | null; stationId: number; onDone
       <CardContent>
         <Stack direction="row" alignItems="center" justifyContent="space-between" mb={1}>
           <Typography variant="subtitle1">{translate('energy.meters.title')}</Typography>
-          <Button size="small" startIcon={<AddIcon />} onClick={() => setOpen(true)} data-testid="meter-add">
-            {translate('energy.meters.add')}
-          </Button>
+          {canManage && (
+            <Button size="small" startIcon={<AddIcon />} onClick={() => { setOverlap(false); setOpen(true); }} data-testid="meter-add">
+              {translate('energy.meters.add')}
+            </Button>
+          )}
         </Stack>
         <Table size="small" data-testid="meter-list">
           <TableHead>
@@ -126,9 +140,9 @@ const MetersSection: React.FC<{ orgId?: number | null; stationId: number; onDone
               label={translate('energy.bills.customerNumber')} value={form.customerNumber}
               onChange={(e) => setForm({ ...form, customerNumber: e.target.value })} data-testid="meter-form-customer-number" required
             />
-            <FormControl fullWidth data-testid="meter-form-usage">
-              <InputLabel>{translate('energy.meters.usage')}</InputLabel>
-              <Select
+            <FormControl fullWidth required data-testid="meter-form-usage">
+              <InputLabel id="meter-form-usage-label">{translate('energy.meters.usage')}</InputLabel>
+              <Select labelId="meter-form-usage-label"
                 label={translate('energy.meters.usage')} value={form.usage}
                 onChange={(e) => setForm({ ...form, usage: e.target.value })}
               >
@@ -136,21 +150,33 @@ const MetersSection: React.FC<{ orgId?: number | null; stationId: number; onDone
                 <MenuItem value="consumption">{translate('energy.meters.usageType.consumption')}</MenuItem>
               </Select>
             </FormControl>
-            <TextField
-              label={translate('energy.meters.taipowerContractNo')} value={form.taipowerContractNo}
-              onChange={(e) => setForm({ ...form, taipowerContractNo: e.target.value })}
-              data-testid="meter-form-contract-no"
-            />
-            <TextField
-              label={translate('energy.meters.feedInRate')} value={form.feedInRate}
-              onChange={(e) => setForm({ ...form, feedInRate: e.target.value })}
-              data-testid="meter-form-feedinrate"
-            />
-            <TextField
-              label={translate('energy.stations.validFrom')} type="date" value={form.validFrom}
-              onChange={(e) => setForm({ ...form, validFrom: e.target.value })} InputLabelProps={{ shrink: true }}
-              data-testid="meter-form-validfrom"
-            />
+            {overlap && <Alert severity="warning" data-testid="meter-form-overlap">{translate('energy.meters.overlap')}</Alert>}
+            <FormDisclosure
+              title="台電契約、費率與生效日"
+              forceOpen={overlap}
+              summary={[
+                form.taipowerContractNo,
+                form.feedInRate && `${translate('energy.meters.feedInRate')} ${form.feedInRate}`,
+                form.validFrom && `${translate('energy.stations.validFrom')} ${form.validFrom}`,
+              ].filter(Boolean).join('・') || '未填'}
+            >
+              <TextField
+                label={translate('energy.meters.taipowerContractNo')} value={form.taipowerContractNo}
+                onChange={(e) => setForm({ ...form, taipowerContractNo: e.target.value })}
+                data-testid="meter-form-contract-no"
+              />
+              <TextField
+                label={translate('energy.meters.feedInRate')} value={form.feedInRate}
+                onChange={(e) => setForm({ ...form, feedInRate: e.target.value })}
+                data-testid="meter-form-feedinrate"
+              />
+              <TextField
+                label={translate('energy.stations.validFrom')} type="date" value={form.validFrom}
+                onChange={(e) => { setForm({ ...form, validFrom: e.target.value }); setOverlap(false); }} InputLabelProps={{ shrink: true }}
+                error={overlap}
+                data-testid="meter-form-validfrom"
+              />
+            </FormDisclosure>
           </Stack>
         </DialogContent>
         <DialogActions>
@@ -166,6 +192,7 @@ const MetersSection: React.FC<{ orgId?: number | null; stationId: number; onDone
 
 /** 卡 20261118-0427-a S4：地主分配區（比例／固定金額／依土地面積）＋異動紀錄。 */
 const AllocationsSection: React.FC<{ orgId?: number | null; stationId: number }> = ({ orgId, stationId }) => {
+  const canManage = useCanManageMasters();
   const notify = useNotify();
   const translate = useTranslate();
   const base = energyBase(orgId);
@@ -245,6 +272,7 @@ const AllocationsSection: React.FC<{ orgId?: number | null; stationId: number }>
       <CardContent>
         <Stack direction="row" alignItems="center" justifyContent="space-between" mb={1}>
           <Typography variant="subtitle1">{translate('energy.allocations.title')}</Typography>
+          {canManage && (
           <Button
             size="small" startIcon={<AddIcon />} data-testid="allocation-add"
             onClick={() => {
@@ -255,6 +283,7 @@ const AllocationsSection: React.FC<{ orgId?: number | null; stationId: number }>
           >
             {translate('energy.allocations.add')}
           </Button>
+          )}
         </Stack>
         <Table size="small" data-testid="allocation-list">
           <TableHead>
@@ -278,7 +307,7 @@ const AllocationsSection: React.FC<{ orgId?: number | null; stationId: number }>
                 <TableCell>{a.validFrom ?? '—'}</TableCell>
                 <TableCell>{a.validTo ?? translate('energy.stations.openEnded')}</TableCell>
                 <TableCell>
-                  {a.active && (
+                  {a.active && canManage && (
                     <>
                       <Button size="small" onClick={() => openEdit(a)} data-testid="allocation-edit">
                         {translate('ra.action.edit')}
@@ -294,26 +323,33 @@ const AllocationsSection: React.FC<{ orgId?: number | null; stationId: number }>
           </TableBody>
         </Table>
 
-        <Typography variant="subtitle2" mt={2} mb={0.5}>{translate('energy.allocations.history')}</Typography>
-        <Stack gap={0.5} data-testid="allocation-history">
-          {history.length ? history.map((h) => (
-            <Typography key={h.id} variant="body2" data-testid="allocation-history-row">
-              {localDateTime(h.occurredAt)}　{h.summary}
-              <Typography component="span" variant="caption" color="text.secondary" data-testid="allocation-history-actor">
-                （{translate('energy.allocations.by', { who: h.actorLabel ?? '—' })}）
-              </Typography>
-            </Typography>
-          )) : <Typography variant="body2" color="text.secondary">{translate('energy.common.empty')}</Typography>}
-        </Stack>
+        {/* 異動紀錄是唯讀歷程：收起時只顯示筆數與最近一筆。 */}
+        <Box sx={{ mt: 2 }}>
+          <FormDisclosure
+            title={`${translate('energy.allocations.history')}（${history.length}）`}
+            summary={history[0] ? `${localDateTime(history[0].occurredAt)}　${history[0].summary}` : translate('energy.common.empty')}
+          >
+            <Stack gap={0.5} data-testid="allocation-history">
+              {history.length ? history.map((h) => (
+                <Typography key={h.id} variant="body2" data-testid="allocation-history-row">
+                  {localDateTime(h.occurredAt)}　{h.summary}
+                  <Typography component="span" variant="caption" color="text.secondary" data-testid="allocation-history-actor">
+                    （{translate('energy.allocations.by', { who: h.actorLabel ?? '—' })}）
+                  </Typography>
+                </Typography>
+              )) : <Typography variant="body2" color="text.secondary">{translate('energy.common.empty')}</Typography>}
+            </Stack>
+          </FormDisclosure>
+        </Box>
       </CardContent>
 
       <Dialog open={open} onClose={() => setOpen(false)} fullWidth maxWidth="xs" data-testid="allocation-form-dialog">
-        <DialogTitle>{translate('energy.allocations.add')}</DialogTitle>
+        <DialogTitle>{editId ? translate('ra.action.edit') : translate('energy.allocations.add')}</DialogTitle>
         <DialogContent>
           <Stack gap={2} mt={1}>
             <FormControl fullWidth required data-testid="allocation-form-landowner">
-              <InputLabel>{translate('energy.landowners.name')}</InputLabel>
-              <Select
+              <InputLabel id="allocation-form-landowner-label">{translate('energy.landowners.name')}</InputLabel>
+              <Select labelId="allocation-form-landowner-label"
                 label={translate('energy.landowners.name')} value={form.landownerId}
                 onChange={(e) => setForm({ ...form, landownerId: e.target.value })}
               >
@@ -321,8 +357,8 @@ const AllocationsSection: React.FC<{ orgId?: number | null; stationId: number }>
               </Select>
             </FormControl>
             <FormControl fullWidth data-testid="allocation-form-method">
-              <InputLabel>{translate('energy.allocations.method')}</InputLabel>
-              <Select
+              <InputLabel id="allocation-form-method-label">{translate('energy.allocations.method')}</InputLabel>
+              <Select labelId="allocation-form-method-label"
                 label={translate('energy.allocations.method')} value={form.method}
                 onChange={(e) => setForm({ ...form, method: e.target.value })}
               >
@@ -399,6 +435,35 @@ interface AxisSeg {
  * `active` 由**後端**算（`stationOverview`）——
  * 前端自己比日期，比錯了會指向錯的版本而且完全不會報錯。
  */
+/**
+ * 卡 20261209-1202 第三輪：電費／租金區段標題旁的一行狀態（與案場列表同一份短字，提示是完整一句）。
+ * 電費只說電號設了沒，再照實寫付款交接與自動流程綁定缺什麼；不再寫「可送審」。
+ */
+const BillStatus: React.FC<{ item: SiteReadiness }> = ({ item }) => {
+  const h = item.bill.handoff;
+  const auto = item.bill.autoFlow?.missing ?? [];
+  return (
+    <Stack direction="row" columnGap={1.5} rowGap={0.25} flexWrap="wrap" alignItems="center">
+      <ShortCell s={billShort(item.bill, item.context)} testId="detail-bill-short" />
+      {h && h.state !== 'ready' && <span title={h.text} data-testid="detail-bill-handoff">付款交接{h.label}</span>}
+      {h && h.state === 'ready' && <span data-testid="detail-bill-handoff">付款交接資料齊</span>}
+      {auto.length > 0 && <span data-testid="detail-bill-autoflow">自動流程綁定缺{auto.map((m) => m.label).join('、')}（現行送審不需要）</span>}
+    </Stack>
+  );
+};
+const RentStatus: React.FC<{ item: SiteReadiness; landowner: { id: number; name: string } | null; onLandowner: (id: number) => void }> = ({ item, landowner, onLandowner }) => {
+  const s = rentShort(item.rent, item.context);
+  return (
+    <Stack direction="row" columnGap={1.5} rowGap={0.25} flexWrap="wrap" alignItems="center">
+      <ShortCell s={s} testId="detail-rent-short" />
+      <span data-testid="detail-rent-text">{item.rent.text.replace(/。$/, '')}</span>
+      {landowner && (
+        <span>地主：<Link component="button" type="button" underline="hover" onClick={() => onLandowner(landowner.id)} data-testid="station-open-landowner" sx={{ fontSize: 'inherit', verticalAlign: 'baseline' }}>{landowner.name}</Link></span>
+      )}
+    </Stack>
+  );
+};
+
 const StationDetailPage: React.FC = () => {
   const notify = useNotify();
   const translate = useTranslate();
@@ -413,6 +478,11 @@ const StationDetailPage: React.FC = () => {
   const [bindings, setBindings] = React.useState<any>(null);
 
   const base = energyBase(orgId);
+  const readiness = useSiteReadiness(base, !!orgId && !!id, id ? Number(id) : undefined);
+  const it = readiness.data?.items?.[0];
+  const perms = { canManage: !!readiness.data?.canManage, canAct: !!readiness.data?.canAct };
+  const [task, setTask] = React.useState<{ item: SiteReadiness; action: SiteAction } | null>(null);
+  const [refresh, setRefresh] = React.useState(0);
 
   const load = React.useCallback(async () => {
     if (!orgId || !id) return;
@@ -615,6 +685,15 @@ const StationDetailPage: React.FC = () => {
     );
   };
 
+  /** 這一區（電費／租金）我能做的動作；建檔進度那一步算在租金區（缺地主、缺合約都是租金那條線）。 */
+  const laneActions = (lane: 'bill' | 'rent') => (it ? myActions(it, perms).filter((a) => (lane === 'bill' ? a.lane === 'bill' : a.lane !== 'bill')) : []);
+  const openAction = (a: SiteAction) => {
+    if (!it) return;
+    if (a.task === 'pendingMatch') navigate(billListRoute({ tab: 'pendingMatch' }));
+    else if (a.task === 'rentRule') navigate(rentRuleManageRoute(it.stationId, stationRoute(it.stationId)));
+    else setTask({ item: it, action: a });
+  };
+
   if (!data && !loading) {
     return (
       <EnergyPageFrame orgId={orgId} denied={denied} loading={loading}>
@@ -625,181 +704,172 @@ const StationDetailPage: React.FC = () => {
 
   return (
     <EnergyPageFrame orgId={orgId} denied={denied} loading={loading}>
-      <Stack direction="row" alignItems="center" justifyContent="space-between" mb={2}>
-        <Stack direction="row" alignItems="center" gap={1}>
+      {/* 窄畫面：名稱與運轉中一行，編輯／重新整理換到下一行（不把名稱擠成直排）。 */}
+      <Stack direction="row" alignItems="center" justifyContent="space-between" flexWrap="wrap" rowGap={0.5} mb={2}>
+        <Stack direction="row" alignItems="center" gap={1} sx={{ minWidth: 0 }}>
           <IconButton onClick={() => navigate('/energyLandownerConsole')}><ArrowBackIcon /></IconButton>
           <Typography variant="h6" data-testid="station-name">{data?.name}</Typography>
           <StatusChip i18nKey="energy.stationStatus" value={data?.status} />
         </Stack>
-        <IconButton onClick={load} disabled={loading}><RefreshIcon /></IconButton>
+        <Stack direction="row" alignItems="center" gap={1}>
+          {/* 卡 20261209-1202：「編輯案場資料」從列表移到這裡（列表一列只留一個下一步）。 */}
+          {readiness.data?.canManage && <Button size="small" href={`#/energyStationConsole?edit=${id}`} data-testid="station-edit" sx={{ whiteSpace: 'nowrap' }}>編輯案場資料</Button>}
+          <IconButton onClick={load} disabled={loading}><RefreshIcon /></IconButton>
+        </Stack>
       </Stack>
 
-      <Card sx={{ mb: 2 }}>
-        <CardContent>
-          <Stack direction="row" gap={4} flexWrap="wrap">
-            <Box>
-              <Typography variant="caption" color="text.secondary">
-                {translate('energy.bills.customerNumber')}
+      {/* 卡 20261209-1202 第三輪：頁首只放案場本身（名稱＋運轉中＋編輯／重新整理）與一行摘要；
+          電費、租金各自一區，狀態與主操作貼在區段標題旁（不浮在兩區之間）。 */}
+      <Stack direction="row" columnGap={3} rowGap={0.5} flexWrap="wrap" alignItems="center" mb={1} data-testid="station-basic-summary">
+        <Typography variant="body2" color="text.secondary">
+          專案編號：<Box component="span" sx={{ color: 'text.primary', fontVariantNumeric: 'tabular-nums' }}>{it?.projectCode ?? data?.projectCode ?? '—'}</Box>
+        </Typography>
+        <Typography variant="body2" color="text.secondary">
+          {translate('energy.dashboard.coords')}：
+          <Box component="span" sx={{ color: 'text.primary', fontVariantNumeric: 'tabular-nums' }}>
+            {data?.latitude && data?.longitude
+              ? `${Number(data.latitude).toFixed(4)}, ${Number(data.longitude).toFixed(4)}` : '—'}
+          </Box>
+        </Typography>
+      </Stack>
+      {task && <SiteTaskPanel base={base} task={task} onClose={() => setTask(null)} onChanged={() => { readiness.reload(); load(); setRefresh((n) => n + 1); }} />}
+
+      <DetailSection
+        title="電費" testId="station-bill-section"
+        status={it ? <BillStatus item={it} /> : null}
+        actions={laneActions('bill').length ? <ActionButtons actions={laneActions('bill')} onAction={openAction} max={3} /> : null}
+      >
+        {id && <MetersSection key={`m-${refresh}`} orgId={orgId} stationId={Number(id)} onDone={() => { loadBindings(); load(); readiness.reload(); }} />}
+        {/* 卡 20261126-0214：EasyFlow 預設值在案場層。 */}
+        {id && <EasyFlowDefaultsSection key={`ef-${refresh}`} orgId={orgId} stationId={Number(id)} />}
+        {/* 兩條效期軸（流程、策略） */}
+        {renderAxis('energy.stations.workflowAxis', data?.workflowAxis ?? [], 'workflow-axis', 'workflow')}
+        {renderAxis('energy.stations.strategyAxis', data?.strategyAxis ?? [], 'strategy-axis', 'rating')}
+        <Card>
+          <CardContent>
+            <Stack direction="row" alignItems="center" justifyContent="space-between" mb={1}>
+              <Typography variant="subtitle1">
+                {translate('energy.landowners.tabBills')}（{data?.recentBills?.length ?? 0}）
               </Typography>
-              <Typography variant="body2" sx={{ fontVariantNumeric: 'tabular-nums' }}>
-                {data?.customerNumber}
-              </Typography>
-            </Box>
-            <Box>
-              <Typography variant="caption" color="text.secondary">
-                {translate('energy.landowners.name')}
-              </Typography>
-              {/* 跨頁：案場 → 地主（P5）。 */}
+              {/* 「最近的單」只是**最近的** —— 不能讓人以為這個案場就這幾張。
+                  「看全部」帶著 `stationId` 去 P2（那裡才看得到保證金那類）。 */}
               <Button
                 size="small"
-                sx={{ p: 0, minWidth: 0, display: 'block' }}
-                data-testid="station-open-landowner"
-                onClick={() => (data?.landowner
-                  ? navigate(landownerRoute(data.landowner.id)) : undefined)}
+                data-testid="station-all-executions"
+                onClick={() => navigate(executionListRoute({ status: 'running', stationId: id }))}
               >
-                {data?.landowner?.name ?? '—'}
+                {translate('energy.workflows.seeAll')}
               </Button>
-            </Box>
-            <Box>
-              <Typography variant="caption" color="text.secondary">
-                {translate('energy.dashboard.coords')}
-              </Typography>
-              <Typography variant="body2" sx={{ fontVariantNumeric: 'tabular-nums' }}>
-                {data?.latitude && data?.longitude
-                  ? `${Number(data.latitude).toFixed(4)}, ${Number(data.longitude).toFixed(4)}` : '—'}
-              </Typography>
-            </Box>
-          </Stack>
-        </CardContent>
-      </Card>
-
-      {/* 卡 20261118-0427-a S2／S4：電號區、地主分配區（各自抓自己的資料，不擋其他區塊）。 */}
-      <Card sx={{my:2}}><CardContent>
-        <Typography variant="h6">租金建檔與辦理順序</Typography>
-        <Typography>① 核對本案場公司與電號 → ② 建立受款對象（地主） → ③ 建立合約並關聯本案場與地主、上傳租約 → ④ 新增下方租金規則 → ⑤ 開啟地主租金付款預覽，核對期間與金額 → ⑥ 確認申請資料後交接 EF。</Typography>
-        <Typography variant="body2" sx={{my:1}}>已有主檔可直接選用，不必重建。租金規則與租約附件分開追蹤；固定租金不須上傳虛構電費單，收入比例租金須收齊該期實際單據。</Typography>
-        <Stack direction="row"><Button href="#/energyLandownerConsole" target="_blank" rel="noreferrer">建立／查看地主</Button><Button href="#/energyContractConsole" target="_blank" rel="noreferrer">建立／查看合約</Button></Stack>
-      </CardContent></Card>
-      {id && <RentPaymentPreview base={base} stationId={Number(id)} />}
-      {id && <RentApplication base={base} stationId={Number(id)} />}
-      {id && <MetersSection orgId={orgId} stationId={Number(id)} onDone={() => { loadBindings(); load(); }} />}
-      {id && <StationRentRules base={base} stationId={Number(id)} />}
-      {id && <AllocationsSection orgId={orgId} stationId={Number(id)} />}
-      {/* 卡 20261126-0214：使用者裁定畫面放案場層（地主分配區後面）。 */}
-      {id && <EasyFlowDefaultsSection orgId={orgId} stationId={Number(id)} />}
-
-      {/* 兩條效期軸 */}
-      {renderAxis('energy.stations.workflowAxis', data?.workflowAxis ?? [], 'workflow-axis', 'workflow')}
-      {/* **策略軸也要有** —— 綁定缺口有兩份，只補流程那一份等於只做一半。 */}
-      {renderAxis('energy.stations.strategyAxis', data?.strategyAxis ?? [], 'strategy-axis', 'rating')}
-
-      {/* 卡 E S5：合約時間軸（簽約、起、迄、續約提醒、生效中）。 */}
-      <Card sx={{ mb: 2 }}>
-        <CardContent>
-          <Typography variant="subtitle1" mb={1}>{translate('energy.stations.contractTimeline')}</Typography>
-          <Table size="small" data-testid="contract-timeline">
-            <TableHead>
-              <TableRow>
-                <TableCell>{translate('energy.contracts.no')}</TableCell>
-                <TableCell>{translate('energy.contracts.signedOn')}</TableCell>
-                <TableCell>{translate('energy.stations.validFrom')}</TableCell>
-                <TableCell>{translate('energy.stations.validTo')}</TableCell>
-                <TableCell>{translate('energy.contracts.renewalRemindOn')}</TableCell>
-                <TableCell />
-              </TableRow>
-            </TableHead>
-            <TableBody>
-              {(data?.contracts ?? []).length ? data.contracts.map((c: any) => (
-                <TableRow key={c.id} data-testid="contract-timeline-row">
-                  <TableCell><Typography variant="body2" fontWeight={600}>{c.contractNo}</Typography></TableCell>
-                  <TableCell>{c.signedOn || '—'}</TableCell>
-                  <TableCell>{c.validFrom}</TableCell>
-                  <TableCell>{c.validTo || translate('energy.stations.openEnded')}</TableCell>
-                  <TableCell>{c.renewalRemindOn || '—'}</TableCell>
-                  <TableCell>
-                    {c.active && (
-                      <Chip
-                        size="small" data-testid="contract-timeline-active"
-                        label={translate('energy.stations.activeNow')}
-                        sx={{ background: jvTokens.primary, color: '#fff', fontWeight: 600, height: 20 }}
-                      />
-                    )}
-                    <RentCycle base={base} contractId={c.id} stationId={Number(id)} rentCalcCode={c.rentCalcCode} />
-                  </TableCell>
+            </Stack>
+            <Table size="small">
+              <TableHead>
+                <TableRow>
+                  <TableCell>{translate('energy.bills.period')}</TableCell>
+                  <TableCell align="right">{translate('energy.bills.amount')}</TableCell>
+                  <TableCell>{translate('energy.bills.reviewStatus')}</TableCell>
                 </TableRow>
-              )) : <EmptyRow colSpan={6} />}
-            </TableBody>
-          </Table>
-        </CardContent>
-      </Card>
+              </TableHead>
+              <TableBody>
+                {(data?.recentBills ?? []).length ? data.recentBills.map((b: any) => (
+                  <TableRow
+                    key={b.id}
+                    hover
+                    sx={{ cursor: 'pointer' }}
+                    data-testid="station-bill"
+                    onClick={() => navigate(billRoute(b.id))}
+                  >
+                    <TableCell><Period from={b.billingPeriodStart} to={b.billingPeriodEnd} /></TableCell>
+                    <TableCell align="right"><Money value={b.totalAmount} /></TableCell>
+                    <TableCell><StatusChip i18nKey="energy.reviewStatus" value={b.reviewStatus} /></TableCell>
+                  </TableRow>
+                )) : <EmptyRow colSpan={3} />}
+              </TableBody>
+            </Table>
+          </CardContent>
+        </Card>
+      </DetailSection>
 
-      {/* 卡 E S5：未來事件（本案場或掛在本案場合約上的事件，今天起 20 筆）。 */}
-      <Card sx={{ mb: 2 }}>
-        <CardContent>
-          <Typography variant="subtitle1" mb={1}>{translate('energy.stations.upcomingEvents')}</Typography>
-          <Table size="small" data-testid="station-upcoming-events">
-            <TableHead>
-              <TableRow>
-                <TableCell>{translate('energy.events.date')}</TableCell>
-                <TableCell>{translate('energy.events.title')}</TableCell>
-                <TableCell>{translate('energy.events.status')}</TableCell>
-              </TableRow>
-            </TableHead>
-            <TableBody>
-              {(data?.upcomingEvents ?? []).length ? data.upcomingEvents.map((e: any) => (
-                <TableRow key={e.id} data-testid="station-upcoming-event-row">
-                  <TableCell sx={{ fontVariantNumeric: 'tabular-nums' }}>{e.eventDate}</TableCell>
-                  <TableCell>{e.title}</TableCell>
-                  <TableCell><StatusChip i18nKey="energy.eventStatus" value={e.status} /></TableCell>
+      <DetailSection
+        title="租金" testId="station-rent-section"
+        status={it ? <RentStatus item={it} landowner={data?.landowner ?? null} onLandowner={(lid) => navigate(landownerRoute(lid))} /> : null}
+        actions={laneActions('rent').length ? <ActionButtons actions={laneActions('rent')} onAction={openAction} max={3} /> : null}
+      >
+        {id && <StationRentRules key={`rr-${refresh}`} base={base} stationId={Number(id)} primaryShown={laneActions('rent').some((a) => a.task === 'rentRule')} primaryRuleId={laneActions('rent').some((a) => a.task === 'rentRule') ? (it?.context?.ruleId ?? null) : null} />}
+        {id && <AllocationsSection key={`al-${refresh}`} orgId={orgId} stationId={Number(id)} />}
+        {/* 卡 E S5：合約時間軸（簽約、起、迄、續約提醒、生效中）。 */}
+        <Card sx={{ mb: 2 }}>
+          <CardContent>
+            <Typography variant="subtitle1" mb={1}>{translate('energy.stations.contractTimeline')}</Typography>
+            <Table size="small" data-testid="contract-timeline">
+              <TableHead>
+                <TableRow>
+                  <TableCell>{translate('energy.contracts.no')}</TableCell>
+                  <TableCell>{translate('energy.contracts.signedOn')}</TableCell>
+                  <TableCell>{translate('energy.stations.validFrom')}</TableCell>
+                  <TableCell>{translate('energy.stations.validTo')}</TableCell>
+                  <TableCell>{translate('energy.contracts.renewalRemindOn')}</TableCell>
+                  <TableCell />
                 </TableRow>
-              )) : <EmptyRow colSpan={3} />}
-            </TableBody>
-          </Table>
-        </CardContent>
-      </Card>
+              </TableHead>
+              <TableBody>
+                {(data?.contracts ?? []).length ? data.contracts.map((c: any) => (
+                  <TableRow key={c.id} data-testid="contract-timeline-row">
+                    <TableCell><Typography variant="body2" fontWeight={600}>{c.contractNo}</Typography></TableCell>
+                    <TableCell>{c.signedOn || '—'}</TableCell>
+                    <TableCell>{c.validFrom}</TableCell>
+                    <TableCell>{c.validTo || translate('energy.stations.openEnded')}</TableCell>
+                    <TableCell>{c.renewalRemindOn || '—'}</TableCell>
+                    <TableCell>
+                      {c.active && (
+                        <Chip
+                          size="small" data-testid="contract-timeline-active"
+                          label={translate('energy.stations.activeNow')}
+                          sx={{ background: jvTokens.primary, color: '#fff', fontWeight: 600, height: 20 }}
+                        />
+                      )}
+                      <RentCycle base={base} contractId={c.id} stationId={Number(id)} rentCalcCode={c.rentCalcCode} />
+                    </TableCell>
+                  </TableRow>
+                )) : <EmptyRow colSpan={6} />}
+              </TableBody>
+            </Table>
+          </CardContent>
+        </Card>
+        {id && (
+          <SubBlock title="租金付款" testId="station-rent-payment">
+            <Stack direction="row" gap={1} flexWrap="wrap" alignItems="center">
+              <RentPaymentPreview key={`rp-${refresh}`} base={base} stationId={Number(id)} />
+              <RentApplication key={`ra-${refresh}`} base={base} stationId={Number(id)} />
+            </Stack>
+          </SubBlock>
+        )}
+      </DetailSection>
 
-      <Card>
-        <CardContent>
-          <Stack direction="row" alignItems="center" justifyContent="space-between" mb={1}>
-            <Typography variant="subtitle1">
-              {translate('energy.landowners.tabBills')}（{data?.recentBills?.length ?? 0}）
-            </Typography>
-            {/* 「最近的單」只是**最近的** —— 不能讓人以為這個案場就這幾張。
-                「看全部」帶著 `stationId` 去 P2（那裡才看得到保證金那類）。 */}
-            <Button
-              size="small"
-              data-testid="station-all-executions"
-              onClick={() => navigate(executionListRoute({ status: 'running', stationId: id }))}
-            >
-              {translate('energy.workflows.seeAll')}
-            </Button>
-          </Stack>
-          <Table size="small">
-            <TableHead>
-              <TableRow>
-                <TableCell>{translate('energy.bills.period')}</TableCell>
-                <TableCell align="right">{translate('energy.bills.amount')}</TableCell>
-                <TableCell>{translate('energy.bills.reviewStatus')}</TableCell>
-              </TableRow>
-            </TableHead>
-            <TableBody>
-              {(data?.recentBills ?? []).length ? data.recentBills.map((b: any) => (
-                <TableRow
-                  key={b.id}
-                  hover
-                  sx={{ cursor: 'pointer' }}
-                  data-testid="station-bill"
-                  onClick={() => navigate(billRoute(b.id))}
-                >
-                  <TableCell><Period from={b.billingPeriodStart} to={b.billingPeriodEnd} /></TableCell>
-                  <TableCell align="right"><Money value={b.totalAmount} /></TableCell>
-                  <TableCell><StatusChip i18nKey="energy.reviewStatus" value={b.reviewStatus} /></TableCell>
+      <DetailSection title="未來事件" testId="station-events-section">
+        {/* 卡 E S5：未來事件（本案場或掛在本案場合約上的事件，今天起 20 筆）。 */}
+        <Card sx={{ mb: 2 }}>
+          <CardContent>
+              <Table size="small" data-testid="station-upcoming-events">
+              <TableHead>
+                <TableRow>
+                  <TableCell>{translate('energy.events.date')}</TableCell>
+                  <TableCell>{translate('energy.events.title')}</TableCell>
+                  <TableCell>{translate('energy.events.status')}</TableCell>
                 </TableRow>
-              )) : <EmptyRow colSpan={3} />}
-            </TableBody>
-          </Table>
-        </CardContent>
-      </Card>
+              </TableHead>
+              <TableBody>
+                {(data?.upcomingEvents ?? []).length ? data.upcomingEvents.map((e: any) => (
+                  <TableRow key={e.id} data-testid="station-upcoming-event-row">
+                    <TableCell sx={{ fontVariantNumeric: 'tabular-nums' }}>{e.eventDate}</TableCell>
+                    <TableCell>{e.title}</TableCell>
+                    <TableCell><StatusChip i18nKey="energy.eventStatus" value={e.status} /></TableCell>
+                  </TableRow>
+                )) : <EmptyRow colSpan={3} />}
+              </TableBody>
+            </Table>
+          </CardContent>
+        </Card>
+      </DetailSection>
     </EnergyPageFrame>
   );
 };

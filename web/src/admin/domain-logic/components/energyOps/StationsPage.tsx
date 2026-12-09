@@ -1,23 +1,30 @@
+import { FormDisclosure } from './FieldTierViews';
 import * as React from 'react';
 import {
-  Card, CardContent, Typography, Table, TableHead, TableBody, TableRow, TableCell,
+  Box, Card, CardContent, Typography, Table, TableHead, TableBody, TableRow, TableCell,
   Stack, Tooltip, IconButton, TextField, Button, Dialog, DialogTitle, DialogContent, DialogActions,
-  MenuItem, Select, InputLabel, FormControl, Chip, FormControlLabel, Switch,
+  MenuItem, Select, InputLabel, FormControl, FormControlLabel, Switch, ToggleButton, ToggleButtonGroup, useMediaQuery, useTheme, Menu,
 } from '@mui/material';
 import RefreshIcon from '@mui/icons-material/Refresh';
 import AddIcon from '@mui/icons-material/Add';
 import UploadFileIcon from '@mui/icons-material/UploadFile';
 import { energyHttp, energyBase } from '@/api/energy';
 import { useNotify, useTranslate } from 'react-admin';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { useSelection } from '@/platform/selection/store';
 import { apiErrorCode } from '../../../dataProvider/apiError';
 import {
   EnergyPageFrame, EmptyRow, StatusChip, jvTokens,
 } from './shared';
-import { stationRoute } from './routes';
-import OnboardDialog from './OnboardDialog';
+import { billListRoute, stationRoute } from './routes';
 import CoreTableImportDialog from './CoreTableImportDialog';
+import { SiteTaskPanel } from './siteTasks/SiteTaskPanel';
+import {
+  FILTER_LABEL, LaneSummaryLine, matchFilter, myActions, useSiteReadiness,
+  type SiteAction, type SiteFilter, type SiteReadiness,
+} from './SiteLanes';
+import { SiteMobileRow, SiteTableRow } from './SiteRow';
+import { rentRuleTaskRoute, rememberListScroll, restoreListScroll } from './rentRule/routes';
 
 interface StationRow {
   id: number; name: string; status: string; projectCode: string | null; siteType: string | null;
@@ -57,7 +64,12 @@ const StationsPage: React.FC = () => {
   const [loading, setLoading] = React.useState(false);
   const [denied, setDenied] = React.useState(false);
   const [rows, setRows] = React.useState<StationRow[]>([]);
-  const [siteTypeFilter, setSiteTypeFilter] = React.useState('');
+  // 篩選與型別寫在網址（#/energyStationConsole?filter=mine&type=water）：從任務頁返回時照原樣還原。
+  const [params, setParams] = useSearchParams();
+  const location = useLocation();
+  const setParam = (k: string, v: string) => setParams((p) => { const n = new URLSearchParams(p); if (v && v !== 'all') n.set(k, v); else n.delete(k); return n; }, { replace: true });
+  const siteTypeFilter = params.get('type') ?? '';
+  const setSiteTypeFilter = (v: string) => setParam('type', v);
   const [landowners, setLandowners] = React.useState<Array<{ id: number; name: string; partyType: string; code?: string | null }>>([]);
   const [open, setOpen] = React.useState(false);
   const [form, setForm] = React.useState<FormState>(emptyForm);
@@ -69,9 +81,29 @@ const StationsPage: React.FC = () => {
     skipped: number; errors: Array<{ row: number; column: string; code: string; message: string }>;
   } | null>(null);
   const [importing, setImporting] = React.useState(false);
-  const [onboardOpen, setOnboardOpen] = React.useState(false);
   const [coreTableImportOpen, setCoreTableImportOpen] = React.useState(false);
-
+  const readiness = useSiteReadiness(base, !!orgId);
+  const laneOf = (id: number) => readiness.data?.items.find((x) => x.stationId === id);
+  const perms = { canManage: !!readiness.data?.canManage, canAct: !!readiness.data?.canAct };
+  const theme = useTheme();
+  const wide = useMediaQuery(theme.breakpoints.up('md'));
+  const filter = ((params.get('filter') as SiteFilter) in FILTER_LABEL ? params.get('filter') : 'all') as SiteFilter;
+  const setFilter = (v: SiteFilter) => setParam('filter', v);
+  const [importMenu, setImportMenu] = React.useState<HTMLElement | null>(null);
+  const [task, setTask] = React.useState<{ item: SiteReadiness; action: SiteAction } | null>(null);
+  const [newSiteOpen, setNewSiteOpen] = React.useState(false);
+  // 列表順序照 station-list（含型別篩選）；每列的狀態取 station-readiness。
+  const shownItems = rows.map((r) => laneOf(r.id)).filter((it): it is SiteReadiness => !!it && matchFilter(it, filter, perms));
+  const openTask = (item: SiteReadiness, action: SiteAction) => {
+    if (action.task === 'pendingMatch') { navigate(billListRoute({ tab: 'pendingMatch' })); return; }
+    // 第一批：租金規則改成獨立任務頁（真正的頁面，可返回）；其他任務第二批再改，暫時仍開原面板。
+    if (action.task === 'rentRule') {
+      rememberListScroll(location.pathname + location.search);
+      navigate(rentRuleTaskRoute(item.stationId, location.pathname + location.search));
+      return;
+    }
+    setTask({ item, action });
+  };
   const load = React.useCallback(async () => {
     if (!orgId) { setRows([]); setDenied(false); return; }
     setLoading(true); setDenied(false);
@@ -98,10 +130,28 @@ const StationsPage: React.FC = () => {
 
   React.useEffect(() => { load(); }, [load]);
   React.useEffect(() => { loadLandowners(); }, [loadLandowners]);
+  // 從任務頁回來：列表與兩條線都載到之後，捲回離開時的位置。
+  React.useEffect(() => { if (rows.length && readiness.data) restoreListScroll(location.pathname + location.search); }, [rows.length, readiness.data]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const subsidiaries = landowners.filter((l) => l.partyType === 'subsidiary');
 
-  const openCreate = () => { setForm(emptyForm); setOpen(true); };
+  // 專案編號＝併網年＋型別碼＋SPV 代號＋序號（後端 `project_code_missing`）；收起時也要看得到值與缺項。
+  const formSpv = landowners.find((l) => String(l.id) === form.spvPayeeId);
+  const projectCodeParts = [
+    { label: translate('energy.stations.gridDate'), value: form.gridDate },
+    { label: translate('energy.stations.siteType'), value: form.siteType ? translate(`energy.siteType.${form.siteType}`) : '' },
+    {
+      label: translate('energy.stations.spv'),
+      // 下拉還沒載到也要認得出已存的值。
+      value: formSpv ? `${formSpv.name}${formSpv.code ? `（${formSpv.code}）` : ''}` : (form.spvPayeeId ? `#${form.spvPayeeId}` : ''),
+    },
+    { label: translate('energy.stations.serialNo'), value: form.serialNo && `${translate('energy.stations.serialNo')} ${form.serialNo}` },
+  ];
+  const projectCodeMissingInForm = [
+    ...projectCodeParts.filter((p) => !p.value).map((p) => p.label),
+    ...(formSpv && !formSpv.code ? [`${translate('energy.stations.spv')}代號`] : []),
+  ];
+
   const openEdit = (r: StationRow) => {
     // 編輯是整包送上來（後端：缺的欄位視同清空）——**一定要把現有值全部帶回表單**，
     // 不然使用者只改一個欄位，其他欄位（尤其序號，專案編號靠它）會被靜默清掉。
@@ -133,14 +183,23 @@ const StationsPage: React.FC = () => {
         await energyHttp.post(`${base}/stations`, { ...body, customerNumber: form.customerNumber });
       }
       notify('ra.notification.updated', { type: 'info', messageArgs: { smart_count: 1 } });
-      setOpen(false);
-      load();
+      closeEdit();
+      load(); readiness.reload();
     } catch (e: any) {
       notify(apiErrorCode(e) || e?.message || 'save failed', { type: 'error' });
     } finally {
       setSaving(false);
     }
   };
+
+  // 案場內頁「編輯案場資料」連到 ?edit=<id>：列表載到後開原本的編輯對話框；關掉時回到來的頁面。
+  const editParam = params.get('edit');
+  React.useEffect(() => {
+    if (!editParam || !rows.length) return;
+    const r = rows.find((x) => String(x.id) === editParam);
+    if (r) openEdit(r);
+  }, [editParam, rows]); // eslint-disable-line react-hooks/exhaustive-deps
+  const closeEdit = () => { setOpen(false); if (editParam) navigate(-1); };
 
   const openImport = () => { setImportFile(null); setImportResult(null); setImportOpen(true); };
 
@@ -189,8 +248,8 @@ const StationsPage: React.FC = () => {
         <Typography variant="h6">{translate('energy.stations.listTitle')}</Typography>
         <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap" rowGap={1} justifyContent="flex-end">
           <FormControl size="small" sx={{ minWidth: 140 }} data-testid="station-sitetype-filter">
-            <InputLabel>{translate('energy.stations.siteType')}</InputLabel>
-            <Select
+            <InputLabel id="station-sitetype-filter-label">{translate('energy.stations.siteType')}</InputLabel>
+            <Select labelId="station-sitetype-filter-label"
               label={translate('energy.stations.siteType')}
               value={siteTypeFilter}
               onChange={(e) => setSiteTypeFilter(e.target.value)}
@@ -204,87 +263,74 @@ const StationsPage: React.FC = () => {
           <Tooltip title={translate('ra.action.refresh')}>
             <IconButton onClick={load} disabled={loading}><RefreshIcon /></IconButton>
           </Tooltip>
-          <Button variant="outlined" startIcon={<UploadFileIcon />} onClick={openImport} data-testid="station-import-open" sx={{ whiteSpace: 'nowrap' }}>
-            {translate('energy.stations.importExcel')}
-          </Button>
-          <Button variant="outlined" startIcon={<UploadFileIcon />} onClick={() => setCoreTableImportOpen(true)} data-testid="core-table-import-open" sx={{ whiteSpace: 'nowrap' }}>
-            {translate('energy.coreTableImport.title')}
-          </Button>
-          <Button variant="outlined" startIcon={<AddIcon />} onClick={() => setOnboardOpen(true)} data-testid="station-onboard-open" sx={{ whiteSpace: 'nowrap' }}>
-            {translate('energy.stations.onboard')}
-          </Button>
-          <Button variant="contained" startIcon={<AddIcon />} onClick={openCreate} data-testid="station-new" sx={{ whiteSpace: 'nowrap' }}>
-            {translate('energy.stations.newStation')}
-          </Button>
+          {perms.canManage && (
+            <>
+              <Button variant="outlined" startIcon={<UploadFileIcon />} onClick={(e) => setImportMenu(e.currentTarget)} data-testid="station-import-menu"
+                aria-haspopup="menu" aria-expanded={!!importMenu} sx={{ whiteSpace: 'nowrap' }}>
+                匯入
+              </Button>
+              <Menu anchorEl={importMenu} open={!!importMenu} onClose={() => setImportMenu(null)}>
+                <MenuItem onClick={() => { setImportMenu(null); openImport(); }} data-testid="station-import-open">{translate('energy.stations.importExcel')}</MenuItem>
+                <MenuItem onClick={() => { setImportMenu(null); setCoreTableImportOpen(true); }} data-testid="core-table-import-open">{translate('energy.coreTableImport.title')}</MenuItem>
+              </Menu>
+              <Button variant="contained" startIcon={<AddIcon />} onClick={() => setNewSiteOpen(true)} data-testid="station-new" sx={{ whiteSpace: 'nowrap' }}>
+                新增案場
+              </Button>
+            </>
+          )}
         </Stack>
       </Stack>
 
       <Card>
         <CardContent>
-          <Table size="small" data-testid="station-list-table">
-            <TableHead>
-              <TableRow>
-                <TableCell>{translate('energy.stations.projectCode')}</TableCell>
-                <TableCell>{translate('energy.stations.name')}</TableCell>
-                <TableCell>{translate('energy.stations.siteType')}</TableCell>
-                <TableCell>{translate('energy.stations.spv')}</TableCell>
-                <TableCell>{translate('energy.stations.region')}</TableCell>
-                <TableCell>{translate('energy.stations.serviceDistrict')}</TableCell>
-                <TableCell align="right">{translate('energy.stations.capacityKw')}</TableCell>
-                <TableCell>{translate('energy.stations.gridDate')}</TableCell>
-                <TableCell align="right">{translate('energy.stations.meterCount')}</TableCell>
-                <TableCell>{translate('energy.stations.enabled')}</TableCell>
-                <TableCell />
-              </TableRow>
-            </TableHead>
-            <TableBody>
-              {rows.length ? rows.map((r) => (
-                <TableRow key={r.id} hover data-testid="station-row">
-                  <TableCell
-                    sx={{ cursor: 'pointer' }}
-                    onClick={() => navigate(stationRoute(r.id))}
-                    data-testid="station-project-code"
-                  >
-                    {r.projectCode ?? (
-                      <Tooltip title={`${translate('energy.stations.projectCodeMissing')}：${r.projectCodeMissing.join('、')}`}>
-                        <Chip size="small" variant="outlined" label={translate('energy.stations.projectCodeIncomplete')} sx={{ color: jvTokens.warn, borderColor: jvTokens.warn }} />
-                      </Tooltip>
-                    )}
-                  </TableCell>
-                  <TableCell sx={{ cursor: 'pointer' }} onClick={() => navigate(stationRoute(r.id))}>
-                    <Stack direction="row" gap={1} alignItems="center">
-                      <Typography variant="body2" fontWeight={600}>{r.name}</Typography>
-                      {r.meterCount === 0 && (
-                        <Chip size="small" variant="outlined" label={translate('energy.stations.noMeter')} data-testid="station-no-meter-chip" />
-                      )}
-                    </Stack>
-                  </TableCell>
-                  <TableCell>{r.siteType ? translate(`energy.siteType.${r.siteType}`) : '—'}</TableCell>
-                  <TableCell>{landowners.find((l) => l.id === r.spvPayeeId)?.name ?? '—'}</TableCell>
-                  <TableCell>{r.region ?? '—'}</TableCell>
-                  <TableCell>{r.serviceDistrict ?? '—'}</TableCell>
-                  <TableCell align="right">{r.capacityKw ?? '—'}</TableCell>
-                  <TableCell>{r.gridDate ?? '—'}</TableCell>
-                  <TableCell align="right">{r.meterCount}</TableCell>
-                  <TableCell>
-                    <StatusChip i18nKey="energy.stations.enabledChip" value={r.enabled ? 'yes' : 'no'} />
-                  </TableCell>
-                  <TableCell>
-                    <Button size="small" onClick={() => openEdit(r)} data-testid="station-edit">
-                      {translate('ra.action.edit')}
-                    </Button>
-                  </TableCell>
+          {readiness.data && (
+            <Stack direction={{ xs: 'column', md: 'row' }} justifyContent="space-between" alignItems={{ md: 'center' }} gap={1} mb={1.5}>
+              <LaneSummaryLine summary={readiness.data.summary} />
+              <ToggleButtonGroup size="small" exclusive value={filter} onChange={(_, v) => v && setFilter(v)} data-testid="site-filter" sx={{ flexWrap: 'wrap' }}>
+                {(Object.keys(FILTER_LABEL) as SiteFilter[]).map((k) => (
+                  <ToggleButton key={k} value={k} data-testid={`site-filter-${k}`} sx={{ whiteSpace: 'nowrap', px: 1.25 }}>
+                    {FILTER_LABEL[k]}{k !== 'all' && readiness.data ? `（${readiness.data.items.filter((it) => matchFilter(it, k, perms)).length}）` : ''}
+                  </ToggleButton>
+                ))}
+              </ToggleButtonGroup>
+            </Stack>
+          )}
+          {!perms.canManage && readiness.data && (
+            <Typography variant="body2" color="text.secondary" mb={1} data-testid="site-no-manage-note">
+              建檔、匯入與補主檔要有主檔維護權限（目前是系統管理員）；你在這裡可以看每個案場輪到誰{perms.canAct ? '，以及處理待指認的電費單' : ''}。
+            </Typography>
+          )}
+          {wide ? (
+            <Table size="small" data-testid="station-list-table" sx={{ tableLayout: 'fixed' }}>
+              <TableHead>
+                <TableRow sx={{ height: 48 }}>
+                  <TableCell sx={{ width: '40%' }}>案場名稱</TableCell>
+                  <TableCell sx={{ width: '15%' }}>電費</TableCell>
+                  <TableCell sx={{ width: '20%' }}>租金</TableCell>
+                  <TableCell>下一步</TableCell>
                 </TableRow>
-              )) : <EmptyRow colSpan={10} loading={loading} />}
-            </TableBody>
-          </Table>
+              </TableHead>
+              <TableBody>
+                {shownItems.length ? shownItems.map((it) => (
+                  <SiteTableRow key={it.stationId} item={it} actions={myActions(it, perms)} onAction={(a) => openTask(it, a)} />
+                )) : <EmptyRow colSpan={4} loading={loading || !readiness.data} />}
+              </TableBody>
+            </Table>
+          ) : (
+            <Box component="ul" data-testid="station-list-cards" sx={{ m: 0, p: 0 }}>
+              {shownItems.length ? shownItems.map((it) => (
+                <SiteMobileRow key={it.stationId} item={it} actions={myActions(it, perms)} onAction={(a) => openTask(it, a)} />
+              )) : <Typography component="li" variant="body2" color="text.secondary" sx={{ listStyle: 'none' }}>{loading || !readiness.data ? '載入中…' : '沒有資料'}</Typography>}
+            </Box>
+          )}
         </CardContent>
       </Card>
 
-      <Dialog open={open} onClose={() => setOpen(false)} fullWidth maxWidth="sm" data-testid="station-form-dialog">
+      <Dialog open={open} onClose={closeEdit} fullWidth maxWidth="sm" data-testid="station-form-dialog">
         <DialogTitle>{form.id ? translate('ra.action.edit') : translate('energy.stations.newStation')}</DialogTitle>
         <DialogContent>
           <Stack gap={2} mt={1}>
+            <Typography variant="body2" color="text.secondary">標 * 為必填；其餘可先留空，之後再補。</Typography>
             <TextField label={translate('energy.stations.name')} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} data-testid="station-form-name" required />
             {!form.id && (
               <TextField
@@ -293,44 +339,6 @@ const StationsPage: React.FC = () => {
                 helperText={translate('energy.stations.noMeterHint')}
               />
             )}
-            <FormControl fullWidth data-testid="station-form-landowner">
-              <InputLabel>{translate('energy.landowners.name')}</InputLabel>
-              <Select
-                label={translate('energy.landowners.name')}
-                value={form.landownerId}
-                onChange={(e) => setForm({ ...form, landownerId: e.target.value })}
-              >
-                <MenuItem value="">—</MenuItem>
-                {landowners.map((l) => <MenuItem key={l.id} value={String(l.id)}>{l.name}</MenuItem>)}
-              </Select>
-            </FormControl>
-            <FormControl fullWidth data-testid="station-form-sitetype">
-              <InputLabel>{translate('energy.stations.siteType')}</InputLabel>
-              <Select
-                label={translate('energy.stations.siteType')}
-                value={form.siteType}
-                onChange={(e) => setForm({ ...form, siteType: e.target.value })}
-              >
-                <MenuItem value="">—</MenuItem>
-                {SITE_TYPES.map((t) => <MenuItem key={t} value={t}>{translate(`energy.siteType.${t}`)}</MenuItem>)}
-              </Select>
-            </FormControl>
-            <FormControl fullWidth data-testid="station-form-spv">
-              <InputLabel>{translate('energy.stations.spv')}</InputLabel>
-              <Select
-                label={translate('energy.stations.spv')}
-                value={form.spvPayeeId}
-                onChange={(e) => setForm({ ...form, spvPayeeId: e.target.value })}
-              >
-                <MenuItem value="">—</MenuItem>
-                {subsidiaries.map((l) => (
-                  <MenuItem key={l.id} value={String(l.id)}>{l.name}{l.code ? `（${l.code}）` : ''}</MenuItem>
-                ))}
-              </Select>
-            </FormControl>
-            <TextField label={translate('energy.stations.region')} value={form.region} onChange={(e) => setForm({ ...form, region: e.target.value })} data-testid="station-form-region" />
-            <TextField label={translate('energy.stations.serviceDistrict')} value={form.serviceDistrict} onChange={(e) => setForm({ ...form, serviceDistrict: e.target.value })} data-testid="station-form-district" />
-            <TextField label={translate('energy.stations.capacityKw')} value={form.capacityKw} onChange={(e) => setForm({ ...form, capacityKw: e.target.value })} data-testid="station-form-capacity" />
             <FormControlLabel
               data-testid="station-form-enabled"
               control={(
@@ -341,16 +349,83 @@ const StationsPage: React.FC = () => {
               )}
               label={translate('energy.stations.enabled')}
             />
-            <TextField
-              label={translate('energy.stations.gridDate')} type="date" value={form.gridDate}
-              onChange={(e) => setForm({ ...form, gridDate: e.target.value })} InputLabelProps={{ shrink: true }} data-testid="station-form-griddate"
-            />
-            <TextField label={translate('energy.stations.serialNo')} value={form.serialNo} onChange={(e) => setForm({ ...form, serialNo: e.target.value })} data-testid="station-form-serialno" />
-            <TextField label={translate('energy.stations.address')} value={form.address} onChange={(e) => setForm({ ...form, address: e.target.value })} />
+
+            <FormDisclosure
+              title="專案編號依據"
+              testId="station-form-projectcode-section"
+              summary={(
+                <>
+                  {projectCodeParts.filter((p) => p.value).map((p) => p.value).join('・') || '未填'}
+                  {projectCodeMissingInForm.length > 0 && (
+                    <Typography component="span" variant="body2" sx={{ color: jvTokens.warn, ml: 1 }}>
+                      產生專案編號還缺：{projectCodeMissingInForm.join('、')}
+                    </Typography>
+                  )}
+                </>
+              )}
+            >
+              <Typography variant="body2" color="text.secondary">專案編號由併網日、型別、持有子公司代號、序號組成；四項齊全才會產生。</Typography>
+              <TextField
+                label={translate('energy.stations.gridDate')} type="date" value={form.gridDate}
+                onChange={(e) => setForm({ ...form, gridDate: e.target.value })} InputLabelProps={{ shrink: true }} data-testid="station-form-griddate"
+              />
+              <FormControl fullWidth data-testid="station-form-sitetype">
+                <InputLabel id="station-form-sitetype-label">{translate('energy.stations.siteType')}</InputLabel>
+                <Select labelId="station-form-sitetype-label"
+                  label={translate('energy.stations.siteType')}
+                  value={form.siteType}
+                  onChange={(e) => setForm({ ...form, siteType: e.target.value })}
+                >
+                  <MenuItem value="">—</MenuItem>
+                  {SITE_TYPES.map((t) => <MenuItem key={t} value={t}>{translate(`energy.siteType.${t}`)}</MenuItem>)}
+                </Select>
+              </FormControl>
+              <FormControl fullWidth data-testid="station-form-spv">
+                <InputLabel id="station-form-spv-label">{translate('energy.stations.spv')}</InputLabel>
+                <Select labelId="station-form-spv-label"
+                  label={translate('energy.stations.spv')}
+                  value={form.spvPayeeId}
+                  onChange={(e) => setForm({ ...form, spvPayeeId: e.target.value })}
+                >
+                  <MenuItem value="">—</MenuItem>
+                  {subsidiaries.map((l) => (
+                    <MenuItem key={l.id} value={String(l.id)}>{l.name}{l.code ? `（${l.code}）` : ''}</MenuItem>
+                  ))}
+                </Select>
+              </FormControl>
+              <TextField label={translate('energy.stations.serialNo')} value={form.serialNo} onChange={(e) => setForm({ ...form, serialNo: e.target.value })} data-testid="station-form-serialno" />
+            </FormDisclosure>
+
+            <FormDisclosure
+              title="地主、地點與容量"
+              testId="station-form-more-section"
+              summary={[
+                landowners.find((l) => String(l.id) === form.landownerId)?.name ?? (form.landownerId && `#${form.landownerId}`),
+                form.region, form.serviceDistrict,
+                form.capacityKw && `${form.capacityKw} kW`,
+                form.address,
+              ].filter(Boolean).join('・') || '未填'}
+            >
+              <FormControl fullWidth data-testid="station-form-landowner">
+                <InputLabel id="station-form-landowner-label">{translate('energy.landowners.name')}</InputLabel>
+                <Select labelId="station-form-landowner-label"
+                  label={translate('energy.landowners.name')}
+                  value={form.landownerId}
+                  onChange={(e) => setForm({ ...form, landownerId: e.target.value })}
+                >
+                  <MenuItem value="">—</MenuItem>
+                  {landowners.map((l) => <MenuItem key={l.id} value={String(l.id)}>{l.name}</MenuItem>)}
+                </Select>
+              </FormControl>
+              <TextField label={translate('energy.stations.region')} value={form.region} onChange={(e) => setForm({ ...form, region: e.target.value })} data-testid="station-form-region" />
+              <TextField label={translate('energy.stations.serviceDistrict')} value={form.serviceDistrict} onChange={(e) => setForm({ ...form, serviceDistrict: e.target.value })} data-testid="station-form-district" />
+              <TextField label={translate('energy.stations.capacityKw')} value={form.capacityKw} onChange={(e) => setForm({ ...form, capacityKw: e.target.value })} data-testid="station-form-capacity" />
+              <TextField label={translate('energy.stations.address')} value={form.address} onChange={(e) => setForm({ ...form, address: e.target.value })} />
+            </FormDisclosure>
           </Stack>
         </DialogContent>
         <DialogActions>
-          <Button onClick={() => setOpen(false)}>{translate('ra.action.cancel')}</Button>
+          <Button onClick={closeEdit}>{translate('ra.action.cancel')}</Button>
           <Button variant="contained" onClick={save} disabled={saving || !form.name} data-testid="station-form-save">
             {translate('ra.action.save')}
           </Button>
@@ -426,13 +501,13 @@ const StationsPage: React.FC = () => {
         </DialogActions>
       </Dialog>
 
-      <OnboardDialog
-        open={onboardOpen}
-        onClose={() => setOnboardOpen(false)}
-        base={base}
-        landowners={landowners}
-        onCreated={() => { load(); loadLandowners(); }}
-      />
+      {(task || newSiteOpen) && (
+        <SiteTaskPanel
+          base={base} task={task} newSite={newSiteOpen} subsidiaries={subsidiaries}
+          onClose={() => { setTask(null); setNewSiteOpen(false); }}
+          onChanged={() => { load(); readiness.reload(); loadLandowners(); }}
+        />
+      )}
 
       <CoreTableImportDialog
         open={coreTableImportOpen}

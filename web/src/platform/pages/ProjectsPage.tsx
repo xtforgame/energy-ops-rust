@@ -60,7 +60,7 @@ const ProjectFormDialog: React.FC<{
       <DialogContent>
         {!editing && (
           <TextField
-            fullWidth
+            required fullWidth
             margin="dense"
             label={translate('eo.common.uniqueName')}
             helperText={translate('eo.common.uniqueNameHelp')}
@@ -71,7 +71,7 @@ const ProjectFormDialog: React.FC<{
           />
         )}
         <TextField
-          fullWidth
+          required fullWidth
           margin="dense"
           label={translate('eo.common.name')}
           value={name}

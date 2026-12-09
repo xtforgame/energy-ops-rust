@@ -37,19 +37,32 @@ fn apply(item:&mut Value,data:&Value,can_review:bool){
   else if saved["invoiceTiming"].as_str().is_some_and(|s|Some(s)!=item["invoiceTiming"].as_str()) {Value::Null}
   else {item["voucherStatus"].clone()};
  let mut fields=serde_json::Map::new();
+ // 逐欄來源（2026-12-08 欄位分級）：draft＝本期草稿、stationDefault＝案場 EF 預設、system＝依規則／週期產生、
+ // confirmedActor＝已確認的 EF 承辦帳號；畫面據此分辨「本次修改」與「案場預設」。不影響 sourceRevision。
+ let mut sources=serde_json::Map::new();
+ let filled=|v:&&Value|v.as_str().is_some_and(|s|!s.trim().is_empty());
  for &key in FIELDS {
   let generated=if key=="voucherStatus" {Some(&voucher)}else{item.get(key)};
-  let value=[saved["fields"].get(key),data["easyflowDefaults"].get(key),generated].into_iter().flatten()
-   .find(|v|v.as_str().is_some_and(|s|!s.trim().is_empty())).cloned()
-   .or_else(||eo_domain::easyflow::confirmed_actor_default("rent",key).map(|s|json!(s))).unwrap_or(Value::Null);
-  fields.insert(key.into(),value);
+  let fallback=[("stationDefault",data["easyflowDefaults"].get(key)),("system",generated)].into_iter()
+   .find_map(|(kind,v)|v.filter(filled).map(|v|(kind,v.clone())))
+   .or_else(||eo_domain::easyflow::confirmed_actor_default("rent",key).map(|s|("confirmedActor",json!(s))));
+  let draft=saved["fields"].get(key).filter(filled).cloned();
+  let (kind,value)=match (draft,fallback) {
+   // 草稿裡存了與預設相同的值（改版前畫面存草稿會連預設一起存；確認時也會凍結全部值）：
+   // 值已固定在本期、之後不跟隨預設變動，所以標「<來源>Saved」，畫面顯示「同預設值（本期已存）」。
+   (Some(d),Some((k,f))) if d.as_str().map(str::trim)==f.as_str().map(str::trim)=>(json!(format!("{k}Saved")),d),
+   (Some(d),_)=>(json!("draft"),d),
+   (None,Some((k,f)))=>(json!(k),f),
+   (None,None)=>(Value::Null,Value::Null),
+  };
+  fields.insert(key.into(),value);sources.insert(key.into(),kind);
  }
  let missing:Vec<_>=FIELDS.iter().filter(|k|!fields[**k].as_str().is_some_and(|v|!v.trim().is_empty())).copied().collect();
  let stale=saved.is_object()&&(saved["sourceRevision"]!=source || (saved["voucherRevision"].is_string()&&saved["voucherRevision"]!=voucher_revision(&item["voucherAttachments"])));
  let vouchers_available=saved["voucherAttachmentIds"].as_array().into_iter().flatten().all(|id|item["voucherAttachments"].as_array().is_some_and(|rows|rows.iter().any(|r|r["id"]==*id&&r["status"]=="active")));
  let mut confirmation_blockers=Vec::new();if !confirmable(item){confirmation_blockers.push("租金規則、金額或來源尚未確認");}if !vouchers_available{confirmation_blockers.push("憑證附件缺漏或已換版");}
  item["invoiceTiming"]=json!(timing);
- item["application"]=json!({"fields":fields,"missingFields":missing,"sourceRevision":source,"draftRevision":saved["draftRevision"].as_u64().unwrap_or(0),"state":if stale{"stale"}else{saved["state"].as_str().unwrap_or("draft")},"stale":stale,"canReview":can_review,"canConfirm":can_review&&confirmable(item)&&vouchers_available,"confirmationBlockers":confirmation_blockers,"voucherDueDate":saved["voucherDueDate"],"invoiceTiming":timing,"voucherAttachmentIds":saved["voucherAttachmentIds"].as_array().cloned().unwrap_or_default(),"confirmedBy":if stale{Value::Null}else{saved["confirmedBy"].clone()},"confirmedAt":if stale{Value::Null}else{saved["confirmedAt"].clone()},"paymentAllowed":false});
+ item["application"]=json!({"fields":fields,"fieldSources":sources,"missingFields":missing,"sourceRevision":source,"draftRevision":saved["draftRevision"].as_u64().unwrap_or(0),"state":if stale{"stale"}else{saved["state"].as_str().unwrap_or("draft")},"stale":stale,"canReview":can_review,"canConfirm":can_review&&confirmable(item)&&vouchers_available,"confirmationBlockers":confirmation_blockers,"voucherDueDate":saved["voucherDueDate"],"invoiceTiming":timing,"voucherAttachmentIds":saved["voucherAttachmentIds"].as_array().cloned().unwrap_or_default(),"confirmedBy":if stale{Value::Null}else{saved["confirmedBy"].clone()},"confirmedAt":if stale{Value::Null}else{saved["confirmedAt"].clone()},"paymentAllowed":false});
  item["paymentAllowed"]=json!(false);
 }
 fn apply_for_today(item:&mut Value,data:&Value,can_review:bool,today:chrono::NaiveDate){
@@ -58,6 +71,7 @@ fn apply_for_today(item:&mut Value,data:&Value,can_review:bool,today:chrono::Nai
  // A new calendar day alone must not invalidate a saved confirmation.
  if item["application"]["fields"]["applicationDate"].is_null(){
   item["application"]["fields"]["applicationDate"]=json!(today.to_string());
+  item["application"]["fieldSources"]["applicationDate"]=json!("today");
   if let Some(missing)=item["application"]["missingFields"].as_array_mut(){missing.retain(|v|v!="applicationDate");}
  }
 }
@@ -75,8 +89,17 @@ async fn display_context(ctx:&Ctx,sid:i64,item:&mut Value)->ApiResult<()> {
 }
 pub async fn decorate_items(ctx:&Ctx,sid:i64,station:&Value,items:&mut [Value])->ApiResult<()> {
  let review=can_review(ctx).await?;
- for item in items {attach_vouchers(ctx,item,&station["data"]).await?;apply_for_today(item,&station["data"],review,ctx.today());display_context(ctx,sid,item).await?;}
+ // canEdit：能不能存草稿（後端 save 的門檻是 energy:flow:act）；唯讀角色不顯示任何輸入入口。
+ let edit=ctx.has("energy:flow:act").await?;
+ for item in items {attach_vouchers(ctx,item,&station["data"]).await?;apply_for_today(item,&station["data"],review,ctx.today());item["application"]["canEdit"]=json!(edit);display_context(ctx,sid,item).await?;}
  Ok(())
+}
+/// 存草稿只累積承辦明確送出的欄（含 null／空白＝清空，之後回到案場預設或系統值），
+/// 不把畫面上由預設帶入的值凍結成草稿；確認時才把當下全部值凍結（與電費申請相同語意）。
+fn merge_fields(action:&str,resolved:&Value,previous:&Value,body:&serde_json::Map<String,Value>)->serde_json::Map<String,Value> {
+ let mut merged=if action=="confirm" {resolved.as_object().cloned().unwrap_or_default()} else {previous.as_object().cloned().unwrap_or_default()};
+ merged.extend(body.clone());
+ merged
 }
 fn confirmable(item:&Value)->bool {
  (item["inputMethod"]!="autoBills"||item["status"]=="confirmed") && item["grossRent"].as_str().is_some_and(|v| v.parse::<rust_decimal::Decimal>().is_ok()) && ["issues","sourceBlockers"].iter().all(|k|item[*k].as_array().is_none_or(|a|a.is_empty()))
@@ -111,7 +134,8 @@ pub async fn save(core:web::Data<CoreRef>,user:CurrentUser,meta:RequestMeta,path
  let mut voucher_rows=Vec::new();
  for id in ids {let id=id.as_i64().filter(|n|*n>0).ok_or_else(||err(400,"invalid_voucher_attachments"))?;let row=crate::attachments::service::attachment_in_org(&mut tx,org,id).await?;if action=="confirm"&&row.status!="active"{return Err(err(422,"voucher_attachment_unavailable"))}voucher_rows.push(json!({"id":row.id,"originalFilename":row.original_filename,"hash":row.hash,"status":row.status}));}
  voucher_rows.sort_by_key(|r|r["id"].as_i64());voucher_rows.dedup_by_key(|r|r["id"].as_i64());raw["voucherAttachments"]=json!(voucher_rows);
- let mut merged=item["application"]["fields"].as_object().cloned().unwrap_or_default();merged.extend(fields.clone());
+ let previous=station["data"]["rentApplications"].as_array().and_then(|a|a.iter().find(|d|same_cycle(d,&item))).map(|d|d["fields"].clone()).unwrap_or(Value::Null);
+ let merged=merge_fields(action,&item["application"]["fields"],&previous,fields);
  let before=station["data"]["rentApplications"].as_array().cloned().unwrap_or_default();let mut drafts=before.clone();drafts.retain(|d|!same_cycle(d,&item));
  let saved=json!({"ruleId":item["ruleId"],"periodStart":item["periodStart"],"periodEnd":item["periodEnd"],"fields":merged,"sourceRevision":item["application"]["sourceRevision"],"draftRevision":item["application"]["draftRevision"].as_u64().unwrap_or(0)+1,"voucherDueDate":body.get("voucherDueDate").cloned().unwrap_or_else(||item["application"]["voucherDueDate"].clone()),"invoiceTiming":timing,"voucherAttachmentIds":ids,"voucherRevision":voucher_revision(&raw["voucherAttachments"]),"state":if action=="confirm"{"dataConfirmed"}else{"draft"},"confirmedBy":if action=="confirm"{json!(ctx.user_id())}else{Value::Null},"confirmedAt":if action=="confirm"{json!(ctx.now())}else{Value::Null},"updatedBy":ctx.user_id(),"updatedAt":ctx.now()});
  drafts.push(saved.clone());
@@ -120,6 +144,7 @@ pub async fn save(core:web::Data<CoreRef>,user:CurrentUser,meta:RequestMeta,path
  station["data"]["rentApplications"]=json!(drafts);item=raw;apply_for_today(&mut item,&station["data"],review,ctx.today());
  if action=="confirm" {item["handoff"]=super::ef_tasks::enqueue_rent_period(&mut tx,&ctx,sid,&station,&item).await?;}
  tx.commit().await?;
+ item["application"]["canEdit"]=json!(true);
  display_context(&ctx,sid,&mut item).await?;
  Ok(HttpResponse::Ok().insert_header(("Cache-Control","no-store")).json(item))
 }
@@ -158,6 +183,44 @@ pub async fn save(core:web::Data<CoreRef>,user:CurrentUser,meta:RequestMeta,path
  let source=revision(&raw,&Value::Null);let data=json!({"rentApplications":[{"ruleId":1,"periodStart":"a","periodEnd":"b","state":"dataConfirmed","sourceRevision":source,"voucherRevision":voucher_revision(&raw["voucherAttachments"])}]});
  let mut current=raw.clone();apply(&mut current,&data,true);assert_eq!(current["application"]["state"],"dataConfirmed");
  raw["voucherAttachments"]=json!([]);apply(&mut raw,&data,true);assert_eq!(raw["application"]["state"],"stale");assert_eq!(raw["application"]["sourceRevision"],source);
+ }
+ #[test]fn field_sources_tell_draft_from_station_default(){
+  let mut item=json!({"ruleId":1,"periodStart":"2026-10-01","periodEnd":"2026-12-31","summary":"自動摘要","paymentMethod":"匯款"});
+  let data=json!({"easyflowDefaults":{"companyCode":"002","paymentMethod":null},"rentApplications":[{"ruleId":1,"periodStart":"2026-10-01","periodEnd":"2026-12-31","fields":{"paymentDate":"2027-01-15","summary":"  "}}]});
+  apply_for_today(&mut item,&data,true,chrono::NaiveDate::from_ymd_opt(2026,12,8).unwrap());
+  let s=&item["application"]["fieldSources"];
+  assert_eq!(s["paymentDate"],"draft");assert_eq!(s["companyCode"],"stationDefault");assert_eq!(s["summary"],"system");
+  assert_eq!(s["paymentMethod"],"system");assert_eq!(s["applicant"],"confirmedActor");assert_eq!(s["applicationDate"],"today");
+  assert!(s["companyName"].is_null());assert_eq!(item["application"]["fields"]["companyCode"],"002");
+ }
+ #[test]fn draft_save_keeps_only_explicit_fields_and_confirm_freezes(){
+  let resolved=json!({"companyCode":"002","applicant":"JVSS02","paymentDate":"2027-01-15","summary":"自動摘要"});
+  let previous=json!({"paymentDate":"2027-01-15"});
+  let body=|v:Value|v.as_object().cloned().unwrap();
+  // 再次修改：只多記這次改的欄；案場預設的公司代碼不被凍結。
+  let saved=merge_fields("save",&resolved,&previous,&body(json!({"summary":"承辦摘要"})));
+  assert_eq!(Value::Object(saved.clone()),json!({"paymentDate":"2027-01-15","summary":"承辦摘要"}));
+  // 清空：送 null，草稿記成 null，apply 會回到預設。
+  let cleared=merge_fields("save",&resolved,&Value::Object(saved),&body(json!({"summary":null})));
+  let mut item=json!({"ruleId":1,"periodStart":"a","periodEnd":"b","summary":"自動摘要"});
+  apply(&mut item,&json!({"easyflowDefaults":{"companyCode":"002"},"rentApplications":[{"ruleId":1,"periodStart":"a","periodEnd":"b","fields":cleared}]}),true);
+  assert_eq!(item["application"]["fields"]["summary"],"自動摘要");assert_eq!(item["application"]["fieldSources"]["summary"],"system");
+  assert_eq!(item["application"]["fieldSources"]["companyCode"],"stationDefault");assert_eq!(item["application"]["fieldSources"]["paymentDate"],"draft");
+  // 沒有舊草稿的第一次存檔、以及確認（凍結全部）。
+  assert_eq!(Value::Object(merge_fields("save",&resolved,&Value::Null,&body(json!({})))),json!({}));
+  let frozen=merge_fields("confirm",&resolved,&previous,&body(json!({"applicant":"JVSS09"})));
+  assert_eq!(frozen["companyCode"],"002");assert_eq!(frozen["applicant"],"JVSS09");
+ }
+ #[test]fn legacy_full_draft_still_reads_as_saved_values(){
+  // 改版前的前端會送出全部欄位；這種既有草稿照常讀出，來源都算本期草稿。
+  let mut item=json!({"ruleId":1,"periodStart":"a","periodEnd":"b","summary":"自動摘要"});
+  let legacy=json!({"companyName":"合成付款公司","companyCode":"002","applicant":"JVSS02","department":"J03102","applicationDate":"2026-12-08","summary":"自動摘要","paymentMethod":"匯款","paymentDate":"2027-01-15","contractOption":"一般付款 > 有合約／簽呈","voucherStatus":"無，發票後補"});
+  apply(&mut item,&json!({"rentApplications":[{"ruleId":1,"periodStart":"a","periodEnd":"b","fields":legacy,"draftRevision":2}]}),true);
+  assert_eq!(item["application"]["missingFields"],json!([]));assert_eq!(item["application"]["draftRevision"],2);
+  assert_eq!(item["application"]["fields"]["paymentDate"],"2027-01-15");assert_eq!(item["application"]["fieldSources"]["companyCode"],"draft");
+  // 與預設相同的值不誤標為本期修改，但標明已存在本期（不再跟隨預設）：摘要等於系統產生值、申請人等於已確認承辦帳號。
+  assert_eq!(item["application"]["fieldSources"]["summary"],"systemSaved");assert_eq!(item["application"]["fieldSources"]["applicant"],"confirmedActorSaved");
+  assert_eq!(item["application"]["fieldSources"]["paymentDate"],"draft");
  }
  #[test]fn same_period_different_rules_stay_separate(){assert!(!same_cycle(&json!({"ruleId":1,"periodStart":"x","periodEnd":"y"}),&json!({"ruleId":2,"periodStart":"x","periodEnd":"y"})));}
  #[test]fn confirmation_requires_amount_and_sources_but_not_ef_fields(){assert!(confirmable(&json!({"grossRent":"0","issues":[],"sourceBlockers":[]})));assert!(!confirmable(&json!({"grossRent":null})));assert!(!confirmable(&json!({"grossRent":"100","inputMethod":"autoBills","status":"pending"})));assert!(!confirmable(&json!({"grossRent":"1","sourceBlockers":["missing"]})));}

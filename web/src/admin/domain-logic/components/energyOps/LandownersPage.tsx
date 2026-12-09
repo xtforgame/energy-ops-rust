@@ -1,3 +1,4 @@
+import { FormDisclosure } from './FieldTierViews';
 import * as React from 'react';
 import {
   Card, CardContent, Typography, Table, TableHead, TableBody, TableRow, TableCell,
@@ -114,8 +115,8 @@ const LandownersPage: React.FC = () => {
         <Typography variant="h6">{translate('energy.landowners.title')}</Typography>
         <Stack direction="row" gap={1} alignItems="center">
           <FormControl size="small" sx={{ minWidth: 140 }} data-testid="landowner-partytype-filter">
-            <InputLabel>{translate('energy.landowners.partyType')}</InputLabel>
-            <Select
+            <InputLabel id="landowner-partytype-filter-label">{translate('energy.landowners.partyType')}</InputLabel>
+            <Select labelId="landowner-partytype-filter-label"
               label={translate('energy.landowners.partyType')}
               value={partyTypeFilter}
               onChange={(e) => setPartyTypeFilter(e.target.value)}
@@ -210,10 +211,11 @@ const LandownersPage: React.FC = () => {
         <DialogTitle>{form.id ? translate('ra.action.edit') : translate('energy.landowners.newLandowner')}</DialogTitle>
         <DialogContent>
           <Stack gap={2} mt={1}>
+            <Typography variant="body2" color="text.secondary">標 * 為必填；其餘可先留空，之後再補。</Typography>
             <TextField label={translate('energy.landowners.name')} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} data-testid="landowner-form-name" required />
-            <FormControl fullWidth data-testid="landowner-form-partytype">
-              <InputLabel>{translate('energy.landowners.partyType')}</InputLabel>
-              <Select
+            <FormControl fullWidth required data-testid="landowner-form-partytype">
+              <InputLabel id="landowner-form-partytype-label">{translate('energy.landowners.partyType')}</InputLabel>
+              <Select labelId="landowner-form-partytype-label"
                 label={translate('energy.landowners.partyType')}
                 value={form.partyType}
                 onChange={(e) => setForm({ ...form, partyType: e.target.value })}
@@ -222,12 +224,18 @@ const LandownersPage: React.FC = () => {
               </Select>
             </FormControl>
             {form.partyType === 'subsidiary' && (
-              <TextField label={translate('energy.landowners.code')} value={form.code} onChange={(e) => setForm({ ...form, code: e.target.value })} data-testid="landowner-form-code" />
+              <TextField
+                label={translate('energy.landowners.code')} value={form.code} onChange={(e) => setForm({ ...form, code: e.target.value })} data-testid="landowner-form-code"
+                helperText="用於產生案場專案編號；沒填代號時，持有子公司是它的案場不會產生專案編號。"
+              />
             )}
-            <TextField label={translate('energy.landowners.taxId')} value={form.taxId} onChange={(e) => setForm({ ...form, taxId: e.target.value })} data-testid="landowner-form-taxid" />
-            <TextField label={translate('energy.landowners.contact')} value={form.contactName} onChange={(e) => setForm({ ...form, contactName: e.target.value })} />
-            <TextField label="電話" value={form.contactPhone} onChange={(e) => setForm({ ...form, contactPhone: e.target.value })} />
-            <TextField label={translate('energy.landowners.address')} value={form.address} onChange={(e) => setForm({ ...form, address: e.target.value })} />
+            <FormDisclosure title="統一編號與聯絡資料" testId="landowner-form-more-section"
+              summary={[form.taxId, form.contactName, form.contactPhone, form.address].filter(Boolean).join('・') || '未填'}>
+              <TextField label={translate('energy.landowners.taxId')} value={form.taxId} onChange={(e) => setForm({ ...form, taxId: e.target.value })} data-testid="landowner-form-taxid" />
+              <TextField label={translate('energy.landowners.contact')} value={form.contactName} onChange={(e) => setForm({ ...form, contactName: e.target.value })} />
+              <TextField label="電話" value={form.contactPhone} onChange={(e) => setForm({ ...form, contactPhone: e.target.value })} />
+              <TextField label={translate('energy.landowners.address')} value={form.address} onChange={(e) => setForm({ ...form, address: e.target.value })} />
+            </FormDisclosure>
           </Stack>
         </DialogContent>
         <DialogActions>

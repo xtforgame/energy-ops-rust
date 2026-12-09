@@ -1110,6 +1110,7 @@ async function run() {
     check('進得了校對台', openedBill);
     // `intake` 模式下欄位**必須是可編輯的** —— 這一條同時是 §6.8 的驗收：
     // 「欄位可編輯性依 `canEditSubject`」。
+    await page.click('[data-testid="review-field-edit"]');
     const editable = await page.evaluate(() => {
       const input = document.querySelector('[data-testid="final-totalAmount"]') as HTMLInputElement | null;
       return { found: !!input, disabled: input?.disabled ?? null };

@@ -334,7 +334,7 @@ async function run() {
     await waitIdle(page);
     const locked = await page.evaluate(() => {
       const combo = document.querySelector('[data-testid="doc-type-select"] [role="combobox"]');
-      return combo?.getAttribute('aria-disabled') === 'true';
+      return !combo && !!document.querySelector('[data-testid="doc-type-value"]')?.textContent?.trim();
     });
     // 已經在跑的單不准改單別 —— 流程已經照舊的單別開了。
     check('送審之後單別就鎖住了（畫面先擋，不是等後端跳錯）', locked);
@@ -470,7 +470,8 @@ async function run() {
     });
     // 沒有這顆按鈕，那一列就是**看得到卻填不了** —— 那正是使用者回報的死路。
     check('待指認的那一列有「就地校對」入口', opened);
-    const canFill = await waitUntil(page, () => !!document.querySelector('[data-testid="ingest-field-customerNumberRaw"]'),
+    await page.click('[data-testid="ingest-field-row-edit"]');
+    const canFill = await waitUntil(page, () => !!document.querySelector('input[data-testid="ingest-field-customerNumberRaw"]'),
       { timeout: 20000, label: '出現可填的欄位' });
     check('逐格填得下去（電號那一格在）', canFill);
     const emptyOcr = await page.evaluate(() => {

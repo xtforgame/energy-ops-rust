@@ -20,13 +20,13 @@ export default function ArchivePage(){
   {manage&&!draft&&<Button onClick={()=>setDraft({...config})} disabled={!config}>設定路徑與日期分類</Button>}
   {draft&&<Stack spacing={2} my={2}>
    <FormControlLabel label="啟用公槽歸檔" control={<Switch checked={draft.enabled} onChange={e=>setDraft({...draft,enabled:e.target.checked})}/>}/>
-   <TextField label="公槽根路徑" value={draft.root} onChange={e=>setDraft({...draft,root:e.target.value})} helperText="財務分類請填 Z:\ 或 \\伺服器\共用資料夾，上層根目錄；系統會再建立「案場電費單據」。Windows 帳號須有讀寫權限。"/>
+   <TextField required={draft.enabled} label="公槽根路徑" value={draft.root} onChange={e=>setDraft({...draft,root:e.target.value})} helperText="財務分類請填 Z:\ 或 \\伺服器\共用資料夾，上層根目錄；系統會再建立「案場電費單據」。Windows 帳號須有讀寫權限。"/>
    <TextField select label="資料夾結構" value={draft.layout??'legacy'} onChange={e=>setDraft({...draft,layout:e.target.value})}><MenuItem value="legacy">既有分類（年／月／公司）</MenuItem><MenuItem value="finance">財務分類（案場電費單據）</MenuItem></TextField>
    {draft.layout==='finance'&&<><TextField label="台電月份資料夾後綴" value={draft.taipowerFolderLabel??''} onChange={e=>setDraft({...draft,taipowerFolderLabel:e.target.value})} helperText="例如 Lynn(京承辰宇)。只填已確認的承辦分類，不從申請人猜測。"/><Typography>台電：案場電費單據／台電電費單／2026年電費單／2026年11月_承辦分類；轉供：案場電費單據／轉供電費單／公司／案場／2026年10月。</Typography>{Object.entries(draft.companyAliases??{}).map(([name,value])=><TextField key={name} label={`${name} 的資料夾名稱`} value={value} onChange={e=>setDraft({...draft,companyAliases:{...draft.companyAliases,[name]:e.target.value}})}/>)}<Button onClick={()=>setDraft({...draft,companyAliases:{'京承能源股份有限公司':'京承','辰宇能源股份有限公司':'辰宇',...draft.companyAliases}})}>加入京承、辰宇公司名稱對照</Button></>}
    <FormControlLabel label="另產生加註案場名稱的 PDF（原檔保留在「原始檔」）" control={<Switch checked={draft.stampStation===true} onChange={e=>setDraft({...draft,stampStation:e.target.checked})}/>}/>
    <TextField select label="年份月份依據" value={draft.dateField} onChange={e=>setDraft({...draft,dateField:e.target.value})}>{[['billingPeriodStart','計費期間起日'],['billingPeriodEnd','計費期間迄日'],['issuedAt','單據開立日期']].map(([k,v])=><MenuItem key={k} value={k}>{v}</MenuItem>)}</TextField>
    <TextField select label="年份格式" value={draft.yearFormat} onChange={e=>setDraft({...draft,yearFormat:e.target.value})}><MenuItem value="gregorian">西元年（2026）</MenuItem><MenuItem value="roc">民國年（115）</MenuItem></TextField>
-   <Typography>台電：台電電費單／年／月／公司；轉供：轉供電費單／公司／案場／年／月。變更設定不會搬動已歸檔檔案。</Typography>
+   <Typography>{draft.layout!=='finance'&&'台電：台電電費單／年／月／公司；轉供：轉供電費單／公司／案場／年／月。'}變更設定不會搬動已歸檔檔案。</Typography>
    <Stack direction="row"><Button onClick={save} disabled={loading}>儲存設定</Button><Button onClick={()=>setDraft(null)} disabled={loading}>取消</Button></Stack>
   </Stack>}
   {!loading&&!rows.length&&<Typography sx={{my:2}}>目前沒有上傳的 PDF。</Typography>}

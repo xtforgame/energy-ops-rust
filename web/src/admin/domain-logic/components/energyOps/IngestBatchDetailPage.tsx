@@ -540,6 +540,7 @@ const IngestBatchDetailPage: React.FC = () => {
               }}
             />
             <FieldDiffGrid
+              key={item.id}
               // 並排哪幾個欄位由版型決定（高壓看繳費期限、躉購看開單日）。
               fields={billReviewFieldsFor(bill?.templateId)}
               templateId={bill?.templateId}
