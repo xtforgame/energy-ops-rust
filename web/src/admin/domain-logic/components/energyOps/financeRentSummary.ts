@@ -1,8 +1,8 @@
-type Contribution={income?:string|number|null;sourceContributionRaw?:string|null;start?:string;end?:string};
+type Contribution={billId?:number;income?:string|number|null;sourceContributionRaw?:string|null;start?:string;end?:string;formulaSummary?:string;trialLabel?:string;note?:string;missingInputs?:string[]};
 export type FinanceRentData={grossRent?:string|null;sourceContributions?:Contribution[];financeSummary?:{missing?:string[]};notes?:string[];issues?:string[];requirements?:string[];warnings?:string[]};
 export const financeMoney=(v:unknown)=>v==null?'待補':Number(v).toLocaleString('zh-TW',{maximumFractionDigits:8});
 export function financeRentSummary(r:FinanceRentData){
- return {complete:r.grossRent!=null,amounts:(r.sourceContributions??[]).filter(c=>c.income!=null),missing:r.financeSummary?.missing??[]};
+ return {complete:r.grossRent!=null,amounts:(r.sourceContributions??[]).filter(c=>c.income!=null||c.sourceContributionRaw!=null),missing:r.financeSummary?.missing??[]};
 }
 export function financeRentNotices(r:FinanceRentData){
  const known=financeRentSummary(r).amounts.length>0;
@@ -13,5 +13,6 @@ export function financeRentHtml(r:FinanceRentData){
  const s=financeRentSummary(r);
  const next=s.missing.filter(x=>/結算|電費單|歸屬/.test(x));
  const later=s.missing.filter(x=>!next.includes(x));
- return `<section style="padding:18px;background:#edf5fb;border:1px solid #c7dbea;margin:16px 0"><h2>${s.complete?'本期應付租金':'已收到的電費與租金試算'}</h2>${s.complete?`<p><strong>${esc(financeMoney(r.grossRent))} 元</strong>；請核對後再確認申請。</p>`:s.amounts.length?s.amounts.map(c=>`<p>${esc(c.start)} ～ ${esc(c.end)}：已收到收入 <b>${esc(financeMoney(c.income))} 元</b>；${c.sourceContributionRaw!=null?`這張單已算出租金 <b>${esc(financeMoney(c.sourceContributionRaw))} 元</b>（未進位）`:'租金公式尚有缺項'}。</p>`).join(''):'<p>尚未收到可計算的來源資料。</p>'}${!s.complete?'<p><strong>整期應付租金：尚未結算。</strong>上列金額保留，不當作整期付款金額。</p>':''}${next.length?`<h3>下一步</h3><ul>${next.map(x=>`<li>${esc(x)}</li>`).join('')}</ul>`:''}${later.length?`<details><summary style="cursor:pointer">正式申請前另有 ${later.length} 項資料需核對（展開查看）</summary><ul>${later.map(x=>`<li>${esc(x)}</li>`).join('')}</ul></details>`:''}</section>`;
+ const trials=s.amounts.map(c=>`<article style="background:white;padding:12px;margin:10px 0"><h3>${esc(c.trialLabel??'本張電費單租金試算')}${c.billId?` · 單據 #${esc(c.billId)}`:''}</h3>${c.start||c.end?`<p>單據期間：${esc(c.start)} ～ ${esc(c.end)}</p>`:''}<p>${esc(c.formulaSummary??'依案場租金比例')}${c.income!=null?`；收入 ${esc(financeMoney(c.income))} 元`:''}</p>${c.sourceContributionRaw!=null?`<p>試算金額：<strong style="font-size:24px">${esc(financeMoney(c.sourceContributionRaw))} 元</strong>（未進位，非整期應付款）</p>`:`<p>待補：${esc(c.missingInputs?.join('、')||'租金比例或收入基底')}</p>`}${c.note?`<p>${esc(c.note)}</p>`:''}</article>`).join('');
+ return `<section style="padding:18px;background:#edf5fb;border:1px solid #c7dbea;margin:16px 0"><h2>已收到的電費與租金試算</h2>${trials||(!s.complete?'<p>尚未收到可計算的來源資料；請查看下方具體缺項。</p>':'')}${s.complete?`<h3>本期應付租金</h3><p><strong>${esc(financeMoney(r.grossRent))} 元</strong>；請核對後再確認申請。</p>`:'<p><strong>整期應付租金：尚未結算。</strong>單筆試算照常保留，不因結算區間缺漏而留白。</p>'}${next.length?`<h3>結算區間與缺少單據</h3><ul>${next.map(x=>`<li>${esc(x)}</li>`).join('')}</ul>`:''}${later.length?`<details><summary style="cursor:pointer">正式申請前另有 ${later.length} 項資料需核對（展開查看）</summary><ul>${later.map(x=>`<li>${esc(x)}</li>`).join('')}</ul></details>`:''}</section>`;
 }

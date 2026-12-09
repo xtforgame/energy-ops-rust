@@ -27,7 +27,12 @@ export function classifyArchive(documents,config){
   const year=Number(day.slice(0,4))-(config.yearFormat==='roc'?1911:0);
   if(year<1)throw Error('invalid_year');
   const ym=[String(year),day.slice(5,7)];
-  const parts=taipower.has(bill.docType)?['台電電費單',...ym,company]:bill.docType==='retailerSale'?['轉供電費單',company,station,...ym]:null;
+  let parts=taipower.has(bill.docType)?['台電電費單',...ym,company]:bill.docType==='retailerSale'?['轉供電費單',company,station,...ym]:null;
+  if(parts&&config.layout==='finance'){
+   const shortCompany=component(config.companyAliases?.[company]||company,'companyAlias');
+   const label=taipower.has(bill.docType)?component(config.taipowerFolderLabels?.[company]||config.taipowerFolderLabel,'taipowerFolderLabel'):null;
+   parts=taipower.has(bill.docType)?['案場電費單據','台電電費單',`${year}年電費單`,`${year}年${ym[1]}月_${label}`]:['案場電費單據','轉供電費單',shortCompany,station,`${year}年${ym[1]}月`];
+  }
   if(!parts)throw Error('unknown_docType');
   return {stationId:bill.stationId,parts};
  });
@@ -43,12 +48,12 @@ async function ensurePath(root,parts){
  for(const part of parts){current=path.join(current,component(part,'directory'));await fs.mkdir(current).catch(e=>{if(e.code!=='EEXIST')throw e;});await directory(current);}
  return current;
 }
-export async function archiveFile(job,config){
+async function archiveOriginal(job,config){
  if(!/^[a-f0-9]{64}$/.test(job.hash))throw Error('invalid_source_hash');
  if(!config.root||!path.isAbsolute(config.root))throw Error('invalid_root');
  const original=component(job.originalFilename,'filename');
  if(!/\.pdf$/i.test(original))throw Error('unsupported_filename');
- const parts=classifyArchive(job.documents,config);
+ const parts=classifyArchive(job.documents,config);if(config.stampStation)parts.push('原始檔');
  const root=path.resolve(config.root);
  const stat=await fs.lstat(job.source);if(!stat.isFile()||stat.isSymbolicLink()||stat.size>100*1024*1024)throw Error('unsafe_source');
  if(await hashFile(job.source)!==job.hash)throw Error('source_hash_changed');
@@ -72,6 +77,33 @@ export async function archiveFile(job,config){
  }
  if(await hashFile(target)!==job.hash||await hashFile(job.source)!==job.hash)throw Error('copy_verification_failed');
  return {status:conflict?'archived_conflict':'archived',destination:target};
+}
+
+export async function archiveFile(job,config){
+ const original=await archiveOriginal(job,config);
+ if(!config.stampStation)return original;
+ const parts=classifyArchive(job.documents,config),root=path.resolve(config.root);
+ const dir=await ensurePath(root,parts),station=component(job.documents[0].bill.station.name,'stationName');
+ const metadataDir=await ensurePath(root,[...parts,'原始檔','加註紀錄']);
+ const manifest=path.join(metadataDir,`${job.hash}-${digest(Buffer.from(station)).slice(0,16)}.json`);
+ let prior;try{prior=JSON.parse(await fs.readFile(manifest,'utf8'));}catch(e){if(e.code!=='ENOENT')throw e;}
+ if(prior){
+  const safeName=component(prior.filename,'filename'),dest=path.join(dir,safeName);
+  try{const stat=await fs.lstat(dest);if(!stat.isFile()||stat.isSymbolicLink()||await hashFile(dest)!==prior.annotatedHash)throw Error('annotated_copy_changed');return {...original,status:'duplicate',destination:dest,originalDestination:original.destination,annotatedHash:prior.annotatedHash};}
+  catch(e){if(e.code!=='ENOENT')throw e;}
+ }
+ const {labelStationPdf}=await import('./pdf-station-label.generated.mjs');
+ const bytes=await labelStationPdf(await fs.readFile(job.source),station,config);
+ const annotatedHash=digest(bytes);
+ let filename=prior?.filename||component(`${station}__${job.originalFilename}`,'filename'),dest=path.join(dir,filename);
+ try{const st=await fs.lstat(dest);if(!st.isFile()||st.isSymbolicLink()||await hashFile(dest)!==annotatedHash){filename=component(`${station}__${job.hash.slice(0,12)}__${job.originalFilename}`,'filename');dest=path.join(dir,filename);}}catch(e){if(e.code!=='ENOENT')throw e;}
+ // Mark complete only after the exclusive copy passes a content hash check.
+ const temp=path.join(metadataDir,`${job.hash}.${process.pid}.tmp`);
+ try{await fs.writeFile(temp,bytes);try{await fs.copyFile(temp,dest,constants.COPYFILE_EXCL);}catch(e){if(e.code!=='EEXIST'||await hashFile(dest)!==annotatedHash)throw Error('annotated_destination_conflict');}
+  if(await hashFile(dest)!==annotatedHash)throw Error('copy_verification_failed');
+  await fs.writeFile(manifest+'.tmp',JSON.stringify({filename,sourceHash:job.hash,station,annotatedHash},null,2));await fs.rename(manifest+'.tmp',manifest);
+ }finally{await fs.unlink(temp).catch(()=>{});}
+ return {status:original.status==='archived_conflict'?'archived_conflict':'archived',destination:dest,originalDestination:original.destination,annotatedHash};
 }
 
 // Bound stalled SMB operations to a child process; no Promise.race with a copy still writing.
@@ -110,7 +142,7 @@ export async function archiveBatch(jobs,config,stateDir,{now=Date.now(),run=runA
    let parts;
    try{parts=classifyArchive(job.documents,config);component(job.originalFilename,'filename');if(!config.root)throw Error('missing_root');}
    catch(e){report.push({source:job.source,hash:key,status:'needs_metadata',reason:job.error??e.message});continue;}
-   const route=JSON.stringify([config.root,...parts]);
+   const route=JSON.stringify([config.root,...parts,config.stampStation===true,job.documents?.[0]?.bill?.station?.name]);
    const prior=state.jobs[key];
    if(prior?.complete){report.push({...prior,status:prior.route===route?'already_archived':'classification_changed_needs_review'});continue;}
    if(prior?.nextRetryAt>now&&prior.route===route){report.push({...prior,status:'retry_wait'});continue;}

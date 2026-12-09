@@ -20,11 +20,18 @@ pub async fn save_config(core:web::Data<CoreRef>,u:CurrentUser,m:RequestMeta,org
  let ctx=context(&core,&u,*org,&m,true).await?;
  let enabled=b["enabled"].as_bool().ok_or_else(||err(400,"enabled_required"))?;
  let root=b["root"].as_str().unwrap_or("").trim();
- let absolute=(root.starts_with("\\\\")&&root[2..].split('\\').filter(|s|!s.is_empty()).count()>=2)||(root.len()>3&&root.as_bytes()[0].is_ascii_alphabetic()&&root.as_bytes()[1]==b':'&&root.as_bytes()[2]==b'\\');
+ let absolute=(root.starts_with("\\\\")&&root[2..].split('\\').filter(|s|!s.is_empty()).count()>=2)||(root.len()>=3&&root.as_bytes()[0].is_ascii_alphabetic()&&root.as_bytes()[1]==b':'&&root.as_bytes()[2]==b'\\');
  if root.len()>1000||root.contains(['\n','\r','\0'])||root.split(['\\','/']).any(|s|s=="..")|| (enabled&&!absolute){return Err(err(400,"absolute_windows_share_root_required"))}
  let date=b["dateField"].as_str().unwrap_or("");let year=b["yearFormat"].as_str().unwrap_or("");
  if !["billingPeriodStart","billingPeriodEnd","issuedAt"].contains(&date)||!["gregorian","roc"].contains(&year){return Err(err(400,"invalid_archive_date_setting"))}
- let v=json!({"enabled":enabled,"root":root,"dateField":date,"yearFormat":year});
+ let layout=b["layout"].as_str().unwrap_or("legacy");
+ if !["legacy","finance"].contains(&layout){return Err(err(400,"invalid_archive_layout"))}
+ let aliases=b["companyAliases"].as_object().cloned().unwrap_or_default();
+ let labels=b["taipowerFolderLabels"].as_object().cloned().unwrap_or_default();
+ let safe=|s:&str|!s.is_empty()&&s.len()<300&&!s.contains(['\\','/',':','*','?','"','<','>','|','\0','\n','\r'])&&s!="."&&s!="..";
+ let label=b["taipowerFolderLabel"].as_str().unwrap_or("");
+ if (!label.is_empty()&&!safe(label))||aliases.iter().chain(labels.iter()).any(|(k,v)|!safe(k)||!v.as_str().is_some_and(safe)){return Err(err(400,"invalid_archive_folder_label"))}
+ let v=json!({"enabled":enabled,"root":root,"dateField":date,"yearFormat":year,"layout":layout,"stampStation":b["stampStation"].as_bool().unwrap_or(false),"taipowerFolderLabel":label,"companyAliases":aliases,"taipowerFolderLabels":labels});
  let n=sqlx::query("INSERT INTO tbl_energy_archive_config(organization_id,config) SELECT $1,$2 WHERE $3=0 ON CONFLICT(organization_id) DO NOTHING").bind(ctx.org_id()).bind(&v).bind(b["version"].as_i64().unwrap_or(-1) as i32).execute(&core.pool).await?.rows_affected();
  if n==0 {let n=sqlx::query("UPDATE tbl_energy_archive_config SET config=$2,version=version+1,updated_at=clock_timestamp() WHERE organization_id=$1 AND version=$3").bind(ctx.org_id()).bind(&v).bind(b["version"].as_i64().unwrap_or(-1) as i32).execute(&core.pool).await?.rows_affected();if n==0{return Err(err(409,"archive_config_changed_refresh"))}}
  Ok(HttpResponse::Ok().json(config(&core,ctx.org_id()).await?))
@@ -85,11 +92,16 @@ pub async fn report(core:web::Data<CoreRef>,u:CurrentUser,m:RequestMeta,path:web
  if copied{
   let dest=body["destination"].as_str().unwrap_or("").replace('/',"\\");let root=p["config"]["root"].as_str().unwrap_or("").trim_end_matches('\\').to_lowercase()+"\\";
   if body["hash"]!=p["hash"]||!dest.to_lowercase().starts_with(&root)||dest.split('\\').any(|s|s==".."){return Err(err(400,"invalid_archive_evidence"))}
+  if p["config"]["stampStation"]==true {
+   let original=body["originalDestination"].as_str().unwrap_or("").replace('/',"\\");
+   let stamped=body["annotatedHash"].as_str().unwrap_or("");
+   if !original.to_lowercase().starts_with(&root)||original.split('\\').any(|s|s=="..")||stamped.len()!=64||!stamped.bytes().all(|c|c.is_ascii_hexdigit()){return Err(err(400,"annotated_archive_evidence_required"))}
+  }
  }
  let c=config(&core,org).await?;let(_,current)=snapshot(&core,&ctx,id,&c).await?;
  // Keep evidence of a copy even if its source changed in flight; never move it automatically.
  let state=if copied && current!=rev {"classification_changed_needs_review"}else{state};
  let n=sqlx::query("UPDATE tbl_energy_archive_task SET state=$4,result=$5,token=NULL,lease_until=NULL,retry_at=CASE WHEN $4='retry' THEN clock_timestamp()+make_interval(mins => LEAST(360,30*(1<<LEAST(attempt-1,4)))) ELSE NULL END,updated_at=clock_timestamp() WHERE organization_id=$1 AND attachment_id=$2 AND token=$3 AND state='copying' AND lease_until>clock_timestamp() AND revision=$6")
- .bind(org).bind(id).bind(token).bind(state).bind(json!({"reason":body["reason"],"destination":body["destination"],"hash":body["hash"]})).bind(rev).execute(&core.pool).await?.rows_affected();
+ .bind(org).bind(id).bind(token).bind(state).bind(json!({"reason":body["reason"],"destination":body["destination"],"originalDestination":body["originalDestination"],"annotatedHash":body["annotatedHash"],"hash":body["hash"]})).bind(rev).execute(&core.pool).await?.rows_affected();
  if n==0{return Err(err(409,"archive_claim_expired_or_changed"))}Ok(HttpResponse::Ok().json(json!({"ok":true})))
 }

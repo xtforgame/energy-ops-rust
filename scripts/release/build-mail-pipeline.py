@@ -4,7 +4,7 @@ import hashlib, json, sys, zipfile
 repo = Path(__file__).resolve().parents[2]
 dest = Path(sys.argv[1])
 dest.mkdir(parents=True, exist_ok=False)
-names = ['Start.ps1','Start.cmd','Collect-And-Import.ps1','pipeline.mjs','process-lock.mjs','ingest-folder.mjs','form-fields.generated.mjs','platform-archive.mjs','share-archive.mjs','Install-Unified.ps1']
+names = ['Start.ps1','Start.cmd','Collect-And-Import.ps1','pipeline.mjs','process-lock.mjs','ingest-folder.mjs','form-fields.generated.mjs','platform-archive.mjs','share-archive.mjs','pdf-station-label.generated.mjs','Install-Unified.ps1']
 for name in names:
     data = (repo / 'scripts/mail-intake' / name).read_text(encoding='utf-8-sig')
     (dest / name).write_text(data, encoding='utf-8-sig' if name.endswith('.ps1') else 'utf-8')

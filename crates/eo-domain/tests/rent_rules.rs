@@ -1,5 +1,17 @@
 use serde_json::json;
 #[test]
+fn single_bill_trial_needs_formula_not_settlement_anchor_or_lease() {
+ let rule=json!({"calculationType":"percentage","percent":"18","basis":"untaxed","cycleMonths":3,"status":"pending"});
+ let bills=json!([{"id":7,"docType":"renewableSurplus","start":"2026-11-01","end":"2026-11-30","purchaseEnergyFee":"10000","electricityFeeTotal":"10500"}]);
+ let result=eo_domain::rent_rules::source_contributions(&rule,bills.as_array().unwrap());
+ assert_eq!(result[0]["sourceContributionRaw"],"1800");assert_eq!(result[0]["formulaSummary"],"未稅收入 × 18%");assert_eq!(result[0]["paymentAllowed"],false);
+ let fixed=json!({"calculationType":"fixed","fixedAmount":"8000","fixedUnit":"month","cycleMonths":3});
+ let monthly=eo_domain::rent_rules::source_contributions(&fixed,bills.as_array().unwrap());
+ assert_eq!(monthly[0]["sourceContributionRaw"],"8000");assert_eq!(monthly[0]["trialLabel"],"每月固定租金試算");
+ let mut expired=rule.clone();expired["validTo"]=json!("2026-10-31");
+ assert!(eo_domain::rent_rules::source_contributions(&expired,bills.as_array().unwrap()).as_array().unwrap().is_empty());
+}
+#[test]
 fn confirmed_known_fixed_formula_is_supported_without_income_bills() {
  let r=json!({"status":"confirmed","validFrom":"2026-11-01","cycleAnchor":"2026-11-01","cycleMonths":1,"calculationType":"fixed","fixedAmount":"100","fixedUnit":"month","taxPercent":"5","rounding":"total","payee":"Owner","ruleSource":"verified","leaseEvidence":{"status":"missing","attachmentIds":[]}});
  assert!(eo_domain::rent_rules::validate(&r).is_ok());

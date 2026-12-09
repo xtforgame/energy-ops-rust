@@ -183,13 +183,24 @@ pub fn preview(v:&Value,day:&str,bills:&[Value])->Value {
 
 /// Contributions are individually identified; they must never be summed as a full cycle.
 pub fn source_contributions(v:&Value,bills:&[Value])->Value {
- if !["percentage","percentageFloor","annualReference"].contains(&v["calculationType"].as_str().unwrap_or("percentage")){return json!([]);}
- json!(bills.iter().filter(|b|["renewableSurplus","renewableNoSurplus","retailerSale"].contains(&b["docType"].as_str().unwrap_or(""))).map(|b|{
+ let kind=v["calculationType"].as_str().unwrap_or("percentage");
+ if ["fixed","areaRate"].contains(&kind){
+  // A monthly reference is independent of when the customer settles. Never prorate a cycle fee.
+  let unit=if kind=="fixed"{&v["fixedUnit"]}else{&v["ratePeriod"]};
+  if unit!="month" {return json!([])}
+  let trial=assess(v,&json!({"periodMonths":1}));
+  return json!([{"sourceContributionRaw":trial["baseRentRaw"],"formulaSummary":trial["formulaSummary"],"trialLabel":"每月固定租金試算","missingInputs":trial["missingInputs"],"paymentAllowed":false,"note":"每月基準金額；尚未乘付款週期，不代表完整結算金額。"}]);
+ }
+ if !["percentage","percentageFloor","annualReference"].contains(&kind){return json!([]);}
+ json!(bills.iter().filter(|b|["renewableSurplus","renewableNoSurplus","retailerSale"].contains(&b["docType"].as_str().unwrap_or(""))).filter(|b|{
+  !v["validFrom"].as_str().zip(b["end"].as_str()).is_some_and(|(from,end)|end<from)&&!v["validTo"].as_str().zip(b["start"].as_str()).is_some_and(|(to,start)|start>to)
+ }).map(|b|{
  let key=if v["basis"]=="untaxed"{"purchaseEnergyFee"}else{"electricityFeeTotal"};
  let mut result=assess(v,&json!({"incomeAmount":b[key]}));
  if !["percentage","percentageFloor","annualReference"].contains(&v["calculationType"].as_str().unwrap_or("percentage")){result["baseRentRaw"]=Value::Null;result["baseRent"]=Value::Null;}
  // Floors and annual adjustments apply to a whole period, never to one bill.
  let contribution=if ["percentage","percentageFloor","annualReference"].contains(&v["calculationType"].as_str().unwrap_or("percentage")){result["referenceRent"].clone()}else{Value::Null};
- json!({"source":if b["docType"]=="retailerSale"{"transfer"}else{"taipower"},"billId":b["id"],"attachmentId":b["attachmentId"],"page":b["page"],"start":b["start"],"end":b["end"],"income":b[key],"sourceContributionRaw":contribution,"inputMode":"actualBillContribution","paymentAllowed":false,"note":"單筆來源貢獻，非整期租金；重複單據不可加總"})
+ let note=if kind=="percentage"{"依本張帳單收入先試算；整期金額另依結算區間彙整，不重複加總。"}else{"僅顯示本張收入的比例計算；最低租金、年度級距需整期資料才能結算。"};
+ json!({"source":if b["docType"]=="retailerSale"{"transfer"}else{"taipower"},"billId":b["id"],"attachmentId":b["attachmentId"],"page":b["page"],"start":b["start"],"end":b["end"],"income":if ["gross","untaxed"].contains(&v["basis"].as_str().unwrap_or("")){b[key].clone()}else{Value::Null},"sourceContributionRaw":contribution,"formulaSummary":result["formulaSummary"],"missingInputs":result["missingInputs"],"trialLabel":"本張電費單租金試算","inputMode":"actualBillContribution","paymentAllowed":false,"note":note})
  }).collect::<Vec<_>>())
 }

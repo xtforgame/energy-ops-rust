@@ -1,9 +1,9 @@
-param([string]$TargetDirectory=(Join-Path $env:USERPROFILE 'Desktop\EnergyOps_PlatformIntake_20261202_Private'))
+﻿param([string]$TargetDirectory=(Join-Path $env:USERPROFILE 'Desktop\EnergyOps_PlatformIntake_20261202_Private'))
 $ErrorActionPreference='Stop'
 $target=[IO.Path]::GetFullPath($TargetDirectory)
 if($target -eq $PSScriptRoot){throw '請指定原本上傳工具，不可指定更新包自身。'}
 if(!(Test-Path -LiteralPath (Join-Path $target 'Collect-And-Import.ps1'))){throw '找不到原上傳工具；未建立新工具或變更資料。'}
-$names=@('ingest-folder.mjs','share-archive.mjs','form-fields.generated.mjs','Set-Archive.ps1','archive-config.example.json','SHARE-ARCHIVE.md')
+$names=@('ingest-folder.mjs','share-archive.mjs','pdf-station-label.generated.mjs','form-fields.generated.mjs','Set-Archive.ps1','archive-config.example.json','SHARE-ARCHIVE.md')
 $manifest=Get-Content -LiteralPath (Join-Path $PSScriptRoot 'checksums.json') -Raw -Encoding UTF8|ConvertFrom-Json
 foreach($name in $names){
     $source=Join-Path $PSScriptRoot $name

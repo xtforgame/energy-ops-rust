@@ -1,4 +1,4 @@
-param(
+﻿param(
  [string]$IntakeDirectory=(Join-Path $env:USERPROFILE 'Desktop\EnergyOps_PlatformIntake_20261202_Private'),
  [string]$CollectorDirectory=(Join-Path $env:USERPROFILE 'Desktop\EnergyOps_OutlookWeb_20261106')
 )
@@ -7,7 +7,7 @@ $target=[IO.Path]::GetFullPath($IntakeDirectory);$collector=[IO.Path]::GetFullPa
 foreach($file in @((Join-Path $target 'Collect-And-Import.ps1'),(Join-Path $target 'Credentials.ps1'),(Join-Path $collector 'cli.mjs'),(Join-Path $collector 'config.json'),(Join-Path $collector 'runtime\node.exe'))){if(!(Test-Path -LiteralPath $file)){throw "找不到原工具：$file。未更動資料。"}}
 $active=Get-CimInstance Win32_Process -Filter "Name='node.exe'"|Where-Object {$_.CommandLine -and (($_.CommandLine.IndexOf($collector,[StringComparison]::OrdinalIgnoreCase) -ge 0 -and $_.CommandLine -match 'cli\.mjs') -or ($_.CommandLine.IndexOf($target,[StringComparison]::OrdinalIgnoreCase) -ge 0 -and $_.CommandLine -match '(pipeline|ingest-folder)\.mjs'))}
 if($active){throw '請先在原收信與上傳視窗按 Ctrl+C 停止，再重跑此更新。不會強制關閉瀏覽器。'}
-$names=@('Start.ps1','Start.cmd','Collect-And-Import.ps1','pipeline.mjs','process-lock.mjs','ingest-folder.mjs','form-fields.generated.mjs','platform-archive.mjs','share-archive.mjs')
+$names=@('Start.ps1','Start.cmd','Collect-And-Import.ps1','pipeline.mjs','process-lock.mjs','ingest-folder.mjs','form-fields.generated.mjs','platform-archive.mjs','share-archive.mjs','pdf-station-label.generated.mjs')
 $manifest=Get-Content -LiteralPath (Join-Path $PSScriptRoot 'checksums.json') -Raw -Encoding UTF8|ConvertFrom-Json
 foreach($name in $names){$file=Join-Path $PSScriptRoot $name;$entry=@($manifest|Where-Object {$_.path -eq $name});if($entry.Count -ne 1 -or !(Test-Path -LiteralPath $file) -or (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne $entry[0].sha256){throw "更新檔案不完整：$name"}}
 $configPath=Join-Path $target 'pipeline-config.json'

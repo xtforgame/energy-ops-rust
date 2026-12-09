@@ -1,0 +1,19 @@
+{
+  "enabled": false,
+  "root": "",
+  "dateField": "billingPeriodEnd",
+  "yearFormat": "gregorian",
+  "layout": "finance",
+  "stampStation": true,
+  "taipowerFolderLabel": "",
+  "taipowerFolderLabels": {
+    "京承能源股份有限公司": "Lynn(京承辰宇)",
+    "辰宇能源股份有限公司": "Lynn(京承辰宇)"
+  },
+  "companyAliases": {
+    "京承能源股份有限公司": "京承",
+    "辰宇能源股份有限公司": "辰宇"
+  },
+  "retryMinutes": 30,
+  "timeoutMs": 30000
+}
