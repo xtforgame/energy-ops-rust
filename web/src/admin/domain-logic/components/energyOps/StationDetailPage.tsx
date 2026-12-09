@@ -18,7 +18,8 @@ import { apiErrorCode } from '../../../dataProvider/apiError';
 import {
   EnergyPageFrame, EmptyRow, StatusChip, Money, Period, jvTokens, useCanManageMasters,
 } from './shared';
-import { billListRoute, billRoute, executionListRoute, landownerRoute, myWorkRoute } from './routes';
+import { billListRoute, billRoute, executionListRoute, landownerRoute, myWorkRoute, stationRoute } from './routes';
+import { rentRuleManageRoute } from './rentRule/routes';
 // 綁定的三個具名動作（`FRONTEND.md §2.84`）——這一頁是動作的家。
 import BindingActions, { type BindingKind } from './BindingActions';
 import RentCycle from './RentCycle';
@@ -668,7 +669,11 @@ const StationDetailPage: React.FC = () => {
           <Typography variant="h6" data-testid="station-name">{data?.name}</Typography>
           <StatusChip i18nKey="energy.stationStatus" value={data?.status} />
         </Stack>
-        <IconButton onClick={load} disabled={loading}><RefreshIcon /></IconButton>
+        <Stack direction="row" alignItems="center" gap={1}>
+          {/* 卡 20261209-1202：「編輯案場資料」從列表移到這裡（列表一列只留一個下一步）。 */}
+          {readiness.data?.canManage && <Button size="small" href={`#/energyStationConsole?edit=${id}`} data-testid="station-edit">編輯案場資料</Button>}
+          <IconButton onClick={load} disabled={loading}><RefreshIcon /></IconButton>
+        </Stack>
       </Stack>
 
       {/* 案場基本資料是唯讀摘要：一行「欄名：值」，不另開卡片。 */}
@@ -712,7 +717,7 @@ const StationDetailPage: React.FC = () => {
               <Typography variant="caption" color="text.secondary">輪到誰・下一步</Typography>
               <Typography variant="body2" fontWeight={600} data-testid="site-turn">{turnText(it)}</Typography>
               {it.onboarding && <Typography variant="body2" sx={{ color: jvTokens.warn, fontWeight: 700 }}>{it.onboarding.text}</Typography>}
-              <Box mt={0.75}><ActionButtons actions={myActions(it, perms)} onAction={(a) => (a.task === 'pendingMatch' ? navigate(billListRoute({ tab: 'pendingMatch' })) : setTask({ item: it, action: a }))} max={3} /></Box>
+              <Box mt={0.75}><ActionButtons actions={myActions(it, perms)} onAction={(a) => (a.task === 'pendingMatch' ? navigate(billListRoute({ tab: 'pendingMatch' })) : a.task === 'rentRule' ? navigate(rentRuleManageRoute(it.stationId, stationRoute(it.stationId))) : setTask({ item: it, action: a }))} max={3} /></Box>
             </Box>
           </Box>
         </Box>

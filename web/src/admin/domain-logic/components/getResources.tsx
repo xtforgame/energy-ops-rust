@@ -26,6 +26,9 @@ import StationDetailPage from './energyOps/StationDetailPage';
 // 卡 20261118-0427-a S1：案場清單頁（新增案場、算專案編號）。
 import StationsPage from './energyOps/StationsPage';
 import OnboardingHomePage from './energyOps/OnboardingHomePage';
+import { Route } from 'react-router-dom';
+import RentRuleManagePage from './energyOps/rentRule/RentRuleManagePage';
+import RentRuleTaskPage from './energyOps/rentRule/RentRuleTaskPage';
 // 卡 20261118-0810-a2 S1：合約清單頁（新增編輯、合約檔上傳）。
 import ContractsPage from './energyOps/ContractsPage';
 import IngestConsolePage from './energyOps/IngestConsolePage';
@@ -84,7 +87,11 @@ const getResources = (permissions?: string[] | null) => {
     // 這裡是**陣列字面值** —— 不可以用 `{/* */}` 註解，
     // 那會變成一個空物件被塞進 resources（React render 時才炸）。
     <Resource key="energyOnboardingConsole" name="energyOnboardingConsole" list={OnboardingHomePage} />,
-    <Resource key="energyStationConsole" name="energyStationConsole" list={StationsPage} show={StationDetailPage} />,
+    <Resource key="energyStationConsole" name="energyStationConsole" list={StationsPage} show={StationDetailPage}>
+      {/* 卡 20261209-1202：租金規則的兩個真正頁面（案場管理頁、交辦任務頁），不用抽屜或 modal。 */}
+      <Route path=":id/rent-rule" element={<RentRuleManagePage />} />
+      <Route path=":id/rent-rule/task" element={<RentRuleTaskPage />} />
+    </Resource>,
     <Resource key="energyContractConsole" name="energyContractConsole" list={ContractsPage} />,
     <Resource key="energyWorkflowConsole" name="energyWorkflowConsole" list={WorkflowOverviewPage} />,
     <Resource key="energyDashboardConsole" name="energyDashboardConsole" list={DashboardPage} />,

@@ -5,6 +5,8 @@ import {Alert, Box, Button, Card, CardContent, Chip, Dialog, DialogActions, Dial
 import { FormDisclosure, PendingList } from './FieldTierViews';
 import {energyHttp} from '@/api/energy';
 import {apiErrorPayload} from '../../../dataProvider/apiError';
+import { rentRuleManageRoute } from './rentRule/routes';
+import { stationRoute } from './routes';
 
 type Assessment = RentReferenceData & {referenceRent?:string|null;formulaSummary?:string;readiness?:string;missingInputs?:string[];warnings?:string[];baseRentRaw?:string|null;baseRent?:string|null;taxRaw?:string|null;grossRentRaw?:string|null;tax?:string|null;grossRent?:string|null};
 type Rule = RentReferenceData & {paymentDeadline?:string|null;invoiceTiming?:string|null;sourceOwnerEvidence?:{name:string|null;amount?:string|number|null;paymentSchedule?:string|null;sourceSheet?:string;sourceRow?:number;noRent?:boolean}[];taxMode?:string|null;fixedAmount?:string|null;fixedUnit?:string|null;area?:string|null;areaUnit?:string|null;rateUnit?:string|null;rateAreaUnit?:string|null;minimumBasis?:string|null;unitRate?:string|null;ratePeriod?:string|null;minimumRent?:string|null;minimumUnit?:string|null;annualRent?:string|null;tolerancePercent?:string|null;partyGroup?:{label:string;count:number|null;members:{name:string;share?:string|null}[];allocationStatus:string};calculationType?:string;sourceValues?:Record<string,unknown>;sourceRow?:number;sourceProjectCode?:string;notes?:string[];payee?:string|null;basis?:string|null;percent?:string|null;taxPercent?:string|null;rounding?:string|null;transfer?:boolean|null;cycleMonths?:number|null;cycleAnchor?:string|null;validFrom?:string|null;validTo:string|null;status:string;ruleSource:string;leaseEvidence:{status:string;attachmentIds:number[]}};
@@ -20,6 +22,8 @@ export default function StationRentRules({base,stationId}:{base:string;stationId
   const [loading,setLoading]=React.useState(true),[saving,setSaving]=React.useState(false),[error,setError]=React.useState('');
   const [open,setOpen]=React.useState(false),[editing,setEditing]=React.useState<Entry|null>(null),[form,setForm]=React.useState<Rule>(emptyRule),[attachments,setAttachments]=React.useState('');
   const endpoint=`${base}/stations/${stationId}/rent-rules`;
+  // 卡 20261209-1202：新增／編輯改到「案場管理頁」（真正的頁面），不再開整表 modal。
+  const manageHref=(rule:number|'new')=>`${rentRuleManageRoute(stationId, stationRoute(stationId))}&rule=${rule}`;
   const load=React.useCallback(async()=>{
     setLoading(true);setError('');
     try {const {data}=await energyHttp.get(endpoint);setItems(data.items);setCanManage(data.canManage===true);}
@@ -50,12 +54,12 @@ export default function StationRentRules({base,stationId}:{base:string;stationId
       setError(e?.response?.status===409?'規則已被更新或效期重疊。請保留修改內容，關閉後重新載入確認；本次未覆蓋既有規則。':details?.message||'規則未儲存，請確認必填欄位、日期、附件與管理權限後重試。');
     } finally {setSaving(false);}
   };
-  return <Card sx={{my:2}}><CardContent><Stack direction="row" justifyContent="space-between" alignItems="center" flexWrap="wrap"><Typography variant="h6">案場租金規則</Typography><Stack direction="row" flexWrap="wrap"><Button onClick={load} disabled={loading||saving}>重新載入規則</Button>{canManage&&<Button onClick={()=>edit(null)}>新增租金規則</Button>}</Stack></Stack>
+  return <Card sx={{my:2}}><CardContent><Stack direction="row" justifyContent="space-between" alignItems="center" flexWrap="wrap"><Typography variant="h6">案場租金規則</Typography><Stack direction="row" flexWrap="wrap"><Button onClick={load} disabled={loading||saving}>重新載入規則</Button>{canManage&&<Button href={`#${manageHref('new')}`} data-testid="rr-open-new">新增租金規則</Button>}</Stack></Stack>
     <Typography variant="body2" color="text.secondary" sx={{my:1}}>規則確認後可沿用至後續帳單，依付款週期自動彙整租金預覽。租約備件狀態另外追蹤；預覽不代表付款核准。</Typography>
     {error&&!open&&<Alert severity="error">{error}</Alert>}{loading&&<Typography>載入規則中…</Typography>}{!loading&&!items.length&&!error&&<Alert severity="info">尚無可沿用的租金規則。請由主檔管理人員建立。</Alert>}
     {/* 每條規則一段摘要文字，段落間只用分隔線；細節、原表、試算收在無外框的展開區。 */}
     {items.map(entry=><Box key={entry.id} component="section" aria-label={`規則 #${entry.id}`} sx={{mt:2,pt:2,borderTop:1,borderColor:'divider'}}>
-      <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap><Typography fontWeight={600}>{entry.rule.payee}｜規則 #{entry.id} · 第 {entry.version} 版</Typography><Chip size="small" label={entry.rule.status==='confirmed'?'規則已確認':'來源條件已整理'}/><Chip size="small" variant="outlined" label={evidenceLabels[entry.rule.leaseEvidence.status]??'租約待確認'}/>{canManage&&<Button size="small" onClick={()=>edit(entry)}>編輯規則 #{entry.id}</Button>}</Stack>
+      <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap><Typography fontWeight={600}>{entry.rule.payee}｜規則 #{entry.id} · 第 {entry.version} 版</Typography><Chip size="small" label={entry.rule.status==='confirmed'?'規則已確認':'來源條件已整理'}/><Chip size="small" variant="outlined" label={evidenceLabels[entry.rule.leaseEvidence.status]??'租約待確認'}/>{canManage&&<Button size="small" href={`#${manageHref(entry.id)}`} data-testid="rr-open-edit">編輯規則 #{entry.id}</Button>}</Stack>
       <Typography sx={{mt:1}}>計算方式：{formulaText(entry.assessment?.formulaSummary||fallbackFormula(entry.rule))}</Typography>
       {rentReferenceFields({...entry.rule,...entry.assessment}).map(([label,value])=><Typography key={label} fontWeight={600}>{label}：{value}</Typography>)}
       {entry.rule.partyGroup&&<Typography variant="body2" sx={{my:.5}}>收款群組：{entry.rule.partyGroup.label}（{entry.rule.partyGroup.count??'人數待確認'} 人）；成員：{entry.rule.partyGroup.members?.length?entry.rule.partyGroup.members.map(m=>`${m.name}${m.share?`（份額 ${m.share}）`:''}`).join('、'):'姓名待補'}。分配方式：{entry.rule.partyGroup.allocationStatus==='confirmed'?'已確認':'待確認，不推定均分'}。</Typography>}
@@ -75,38 +79,6 @@ export default function StationRentRules({base,stationId}:{base:string;stationId
       </FormDisclosure>}
       {entry.rule.rentRequired!==false&&<RuleTrial key={`${entry.id}-${entry.version}`} entry={entry} endpoint={endpoint}/>}
     </Box>)}
-    <Dialog open={open} onClose={()=>!saving&&setOpen(false)} fullWidth maxWidth="md" fullScreen={phone}><DialogTitle>{editing?`編輯租金規則（第 ${editing.version} 版）`:'新增租金規則'}</DialogTitle><DialogContent><Stack spacing={2} sx={{mt:1}}>{error&&<Alert severity="error">{error}</Alert>}
-      {/* 確認狀態決定哪些欄位必填，所以放最前面；缺項清單與儲存鈕停用條件同一份（confirmBlockers）。 */}
-      <TextField select label="規則確認狀態" value={form.status} onChange={e=>change('status',e.target.value)} helperText={confirming?undefined:'待確認可先保存未完成的資料，既有來源原值與備註會保留；改為「已確認」時會列出還缺的欄位。'}><MenuItem value="pending">待確認</MenuItem><MenuItem value="confirmed" disabled={confirmationUnsupported}>已確認</MenuItem></TextField>
-      {confirming&&<PendingList title="存為「已確認」前還缺" items={missingFields.map(label=>({key:label,label}))} doneText="確認用欄位已填，可儲存並檢查規則。"/>}
-      {unsupported&&<Alert severity="warning">此規則類型（{form.calculationType}）尚未支援確認；可更新備件及保留待確認狀態，不會轉換為比例租金。</Alert>}
-      {confirmationUnsupported&&!unsupported&&<Alert severity="info">此公式可供手動試算；正式確認與自動付款週期仍待核對，請保留待確認狀態。</Alert>}
-      <TextField required={confirming} label={form.partyGroup?"收款群組原文":"收款對象"} value={form.payee??''} onChange={e=>change('payee',e.target.value)}/>
-      <TextField required={confirming} label="規則來源／確認依據" value={form.ruleSource??''} onChange={e=>change('ruleSource',e.target.value)} helperText="例如：付款紀錄、租金頁摘錄或承辦確認日期"/>
-      <TextField select label="計算類型" value={form.calculationType??'percentage'} onChange={e=>change('calculationType',e.target.value)}>{Object.entries(calculationLabels).map(([k,v])=><MenuItem key={k} value={k}>{v}</MenuItem>)}{unsupported&&<MenuItem value={form.calculationType}>{form.calculationType}</MenuItem>}</TextField>
-      {isPercentage&&<Stack direction={{xs:'column',sm:'row'}} spacing={2}><TextField select fullWidth required={confirming} label="收入基底" value={form.basis??''} onChange={e=>change('basis',e.target.value||null)}><MenuItem value="">待確認</MenuItem><MenuItem value="untaxed">未稅售電收入</MenuItem><MenuItem value="gross">含稅售電收入</MenuItem></TextField><TextField fullWidth required={confirming} label="租金比例（%）" value={form.percent??''} onChange={e=>change('percent',e.target.value||null)} helperText={confirming?undefined:'存為「已確認」時必填'}/></Stack>}
-      {form.calculationType==='fixed'&&<><TextField required={confirming} label="固定租金金額（元）" value={form.fixedAmount??''} onChange={e=>change('fixedAmount',e.target.value||null)}/><UnitField required={confirming} label="固定租金時間單位" value={form.fixedUnit} onChange={v=>change('fixedUnit',v)}/></>}
-      {form.calculationType==='areaRate'&&<><TextField required={confirming} label="面積" value={form.area??''} onChange={e=>change('area',e.target.value||null)}/><TextField required={confirming} label="面積單位" value={form.areaUnit??''} onChange={e=>change('areaUnit',e.target.value||null)}/><TextField required={confirming} label="每單位面積租金（元）" value={form.unitRate??''} onChange={e=>change('unitRate',e.target.value||null)}/><TextField required={confirming} label="單價對應面積單位" value={form.rateAreaUnit??form.rateUnit??''} onChange={e=>change('rateAreaUnit',e.target.value||null)}/><UnitField required={confirming} label="面積租金時間單位" value={form.ratePeriod} onChange={v=>change('ratePeriod',v)}/></>}
-      {form.calculationType==='percentageFloor'&&<><TextField required={confirming} label="保底租金（元）" value={form.minimumRent??''} onChange={e=>change('minimumRent',e.target.value||null)}/><TextField select required={confirming} label="保底金額稅基" value={form.minimumBasis??''} onChange={e=>change('minimumBasis',e.target.value||null)}><MenuItem value="">待確認</MenuItem><MenuItem value="untaxed">未稅</MenuItem><MenuItem value="gross">含稅</MenuItem></TextField><UnitField required={confirming} label="保底租金時間單位" value={form.minimumUnit} onChange={v=>change('minimumUnit',v)}/></>}
-      {form.calculationType==='annualReference'&&<><TextField required={confirming} label="契約年租金（元）" value={form.annualRent??''} onChange={e=>change('annualRent',e.target.value||null)}/><TextField required={confirming} label="年租金比較門檻（%）" value={form.tolerancePercent??''} onChange={e=>change('tolerancePercent',e.target.value||null)}/></>}
-      <TextField required={confirming} label="租金稅率（%）" value={form.taxPercent??''} onChange={e=>change('taxPercent',e.target.value||null)} helperText={confirming?undefined:'存為「已確認」時必填'}/>
-      <Stack direction={{xs:'column',sm:'row'}} spacing={2}><TextField required={confirming} fullWidth type="date" label="規則生效日" InputLabelProps={{shrink:true}} value={form.validFrom??''} onChange={e=>change('validFrom',e.target.value)}/><TextField fullWidth type="date" label="規則迄日（可留空）" InputLabelProps={{shrink:true}} value={form.validTo??''} onChange={e=>change('validTo',e.target.value)}/></Stack>
-      <TextField required={confirming} type="date" label="週期起算日（每月 1～28 日）" InputLabelProps={{shrink:true}} value={form.cycleAnchor??''} onChange={e=>change('cycleAnchor',e.target.value)}/>
-      <FormDisclosure title="付款週期、稅額與憑證" forceOpen={paymentNeedsInput} summary={paymentSummary(form)}>
-        <TextField required={confirming} label="付款週期（月）" type="number" inputProps={{min:1,max:12}} value={form.cycleMonths??''} onChange={e=>change('cycleMonths',e.target.value===''?null:Number(e.target.value))}/>
-        <TextField select label="稅額處理" value={form.taxMode??''} onChange={e=>change('taxMode',e.target.value||null)}><MenuItem value="">來源未載</MenuItem><MenuItem value="included">內含稅額</MenuItem><MenuItem value="added">外加稅額</MenuItem></TextField>
-        <TextField select required={confirming} label="進位方式" value={form.rounding??''} onChange={e=>change('rounding',e.target.value)}><MenuItem value="">待確認</MenuItem><MenuItem value="perReceipt">逐筆四捨五入後加總</MenuItem><MenuItem value="total">收入合計後計算並四捨五入</MenuItem></TextField>
-        <TextField select required={confirming && isPercentage} label="是否已轉供" value={form.transfer==null?'':String(form.transfer)} onChange={e=>change('transfer',e.target.value===''?null:e.target.value==='true')}><MenuItem value="">待確認</MenuItem><MenuItem value="false">未轉供（台電單）</MenuItem><MenuItem value="true">已轉供（台電＋轉供單）</MenuItem></TextField>
-        <TextField select label="憑證提供方式" value={form.invoiceTiming??'unknown'} onChange={e=>change('invoiceTiming',e.target.value)}><MenuItem value="unknown">待確認</MenuItem><MenuItem value="before">先附發票／收據</MenuItem><MenuItem value="later">後補發票／收據</MenuItem></TextField>
-        <TextField label="付款日期限制／付款條件" value={form.paymentDeadline??''} onChange={e=>change('paymentDeadline',e.target.value||null)} helperText="照合約填寫，例如次月15日前；實際指定付款日期於付款預覽核對，不自行換算"/>
-      </FormDisclosure>
-      {/* 附件編號格式錯時展開這一區並標錯，不讓錯誤藏在收起的區塊裡。 */}
-      <FormDisclosure title="合約帶入與租約備件" forceOpen={attachmentsInvalid || needsEvidence} summary={`${evidenceLabels[form.leaseEvidence.status]??'租約待確認'}・${attachments.trim()?`附件 ${attachments.trim()}`:'未關聯附件'}`}>
-        <RentRuleContract base={base} stationId={stationId} busy={saving} ids={attachments.split(/[,，、\s]+/).map(Number).filter(n=>Number.isSafeInteger(n)&&n>0)} onIds={ids=>setAttachments(ids.join('、'))} onUse={values=>setForm(f=>({...f,...Object.fromEntries(Object.entries(values).filter(([k,v])=>v!=null&&v!==''&&(k==='payee'||!f[k as keyof Rule])))}))}/>
-        <TextField select label="租約備件狀態" value={form.leaseEvidence.status} onChange={e=>change('leaseEvidence',{...form.leaseEvidence,status:e.target.value})}>{Object.entries(evidenceLabels).map(([key,label])=><MenuItem key={key} value={key}>{label}</MenuItem>)}</TextField>
-        <TextField required={form.leaseEvidence.status !== 'missing'} label="已上傳租約附件編號" value={attachments} onChange={e=>setAttachments(e.target.value)} error={attachmentsInvalid || needsEvidence} helperText={needsEvidence ? '請選取或填入這份租約的附件編號。' : attachmentsInvalid?'附件編號請填正整數，並以逗號分隔。':'多筆以逗號分隔；填入本組織已上傳附件的編號。完整合約與租金頁摘錄請依實際備件情況選擇。'}/>
-      </FormDisclosure>
-    </Stack></DialogContent><DialogActions><Button disabled={saving} onClick={()=>setOpen(false)}>取消</Button><Button variant="contained" disabled={saving || missingFields.length > 0 || attachmentsInvalid || needsEvidence} onClick={save}>{saving?'儲存中…':'儲存租金規則'}</Button></DialogActions></Dialog>
   </CardContent></Card>;
 }
 

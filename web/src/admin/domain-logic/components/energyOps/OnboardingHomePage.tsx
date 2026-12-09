@@ -1,6 +1,7 @@
 import * as React from 'react';
 import { Box, Button, Card, CardContent, Stack, Tab, Tabs, Typography } from '@mui/material';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
+import { rentRuleTaskRoute } from './rentRule/routes';
 import { energyBase } from '@/api/energy';
 import { useSelection } from '@/platform/selection/store';
 import { EnergyPageFrame, jvTokens, useCanViewEnergy } from './shared';
@@ -26,6 +27,7 @@ const OnboardingHomePage: React.FC = () => {
   const orgId = useSelection()?.organizationId;
   const base = energyBase(orgId);
   const navigate = useNavigate();
+  const location = useLocation();
   // 驗收 2：讀資料要檢視權；只有主檔維護權的人在這裡看到說明，不打會 403 的 API。
   const canView = useCanViewEnergy();
   const { data, error, reload } = useSiteReadiness(base, !!orgId && canView === true);
@@ -49,6 +51,8 @@ const OnboardingHomePage: React.FC = () => {
 
   const open = (it: SiteReadiness, a: SiteAction) => {
     if (a.task === 'pendingMatch') navigate(billListRoute({ tab: 'pendingMatch' }));
+    // 卡 20261209-1202：設定租金走交辦任務頁（真正的頁面）；其他任務第二批再改。
+    else if (a.task === 'rentRule') navigate(rentRuleTaskRoute(it.stationId, location.pathname + location.search));
     else setTask({ item: it, action: a });
   };
 

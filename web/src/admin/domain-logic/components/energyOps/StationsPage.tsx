@@ -3,14 +3,14 @@ import * as React from 'react';
 import {
   Box, Card, CardContent, Typography, Table, TableHead, TableBody, TableRow, TableCell,
   Stack, Tooltip, IconButton, TextField, Button, Dialog, DialogTitle, DialogContent, DialogActions,
-  MenuItem, Select, InputLabel, FormControl, FormControlLabel, Switch, ToggleButton, ToggleButtonGroup, useMediaQuery, useTheme,
+  MenuItem, Select, InputLabel, FormControl, FormControlLabel, Switch, ToggleButton, ToggleButtonGroup, useMediaQuery, useTheme, Menu,
 } from '@mui/material';
 import RefreshIcon from '@mui/icons-material/Refresh';
 import AddIcon from '@mui/icons-material/Add';
 import UploadFileIcon from '@mui/icons-material/UploadFile';
 import { energyHttp, energyBase } from '@/api/energy';
 import { useNotify, useTranslate } from 'react-admin';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { useSelection } from '@/platform/selection/store';
 import { apiErrorCode } from '../../../dataProvider/apiError';
 import {
@@ -20,9 +20,11 @@ import { billListRoute, stationRoute } from './routes';
 import CoreTableImportDialog from './CoreTableImportDialog';
 import { SiteTaskPanel } from './siteTasks/SiteTaskPanel';
 import {
-  ActionButtons, FILTER_LABEL, LaneChip, LaneDetail, MobileSiteRow, LaneSummaryLine, matchFilter, myActions, turnText, useSiteReadiness,
+  FILTER_LABEL, LaneSummaryLine, matchFilter, myActions, useSiteReadiness,
   type SiteAction, type SiteFilter, type SiteReadiness,
 } from './SiteLanes';
+import { SiteMobileRow, SiteTableRow } from './SiteRow';
+import { rentRuleTaskRoute, rememberListScroll, restoreListScroll } from './rentRule/routes';
 
 interface StationRow {
   id: number; name: string; status: string; projectCode: string | null; siteType: string | null;
@@ -62,7 +64,12 @@ const StationsPage: React.FC = () => {
   const [loading, setLoading] = React.useState(false);
   const [denied, setDenied] = React.useState(false);
   const [rows, setRows] = React.useState<StationRow[]>([]);
-  const [siteTypeFilter, setSiteTypeFilter] = React.useState('');
+  // 篩選與型別寫在網址（#/energyStationConsole?filter=mine&type=water）：從任務頁返回時照原樣還原。
+  const [params, setParams] = useSearchParams();
+  const location = useLocation();
+  const setParam = (k: string, v: string) => setParams((p) => { const n = new URLSearchParams(p); if (v && v !== 'all') n.set(k, v); else n.delete(k); return n; }, { replace: true });
+  const siteTypeFilter = params.get('type') ?? '';
+  const setSiteTypeFilter = (v: string) => setParam('type', v);
   const [landowners, setLandowners] = React.useState<Array<{ id: number; name: string; partyType: string; code?: string | null }>>([]);
   const [open, setOpen] = React.useState(false);
   const [form, setForm] = React.useState<FormState>(emptyForm);
@@ -80,39 +87,23 @@ const StationsPage: React.FC = () => {
   const perms = { canManage: !!readiness.data?.canManage, canAct: !!readiness.data?.canAct };
   const theme = useTheme();
   const wide = useMediaQuery(theme.breakpoints.up('md'));
-  const [filter, setFilter] = React.useState<SiteFilter>('all');
+  const filter = ((params.get('filter') as SiteFilter) in FILTER_LABEL ? params.get('filter') : 'all') as SiteFilter;
+  const setFilter = (v: SiteFilter) => setParam('filter', v);
+  const [importMenu, setImportMenu] = React.useState<HTMLElement | null>(null);
   const [task, setTask] = React.useState<{ item: SiteReadiness; action: SiteAction } | null>(null);
   const [newSiteOpen, setNewSiteOpen] = React.useState(false);
-  const shown = rows.filter((r) => { const it = laneOf(r.id); return !it || matchFilter(it, filter, perms); });
+  // 列表順序照 station-list（含型別篩選）；每列的狀態取 station-readiness。
+  const shownItems = rows.map((r) => laneOf(r.id)).filter((it): it is SiteReadiness => !!it && matchFilter(it, filter, perms));
   const openTask = (item: SiteReadiness, action: SiteAction) => {
     if (action.task === 'pendingMatch') { navigate(billListRoute({ tab: 'pendingMatch' })); return; }
+    // 第一批：租金規則改成獨立任務頁（真正的頁面，可返回）；其他任務第二批再改，暫時仍開原面板。
+    if (action.task === 'rentRule') {
+      rememberListScroll(location.pathname + location.search);
+      navigate(rentRuleTaskRoute(item.stationId, location.pathname + location.search));
+      return;
+    }
     setTask({ item, action });
   };
-  const nameBlock = (r: StationRow) => {
-    const it = laneOf(r.id);
-    const facts = [
-      r.siteType ? translate(`energy.siteType.${r.siteType}`) : null,
-      landowners.find((l) => l.id === r.spvPayeeId)?.name ?? null,
-      r.region, r.capacityKw ? `${r.capacityKw} kW` : null, `電號 ${r.meterCount}`,
-    ].filter(Boolean).join('・');
-    return (
-      <Box>
-        <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap">
-          <Typography component="a" href={`#${stationRoute(r.id)}`} variant="body2" fontWeight={700} data-testid="station-name-link" sx={{ color: 'inherit' }}>{r.name}</Typography>
-          <LaneChip state="off" label={r.enabled ? '已啟用' : '已停用'} />
-        </Stack>
-        <Typography variant="caption" color="text.secondary" component="div" data-testid="station-project-code">
-          {r.projectCode ?? (
-            <Tooltip title={`${translate('energy.stations.projectCodeMissing')}：${r.projectCodeMissing.join('、')}`}>
-              <span style={{ color: jvTokens.warn }}>{translate('energy.stations.projectCodeIncomplete')}</span>
-            </Tooltip>
-          )}{facts ? `・${facts}` : ''}
-        </Typography>
-        {it?.onboarding && <Typography variant="body2" sx={{ color: jvTokens.warn, fontWeight: 700 }} data-testid="site-onboarding-step">{it.onboarding.text}</Typography>}
-      </Box>
-    );
-  };
-
   const load = React.useCallback(async () => {
     if (!orgId) { setRows([]); setDenied(false); return; }
     setLoading(true); setDenied(false);
@@ -139,6 +130,8 @@ const StationsPage: React.FC = () => {
 
   React.useEffect(() => { load(); }, [load]);
   React.useEffect(() => { loadLandowners(); }, [loadLandowners]);
+  // 從任務頁回來：列表與兩條線都載到之後，捲回離開時的位置。
+  React.useEffect(() => { if (rows.length && readiness.data) restoreListScroll(location.pathname + location.search); }, [rows.length, readiness.data]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const subsidiaries = landowners.filter((l) => l.partyType === 'subsidiary');
 
@@ -190,7 +183,7 @@ const StationsPage: React.FC = () => {
         await energyHttp.post(`${base}/stations`, { ...body, customerNumber: form.customerNumber });
       }
       notify('ra.notification.updated', { type: 'info', messageArgs: { smart_count: 1 } });
-      setOpen(false);
+      closeEdit();
       load(); readiness.reload();
     } catch (e: any) {
       notify(apiErrorCode(e) || e?.message || 'save failed', { type: 'error' });
@@ -198,6 +191,15 @@ const StationsPage: React.FC = () => {
       setSaving(false);
     }
   };
+
+  // 案場內頁「編輯案場資料」連到 ?edit=<id>：列表載到後開原本的編輯對話框；關掉時回到來的頁面。
+  const editParam = params.get('edit');
+  React.useEffect(() => {
+    if (!editParam || !rows.length) return;
+    const r = rows.find((x) => String(x.id) === editParam);
+    if (r) openEdit(r);
+  }, [editParam, rows]); // eslint-disable-line react-hooks/exhaustive-deps
+  const closeEdit = () => { setOpen(false); if (editParam) navigate(-1); };
 
   const openImport = () => { setImportFile(null); setImportResult(null); setImportOpen(true); };
 
@@ -263,14 +265,16 @@ const StationsPage: React.FC = () => {
           </Tooltip>
           {perms.canManage && (
             <>
-              <Button variant="outlined" startIcon={<UploadFileIcon />} onClick={openImport} data-testid="station-import-open" sx={{ whiteSpace: 'nowrap' }}>
-                {translate('energy.stations.importExcel')}
+              <Button variant="outlined" startIcon={<UploadFileIcon />} onClick={(e) => setImportMenu(e.currentTarget)} data-testid="station-import-menu"
+                aria-haspopup="menu" aria-expanded={!!importMenu} sx={{ whiteSpace: 'nowrap' }}>
+                匯入
               </Button>
-              <Button variant="outlined" startIcon={<UploadFileIcon />} onClick={() => setCoreTableImportOpen(true)} data-testid="core-table-import-open" sx={{ whiteSpace: 'nowrap' }}>
-                {translate('energy.coreTableImport.title')}
-              </Button>
+              <Menu anchorEl={importMenu} open={!!importMenu} onClose={() => setImportMenu(null)}>
+                <MenuItem onClick={() => { setImportMenu(null); openImport(); }} data-testid="station-import-open">{translate('energy.stations.importExcel')}</MenuItem>
+                <MenuItem onClick={() => { setImportMenu(null); setCoreTableImportOpen(true); }} data-testid="core-table-import-open">{translate('energy.coreTableImport.title')}</MenuItem>
+              </Menu>
               <Button variant="contained" startIcon={<AddIcon />} onClick={() => setNewSiteOpen(true)} data-testid="station-new" sx={{ whiteSpace: 'nowrap' }}>
-                新增案場（分步建檔）
+                新增案場
               </Button>
             </>
           )}
@@ -297,55 +301,32 @@ const StationsPage: React.FC = () => {
             </Typography>
           )}
           {wide ? (
-            <Table size="small" data-testid="station-list-table">
+            <Table size="small" data-testid="station-list-table" sx={{ tableLayout: 'fixed' }}>
               <TableHead>
-                <TableRow>
-                  <TableCell sx={{ width: '22%' }}>{translate('energy.stations.name')}</TableCell>
-                  <TableCell sx={{ width: '27%' }}>電費</TableCell>
-                  <TableCell sx={{ width: '27%' }}>租金</TableCell>
-                  <TableCell>輪到誰・下一步</TableCell>
+                <TableRow sx={{ height: 48 }}>
+                  <TableCell sx={{ width: '40%' }}>案場名稱</TableCell>
+                  <TableCell sx={{ width: '15%' }}>電費</TableCell>
+                  <TableCell sx={{ width: '20%' }}>租金</TableCell>
+                  <TableCell>下一步</TableCell>
                 </TableRow>
               </TableHead>
               <TableBody>
-                {shown.length ? shown.map((r) => {
-                  const it = laneOf(r.id);
-                  const acts = it ? myActions(it, perms) : [];
-                  return (
-                    <TableRow key={r.id} hover data-testid="station-row" data-station-id={r.id} sx={{ verticalAlign: 'top' }}>
-                      <TableCell>{nameBlock(r)}</TableCell>
-                      <TableCell>{it ? <LaneDetail lane={it.bill} kind="bill" testId="lane-bill" /> : '—'}</TableCell>
-                      <TableCell>{it ? <LaneDetail lane={it.rent} kind="rent" testId="lane-rent" /> : '—'}</TableCell>
-                      <TableCell>
-                        {it && <Typography variant="body2" fontWeight={600} data-testid="site-turn">輪到：{turnText(it)}</Typography>}
-                        {it && <Box mt={0.75}><ActionButtons actions={acts} onAction={(a) => openTask(it, a)} /></Box>}
-                        {perms.canManage && (
-                          <Button size="small" onClick={() => openEdit(r)} data-testid="station-edit" sx={{ mt: 0.5, px: 0 }}>
-                            {translate('ra.action.edit')}案場資料
-                          </Button>
-                        )}
-                      </TableCell>
-                    </TableRow>
-                  );
-                }) : <EmptyRow colSpan={4} loading={loading} />}
+                {shownItems.length ? shownItems.map((it) => (
+                  <SiteTableRow key={it.stationId} item={it} actions={myActions(it, perms)} onAction={(a) => openTask(it, a)} />
+                )) : <EmptyRow colSpan={4} loading={loading || !readiness.data} />}
               </TableBody>
             </Table>
           ) : (
-            <Box data-testid="station-list-cards">
-              {shown.length ? shown.map((r) => {
-                const it = laneOf(r.id);
-                const acts = it ? myActions(it, perms) : [];
-                return (
-                  <Box key={r.id} component="section" data-testid="station-row" data-station-id={r.id} sx={{ py: 1.5, borderTop: 1, borderColor: 'divider' }}>
-                    {it ? <MobileSiteRow item={it} header={nameBlock(r)} actions={acts} onAction={(a) => openTask(it, a)} /> : nameBlock(r)}
-                  </Box>
-                );
-              }) : <Typography variant="body2" color="text.secondary">{loading ? '載入中…' : '沒有資料'}</Typography>}
+            <Box component="ul" data-testid="station-list-cards" sx={{ m: 0, p: 0 }}>
+              {shownItems.length ? shownItems.map((it) => (
+                <SiteMobileRow key={it.stationId} item={it} actions={myActions(it, perms)} onAction={(a) => openTask(it, a)} />
+              )) : <Typography component="li" variant="body2" color="text.secondary" sx={{ listStyle: 'none' }}>{loading || !readiness.data ? '載入中…' : '沒有資料'}</Typography>}
             </Box>
           )}
         </CardContent>
       </Card>
 
-      <Dialog open={open} onClose={() => setOpen(false)} fullWidth maxWidth="sm" data-testid="station-form-dialog">
+      <Dialog open={open} onClose={closeEdit} fullWidth maxWidth="sm" data-testid="station-form-dialog">
         <DialogTitle>{form.id ? translate('ra.action.edit') : translate('energy.stations.newStation')}</DialogTitle>
         <DialogContent>
           <Stack gap={2} mt={1}>
@@ -444,7 +425,7 @@ const StationsPage: React.FC = () => {
           </Stack>
         </DialogContent>
         <DialogActions>
-          <Button onClick={() => setOpen(false)}>{translate('ra.action.cancel')}</Button>
+          <Button onClick={closeEdit}>{translate('ra.action.cancel')}</Button>
           <Button variant="contained" onClick={save} disabled={saving || !form.name} data-testid="station-form-save">
             {translate('ra.action.save')}
           </Button>

@@ -1,0 +1,137 @@
+/**
+ * 卡 20261209-1202：租金規則欄位分三組，以及「當前必填而未填」的計算。
+ *
+ * 必填規則與 StationRentRules 的 `confirmBlockers`（存為已確認的條件，現有業務規則）同一份：
+ * 這裡逐欄標出它在哪一組，群組標頭的「N 項待填」＝該組可見欄位中 required && isEmpty 的數量。
+ * - 「空」只看 null／undefined／空白字串；0 與 false 都是合法值（稅率 0、只有台電單＝false）。
+ * - 選填欄位（付款條件、憑證提供方式、規則迄日）空白不算缺。
+ * - 依租金類型即時決定哪些欄位出現、哪些必填；類型切換後重算。
+ */
+export type Answers = Record<string, any>;
+export type Kind = 'text' | 'number' | 'date' | 'select' | 'bool';
+export interface Ctx {
+  /** 合約租金代號容許的計算類型；只有一種時不讓選。 */
+  allowedTypes: string[];
+  /** 受款人要人填（有歧義或沒有可帶入的值）。 */
+  payeeEditable: boolean;
+}
+export interface FieldDef {
+  key: string; label: string; kind: Kind; unit?: string; hint?: string; wide?: boolean;
+  options?: Array<[string, string]>;
+  /** 這個欄位在目前答案下要不要出現。 */
+  shown?: (a: Answers, c: Ctx) => boolean;
+  /** 出現時是否必填（存為已確認的條件）。 */
+  required: boolean | ((a: Answers) => boolean);
+  /** 有值時的格式檢查；回傳一句說明。 */
+  check?: (v: any) => string | null;
+}
+export interface GroupDef { id: 'calc' | 'pay' | 'basis'; title: string; fields: FieldDef[] }
+
+export const PCT_TYPES = ['percentage', 'percentageFloor', 'annualReference'];
+export const TYPE_LABEL: Record<string, string> = {
+  fixed: '固定租金', areaRate: '面積計租', percentage: '售電收入比例', percentageFloor: '收入比例與保底比較', annualReference: '年租金參考比較',
+};
+/** 合約租金代號 → 可選類型（與 RentRuleTask 相同；R-D 沒有可確認的類型）。 */
+export const TYPES_BY_CODE: Record<string, string[]> = {
+  'R-A': ['fixed', 'areaRate'], 'R-B': ['percentage', 'percentageFloor'], 'R-C': ['annualReference'], 'R-D': [],
+};
+export const CODE_LABEL: Record<string, string> = { 'R-0': '不付租金', 'R-A': '固定金額', 'R-B': '售電收入比例', 'R-C': '級距', 'R-D': '度數×差購費率' };
+const UNIT: Array<[string, string]> = [['month', '每月'], ['year', '每年'], ['cycle', '每付款週期']];
+
+const isPct = (a: Answers) => PCT_TYPES.includes(a.calculationType);
+const type = (...t: string[]) => (a: Answers) => t.includes(a.calculationType);
+const num = (min: number, max: number | null, label: string) => (v: any) => {
+  const n = Number(String(v).replace(/,/g, ''));
+  if (!Number.isFinite(n)) return `${label}請填數字`;
+  if (n < min || (max != null && n > max)) return max != null ? `${label}要在 ${min}～${max} 之間` : `${label}不能小於 ${min}`;
+  return null;
+};
+
+export const GROUPS: GroupDef[] = [
+  {
+    id: 'calc', title: '計算方式', fields: [
+      { key: 'payee', label: '受款對象', kind: 'text', wide: true, required: true, shown: (_a, c) => c.payeeEditable, hint: '合約出租方與土地所有權人不同，請依資產管理核實結果填寫' },
+      { key: 'calculationType', label: '租金類型', kind: 'select', required: true, shown: (_a, c) => c.allowedTypes.length > 1, options: [] },
+      { key: 'fixedAmount', label: '固定租金（元）', kind: 'number', required: true, shown: type('fixed'), check: num(0, null, '金額') },
+      { key: 'fixedUnit', label: '金額是每', kind: 'select', required: true, shown: type('fixed'), options: UNIT },
+      { key: 'area', label: '面積', kind: 'number', required: true, shown: type('areaRate'), check: num(0, null, '面積') },
+      { key: 'areaUnit', label: '面積單位', kind: 'text', required: true, shown: type('areaRate') },
+      { key: 'unitRate', label: '每單位面積租金（元）', kind: 'number', required: true, shown: type('areaRate'), check: num(0, null, '單價') },
+      { key: 'rateAreaUnit', label: '單價對應面積單位', kind: 'text', required: true, shown: type('areaRate') },
+      { key: 'ratePeriod', label: '單價是每', kind: 'select', required: true, shown: type('areaRate'), options: UNIT },
+      { key: 'percent', label: '租金比例（%）', kind: 'number', required: true, shown: isPct, check: num(0, 100, '租金比例') },
+      { key: 'basis', label: '收入基底', kind: 'select', required: true, shown: isPct, options: [['untaxed', '未稅售電收入'], ['gross', '含稅售電收入']] },
+      { key: 'transfer', label: '收入來源', kind: 'bool', required: true, shown: isPct, options: [['false', '只有台電單'], ['true', '台電單＋轉供單']] },
+      { key: 'minimumRent', label: '保底租金（元）', kind: 'number', required: true, shown: type('percentageFloor'), check: num(0, null, '保底租金') },
+      { key: 'minimumBasis', label: '保底金額稅基', kind: 'select', required: true, shown: type('percentageFloor'), options: [['untaxed', '未稅'], ['gross', '含稅']] },
+      { key: 'minimumUnit', label: '保底金額是每', kind: 'select', required: true, shown: type('percentageFloor'), options: UNIT },
+      { key: 'annualRent', label: '契約年租金（元）', kind: 'number', required: true, shown: type('annualReference'), check: num(0, null, '年租金') },
+      { key: 'tolerancePercent', label: '年租金比較門檻（%）', kind: 'number', required: true, shown: type('annualReference'), check: num(0, 100, '門檻') },
+      { key: 'rounding', label: '進位方式', kind: 'select', required: true, options: [['total', '合計後四捨五入'], ['perReceipt', '逐筆四捨五入後加總']] },
+      { key: 'taxPercent', label: '租金稅率（%）', kind: 'number', required: true, check: num(0, 100, '稅率') },
+    ],
+  },
+  {
+    id: 'pay', title: '付款安排', fields: [
+      { key: 'cycleMonths', label: '付款週期（月）', kind: 'number', required: true, check: (v) => (/^\d+$/.test(String(v)) && +v >= 1 && +v <= 12 ? null : '付款週期要是 1～12 的整數') },
+      { key: 'cycleAnchor', label: '週期起算日', kind: 'date', required: true, check: (v) => (Number(String(v).slice(8, 10)) <= 28 ? null : '起算日要在每月 1～28 日') },
+      { key: 'paymentDeadline', label: '付款條件（選填）', kind: 'text', required: false, hint: '照合約原文，例如次月 15 日前' },
+      { key: 'invoiceTiming', label: '憑證提供方式（選填）', kind: 'select', required: false, options: [['before', '先附發票／收據'], ['later', '後補發票／收據'], ['unknown', '待確認']] },
+    ],
+  },
+  {
+    id: 'basis', title: '生效與依據', fields: [
+      { key: 'validFrom', label: '規則生效日', kind: 'date', required: true },
+      { key: 'validTo', label: '規則迄日（選填）', kind: 'date', required: false },
+      { key: 'ruleSource', label: '確認依據', kind: 'text', wide: true, required: true, hint: '例如：租約第 4 條、付款紀錄' },
+    ],
+  },
+];
+
+export const isEmpty = (v: any) => v == null || String(v).trim() === '';
+
+export function visibleFields(g: GroupDef, a: Answers, c: Ctx): FieldDef[] {
+  return g.fields.filter((f) => !f.shown || f.shown(a, c));
+}
+const isRequired = (f: FieldDef, a: Answers) => (typeof f.required === 'function' ? f.required(a) : f.required);
+
+/** 這一組「當前必填且未填」的欄位（順序＝畫面順序，第一個就是要定位的欄位）。 */
+export function missingIn(g: GroupDef, a: Answers, c: Ctx): FieldDef[] {
+  return visibleFields(g, a, c).filter((f) => isRequired(f, a) && isEmpty(a[f.key]));
+}
+/** 有值但格式不合的欄位與說明。 */
+export function invalidIn(g: GroupDef, a: Answers, c: Ctx): Array<{ field: FieldDef; message: string }> {
+  return visibleFields(g, a, c).flatMap((f) => {
+    if (isEmpty(a[f.key]) || !f.check) return [];
+    const m = f.check(a[f.key]);
+    return m ? [{ field: f, message: m }] : [];
+  });
+}
+export const isRequiredField = isRequired;
+
+/** 目前類型用得到的欄位（含共用欄位）；儲存時只送這些答案。 */
+export function activeKeys(a: Answers, c: Ctx): string[] {
+  return GROUPS.flatMap((g) => g.fields.filter((f) => !f.shown || f.shown(a, { ...c, payeeEditable: true, allowedTypes: ['x', 'y'] })).map((f) => f.key));
+}
+
+/** 總缺項（三組合計）；確認儲存要 0。 */
+export function totalMissing(a: Answers, c: Ctx) {
+  return GROUPS.reduce((n, g) => n + missingIn(g, a, c).length, 0);
+}
+
+/**
+ * 送後端的本體：以伺服器上原本的規則為底（保留來源原值、備註、收款群組等本頁不編的欄位），
+ * 只覆寫「共用欄位＋目前類型欄位」的答案；別的類型在這次暫存裡打過的值不送。
+ */
+export function buildPayload(original: Answers | null, a: Answers, c: Ctx, status: 'pending' | 'confirmed'): Answers {
+  const body: Answers = { ...(original ?? { leaseEvidence: { status: 'missing', attachmentIds: [] } }) };
+  for (const k of activeKeys(a, c)) {
+    const v = a[k];
+    if (k === 'cycleMonths') body[k] = isEmpty(v) ? null : Number(v);
+    else if (k === 'transfer') body[k] = v == null || v === '' ? null : v === true || v === 'true';
+    else body[k] = isEmpty(v) ? null : typeof v === 'string' ? v.trim() : v;
+  }
+  if (!body.calculationType) body.calculationType = c.allowedTypes[0] ?? null;
+  body.status = status;
+  return body;
+}
