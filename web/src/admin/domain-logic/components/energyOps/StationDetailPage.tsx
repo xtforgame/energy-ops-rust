@@ -704,8 +704,9 @@ const StationDetailPage: React.FC = () => {
 
   return (
     <EnergyPageFrame orgId={orgId} denied={denied} loading={loading}>
-      <Stack direction="row" alignItems="center" justifyContent="space-between" mb={2}>
-        <Stack direction="row" alignItems="center" gap={1}>
+      {/* 窄畫面：名稱與運轉中一行，編輯／重新整理換到下一行（不把名稱擠成直排）。 */}
+      <Stack direction="row" alignItems="center" justifyContent="space-between" flexWrap="wrap" rowGap={0.5} mb={2}>
+        <Stack direction="row" alignItems="center" gap={1} sx={{ minWidth: 0 }}>
           <IconButton onClick={() => navigate('/energyLandownerConsole')}><ArrowBackIcon /></IconButton>
           <Typography variant="h6" data-testid="station-name">{data?.name}</Typography>
           <StatusChip i18nKey="energy.stationStatus" value={data?.status} />
