@@ -16,7 +16,8 @@ export interface ShortStatus { text: string; full: string; tone: Tone }
 const done = (s: string) => s.replace(/。$/, '');
 
 export function rentShort(lane: Lane, ctx?: Record<string, any>): ShortStatus {
-  const full = [lane.text, ...lane.flags.map((f) => (f.detail ? `${f.label}：${f.detail}` : f.label))].join(' ');
+  // 狀態說明已經以旗標名稱開頭時（例如「受款人待核實：…」）只補細節，不重複同一句。
+  const full = [lane.text, ...lane.flags.map((f) => (lane.text.startsWith(f.label) ? f.detail ?? '' : f.detail ? `${f.label}：${f.detail}` : f.label))].filter(Boolean).join(' ');
   const task = lane.next.task;
   switch (lane.state) {
     case 'notApplicable': return { text: '不付租金', full, tone: 'muted' };

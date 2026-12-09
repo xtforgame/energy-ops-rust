@@ -53,6 +53,9 @@ describe('群組待填數＝現有確認條件', () => {
     expect(invalidIn(g('calc'), { ...pctFull, percent: '120' }, ctx)[0].field.key).toBe('percent');
     expect(invalidIn(g('pay'), { ...pctFull, cycleMonths: '13' }, ctx)[0].field.key).toBe('cycleMonths');
     expect(invalidIn(g('pay'), { ...pctFull, cycleAnchor: '2026-01-30' }, ctx)[0].field.key).toBe('cycleAnchor');
+    // 鍵盤打錯年份（瀏覽器日期欄年可到 6 位數）：前端就擋，不等後端 422
+    expect(invalidIn(g('pay'), { ...pctFull, cycleAnchor: '10120-02-06' }, ctx)[0].message).toContain('年要 4 位數');
+    expect(invalidIn(g('basis'), { ...pctFull, validTo: '20260-01-01' }, ctx)[0].field.key).toBe('validTo');
   });
 });
 

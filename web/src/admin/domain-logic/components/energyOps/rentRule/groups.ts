@@ -14,6 +14,9 @@ export interface Ctx {
   allowedTypes: string[];
   /** 受款人要人填（有歧義或沒有可帶入的值）。 */
   payeeEditable: boolean;
+  /** 合約租金代號與合約編號（選取元件標示來源用）。 */
+  code?: string;
+  contractNo?: string | null;
 }
 export interface FieldDef {
   key: string; label: string; kind: Kind; unit?: string; hint?: string; wide?: boolean;
@@ -40,6 +43,12 @@ const UNIT: Array<[string, string]> = [['month', '每月'], ['year', '每年'], 
 
 const isPct = (a: Answers) => PCT_TYPES.includes(a.calculationType);
 const type = (...t: string[]) => (a: Answers) => t.includes(a.calculationType);
+/** 日期欄：要是 yyyy-mm-dd（年 4 位數）。瀏覽器日期欄的年可以打到 6 位數，打錯不會自己發現。 */
+const date = (label: string, extra?: (v: string) => string | null) => (v: any) => {
+  const s = String(v);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(s) || Number.isNaN(Date.parse(s))) return `${label}的日期格式不對（年要 4 位數）`;
+  return extra ? extra(s) : null;
+};
 const num = (min: number, max: number | null, label: string) => (v: any) => {
   const n = Number(String(v).replace(/,/g, ''));
   if (!Number.isFinite(n)) return `${label}請填數字`;
@@ -51,7 +60,7 @@ export const GROUPS: GroupDef[] = [
   {
     id: 'calc', title: '計算方式', fields: [
       { key: 'payee', label: '受款對象', kind: 'text', wide: true, required: true, shown: (_a, c) => c.payeeEditable, hint: '合約出租方與土地所有權人不同，請依資產管理核實結果填寫' },
-      { key: 'calculationType', label: '租金類型', kind: 'select', required: true, shown: (_a, c) => c.allowedTypes.length > 1, options: [] },
+      { key: 'calculationType', label: '租金類型', kind: 'select', wide: true, required: true, shown: (_a, c) => c.allowedTypes.length > 1, options: [] },
       { key: 'fixedAmount', label: '固定租金（元）', kind: 'number', required: true, shown: type('fixed'), check: num(0, null, '金額') },
       { key: 'fixedUnit', label: '金額是每', kind: 'select', required: true, shown: type('fixed'), options: UNIT },
       { key: 'area', label: '面積', kind: 'number', required: true, shown: type('areaRate'), check: num(0, null, '面積') },
@@ -74,15 +83,15 @@ export const GROUPS: GroupDef[] = [
   {
     id: 'pay', title: '付款安排', fields: [
       { key: 'cycleMonths', label: '付款週期（月）', kind: 'number', required: true, check: (v) => (/^\d+$/.test(String(v)) && +v >= 1 && +v <= 12 ? null : '付款週期要是 1～12 的整數') },
-      { key: 'cycleAnchor', label: '週期起算日', kind: 'date', required: true, check: (v) => (Number(String(v).slice(8, 10)) <= 28 ? null : '起算日要在每月 1～28 日') },
+      { key: 'cycleAnchor', label: '週期起算日', kind: 'date', required: true, check: date('週期起算日', (v) => (Number(v.slice(8, 10)) <= 28 ? null : '起算日要在每月 1～28 日')) },
       { key: 'paymentDeadline', label: '付款條件（選填）', kind: 'text', required: false, hint: '照合約原文，例如次月 15 日前' },
       { key: 'invoiceTiming', label: '憑證提供方式（選填）', kind: 'select', required: false, options: [['before', '先附發票／收據'], ['later', '後補發票／收據'], ['unknown', '待確認']] },
     ],
   },
   {
     id: 'basis', title: '生效與依據', fields: [
-      { key: 'validFrom', label: '規則生效日', kind: 'date', required: true },
-      { key: 'validTo', label: '規則迄日（選填）', kind: 'date', required: false },
+      { key: 'validFrom', label: '規則生效日', kind: 'date', required: true, check: date('規則生效日') },
+      { key: 'validTo', label: '規則迄日（選填）', kind: 'date', required: false, check: date('規則迄日') },
       { key: 'ruleSource', label: '確認依據', kind: 'text', wide: true, required: true, hint: '例如：租約第 4 條、付款紀錄' },
     ],
   },

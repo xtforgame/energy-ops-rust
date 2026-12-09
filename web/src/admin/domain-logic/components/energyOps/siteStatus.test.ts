@@ -37,6 +37,7 @@ describe('rentShort：後端每個租金分支都對到一個不誤導的短字'
     const s = rentShort(lane('waitOthers', '受款人待核實：…', null, 'asset', [payee]));
     expect(s.full).toContain('合約出租方：甲');
     expect(s.text).not.toContain('甲');
+    expect(s.full.split('受款人待核實').length - 1).toBe(1);
   });
 });
 

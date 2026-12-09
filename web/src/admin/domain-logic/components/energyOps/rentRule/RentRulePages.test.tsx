@@ -5,6 +5,7 @@ import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { energyHttp } from '@/api/energy';
 import RentRuleTaskPage from './RentRuleTaskPage';
 import RentRuleManagePage from './RentRuleManagePage';
+import { matchesQuery, typeOptions } from './TypePicker';
 
 vi.mock('@/api/energy', () => ({ energyHttp: { get: vi.fn(), post: vi.fn() }, energyBase: () => '/api/test' }));
 vi.mock('@/platform/selection/store', () => ({ useSelection: () => ({ organizationId: 2 }) }));
@@ -42,7 +43,8 @@ const input = (k: string) => screen.getByTestId(`rr-input-${k}`) as HTMLInputEle
 const type = (k: string, v: string) => fireEvent.change(input(k), { target: { value: v } });
 const pick = async (k: string, text: string) => {
   fireEvent.mouseDown(within(screen.getByTestId(`rr-field-${k}`)).getByRole('combobox'));
-  fireEvent.click(await screen.findByRole('option', { name: text }));
+  // 選項名稱可能帶編號與算法說明（計算類型選取元件），以開頭比對。
+  fireEvent.click(await screen.findByRole('option', { name: new RegExp(`^${text.replace(/[()（）+*?.[\]]/g, '\\$&')}`) }));
 };
 const groupCount = (id: string) => screen.getByTestId(`rr-group-${id}`).getAttribute('data-missing-count');
 
@@ -211,5 +213,63 @@ describe('沿用原規則編輯的業務規則（原本在 modal 測，搬到管
     await screen.findByText('標竿案場／租金規則');
     expect(screen.queryByTestId('rr-save-draft')).toBeNull();
     expect(screen.queryByTestId('rr-group-missing')).toBeNull();
+  });
+});
+
+describe('計算類型選取元件（名稱相近、算法不同、缺比例）', () => {
+  it('R-B：兩個名稱相近的選項各有編號、一句算法與類型標示；比例未填寫「待填」；來源分開寫', async () => {
+    mockApi('R-B');
+    renderAt(`/energyStationConsole/247/rent-rule/task?stage=1&from=${FROM}`);
+    await screen.findByText('設定標竿案場的租金');
+    const input = screen.getByTestId('rr-input-calculationType') as HTMLInputElement;
+    expect(input.value).toBe('售電收入比例・R-B-1'); // 收合只顯示已選值
+    expect(screen.getByTestId('rr-type-tag').textContent).toBe('售電分成');
+    expect(screen.getByTestId('rr-type-source').textContent).toContain('合約 C-9 的租金代號 R-B');
+    fireEvent.mouseDown(input);
+    const a = await screen.findByTestId('rr-type-option-percentage');
+    const b = screen.getByTestId('rr-type-option-percentageFloor');
+    expect(a.textContent).toContain('售電收入比例・R-B-1');
+    expect(a.textContent).toContain('售電收入 × 比例待填');
+    expect(b.textContent).toContain('收入比例與保底比較・R-B-2');
+    expect(b.textContent).toContain('與保底 金額待填 比較取高');
+    expect(b.textContent).toContain('保底比較');
+    fireEvent.keyDown(input, { key: 'Escape' });
+    // 填了比例之後，選項用的是本規則填的值，來源註明尚未確認
+    type('percent', '6');
+    fireEvent.mouseDown(screen.getByTestId('rr-input-calculationType'));
+    expect((await screen.findByTestId('rr-type-option-percentage')).textContent).toContain('售電收入 × 6%');
+    expect(screen.getByTestId('rr-type-source').textContent).toContain('本規則填寫的，尚未確認');
+  });
+
+  it('搜尋：名稱、編號（R-B-2／rb2）、類型標示都找得到；真瀏覽器操作見卡庫 through/probe-typepicker.txt', () => {
+    const opts = typeOptions(['percentage', 'percentageFloor'], 'R-B', {});
+    const find = (q: string) => opts.filter((o) => matchesQuery(o, q)).map((o) => o.code);
+    expect(find('R-B-2')).toEqual(['R-B-2']);
+    expect(find('rb2')).toEqual(['R-B-2']);
+    expect(find('保底')).toEqual(['R-B-2']);
+    expect(find('售電')).toEqual(['R-B-1']);
+    expect(find('')).toEqual(['R-B-1', 'R-B-2']);
+  });
+
+  it('鍵盤：↓ Enter 選第二個；改類型後待填數重算', async () => {
+    mockApi('R-B');
+    renderAt(`/energyStationConsole/247/rent-rule/task?stage=1&from=${FROM}`);
+    await screen.findByText('設定標竿案場的租金');
+    const input = screen.getByTestId('rr-input-calculationType') as HTMLInputElement;
+    expect(groupCount('calc')).toBe('5');
+    fireEvent.mouseDown(input);
+    await screen.findByTestId('rr-type-option-percentageFloor');
+    fireEvent.keyDown(input, { key: 'ArrowDown' });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await waitFor(() => expect((screen.getByTestId('rr-input-calculationType') as HTMLInputElement).value).toBe('收入比例與保底比較・R-B-2'));
+    expect(groupCount('calc')).toBe('8'); // 比例 3 欄＋保底 3 欄＋進位＋稅率
+  });
+
+  it('代號只容許一種類型（R-C）：不出現選取元件，自動帶入', async () => {
+    mockApi('R-C');
+    renderAt(`/energyStationConsole/247/rent-rule/task?stage=1&from=${FROM}`);
+    await screen.findByText('設定標竿案場的租金');
+    expect(screen.queryByTestId('rr-input-calculationType')).toBeNull();
+    expect(screen.getByTestId('rr-field-annualRent')).toBeTruthy();
   });
 });

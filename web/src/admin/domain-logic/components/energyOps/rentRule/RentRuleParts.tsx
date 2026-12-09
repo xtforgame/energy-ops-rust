@@ -6,6 +6,7 @@ import { useSelection } from '@/platform/selection/store';
 import { jvTokens } from '../shared';
 import type { SiteReadiness } from '../SiteLanes';
 import { stationRoute } from '../routes';
+import { TypePicker } from './TypePicker';
 import { CODE_LABEL, GROUPS, TYPES_BY_CODE, TYPE_LABEL, buildPayload, invalidIn, isEmpty, isRequiredField, missingIn, visibleFields, type Answers, type Ctx, type FieldDef, type GroupDef } from './groups';
 
 /**
@@ -53,7 +54,7 @@ export function useRentRuleSource(stationId: number, ruleParam: string | null) {
         const entry: RuleEntry | null = found ? { id: found.id, version: found.version, rule: found.rule } : null;
         // 受款對象：新規則且合約出租方唯一、無歧義時帶入唯讀；有歧義、帶不出來、或編輯既有規則（資產管理核實後可能要改）時可填。
         const payeeEditable = ambiguous || !defaultPayee || !!entry;
-        if (live) setState({ loading: false, error: null, denied: false, src: { base, item, entry, canManage: rules.canManage === true && r.canManage === true, ctx: { allowedTypes, payeeEditable }, contract, defaultPayee, code } });
+        if (live) setState({ loading: false, error: null, denied: false, src: { base, item, entry, canManage: rules.canManage === true && r.canManage === true, ctx: { allowedTypes, payeeEditable, code, contractNo: contract?.contractNo ?? null }, contract, defaultPayee, code } });
       } catch (e: any) {
         if (live) setState({ loading: false, error: e?.response?.status === 403 ? null : '讀不到這個案場的資料，請重新整理。', denied: e?.response?.status === 403, src: null });
       }
@@ -155,6 +156,10 @@ export const FieldControl: React.FC<{ f: FieldDef; a: Answers; ctx: Ctx; onChang
         {f.label}
         {missing && <Box component="span" id={noteId} data-testid="rr-needed" sx={{ fontSize: 12, fontWeight: 700, color: WARN, bgcolor: WARN_BG, px: 0.75, py: 0.125, borderRadius: 0.5 }}>待填</Box>}
       </Box>
+      {f.key === 'calculationType' ? (
+        <TypePicker id={id} labelId={`${id}-label`} noteId={noteId} missing={missing} value={v ?? ''} types={ctx.allowedTypes} code={ctx.code ?? ''} contractNo={ctx.contractNo}
+          answers={a} onChange={(x) => onChange(f.key, x)} />
+      ) : (
       <TextField
         id={id} fullWidth size="small" variant="outlined" select={select} type={select ? undefined : f.kind === 'date' ? 'date' : 'text'}
         value={v == null ? '' : String(v)} onChange={(e) => onChange(f.key, e.target.value)}
@@ -169,6 +174,7 @@ export const FieldControl: React.FC<{ f: FieldDef; a: Answers; ctx: Ctx; onChang
       >
         {select && [<MenuItem key="" value=""><Box component="span" sx={{ color: jvTokens.muted }}>請選擇</Box></MenuItem>, ...options.map(([k, l]) => <MenuItem key={k} value={k}>{l}</MenuItem>)]}
       </TextField>
+      )}
     </Box>
   );
 };
