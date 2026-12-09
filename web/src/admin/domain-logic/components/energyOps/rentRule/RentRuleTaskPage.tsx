@@ -2,7 +2,7 @@ import * as React from 'react';
 import { Alert, Box, Button, Stack, Typography } from '@mui/material';
 import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { GROUPS, totalMissing } from './groups';
-import { GroupPanel, NoPermission, RentRuleLayout, ReviewList, WARN, checkGroup, focusField, saveRule, useBack, useRentRuleSource, useSessionAnswers } from './RentRuleParts';
+import { GroupPanel, NoPermission, canSaveDraft, confirmLimit, RentRuleLayout, ReviewList, WARN, checkGroup, focusField, saveRule, useBack, useRentRuleSource, useSessionAnswers } from './RentRuleParts';
 import { RENT_STAGES, rentRuleTaskRoute } from './routes';
 
 /**
@@ -51,9 +51,12 @@ const RentRuleTaskPage: React.FC = () => {
   };
   const onChange = (k: string, v: any) => { set(k, v); setErrors((e) => { const n = { ...e }; delete n[k]; return n; }); setMsg(null); };
   const missing = totalMissing(a, ctx);
-  const unsupported = ctx.allowedTypes.length === 0;
+  const limit = confirmLimit(src, a);
+  const unsupported = !!limit;
+  const draftOk = canSaveDraft(src);
   const save = async (status: 'pending' | 'confirmed') => {
     if (status === 'confirmed' && (missing > 0 || unsupported)) return;
+    if (status === 'pending' && !draftOk) return;
     setSaving(true); setMsg(null);
     const err = await saveRule(src, a, status);
     setSaving(false);
@@ -69,13 +72,14 @@ const RentRuleTaskPage: React.FC = () => {
         <Typography component="h2" id="rr-section" tabIndex={-1} sx={{ fontSize: 20, fontWeight: 700, outline: 'none' }}>{review ? '核對租金規則' : '填寫租金規則'}</Typography>
         <Typography variant="body2" color="text.secondary" data-testid="rr-progress">{review ? '最後核對' : `第 ${stage} 階段，共 ${RENT_STAGES} 階段`}</Typography>
       </Stack>
+      {limit && !msg && <Alert severity="info" sx={{ mb: 1.25 }} data-testid="rr-limit">{limit}</Alert>}
       {msg && <Alert severity="warning" role="alert" sx={{ mb: 1.25 }} data-testid="rr-msg">{msg}</Alert>}
       {review ? (
         <>
           <ReviewList a={a} ctx={ctx} src={src} onChangeGroup={(gr) => go(GROUPS.indexOf(gr) + 1, true)} />
           {(missing > 0 || unsupported) && (
             <Typography variant="body2" sx={{ color: WARN, fontWeight: 600, mb: 1 }} data-testid="rr-confirm-blocked">
-              {unsupported ? `合約代號 ${src.code} 目前沒有可確認的計算方式，只能存草稿。` : `還有 ${missing} 項待填，補齊後才能確認；也可以先存草稿。`}
+              {limit ?? `還有 ${missing} 項待填，補齊後才能確認${draftOk ? '；也可以先存草稿' : ''}。`}
             </Typography>
           )}
         </>
@@ -85,7 +89,7 @@ const RentRuleTaskPage: React.FC = () => {
       <Stack direction="row" justifyContent="space-between" gap={1.25} flexWrap="wrap" mt={1.5}>
         <Stack direction="row" gap={1}>
           <Button onClick={cancel} data-testid="rr-cancel">取消</Button>
-          <Button onClick={() => save('pending')} disabled={saving} data-testid="rr-save-draft">存草稿</Button>
+          {draftOk && <Button onClick={() => save('pending')} disabled={saving} data-testid="rr-save-draft">存草稿</Button>}
         </Stack>
         <Stack direction="row" gap={1.25}>
           {(stage > 1 || review) && <Button variant="outlined" onClick={prev} data-testid="rr-prev">上一步</Button>}

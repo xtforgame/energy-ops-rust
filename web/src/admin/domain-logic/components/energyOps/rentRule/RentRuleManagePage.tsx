@@ -2,7 +2,7 @@ import * as React from 'react';
 import { Alert, Box, Button, Stack, Typography } from '@mui/material';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { GROUPS, invalidIn, missingIn, totalMissing } from './groups';
-import { GroupPanel, NoPermission, RentRuleLayout, ReviewList, WARN, checkGroup, focusField, saveRule, useBack, useRentRuleSource, useSessionAnswers } from './RentRuleParts';
+import { GroupPanel, NoPermission, canSaveDraft, confirmLimit, RentRuleLayout, ReviewList, WARN, checkGroup, focusField, saveRule, useBack, useRentRuleSource, useSessionAnswers } from './RentRuleParts';
 
 /**
  * 卡 20261209-1202：案場管理頁（#/energyStationConsole/:id/rent-rule[?rule=<id>|new][&view=review][&from=]）。
@@ -39,7 +39,9 @@ const RentRuleManagePage: React.FC = () => {
   const allOpen = GROUPS.every((g) => open[g.id]);
   const onChange = (k: string, v: any) => { set(k, v); setErrors((e) => { const n = { ...e }; delete n[k]; return n; }); setMsg(null); };
   const missing = totalMissing(a, ctx);
-  const unsupported = ctx.allowedTypes.length === 0;
+  const limit = confirmLimit(src, a);
+  const unsupported = !!limit;
+  const draftOk = canSaveDraft(src);
   const toReview = () => {
     // 格式不合（例如比例 120）先擋下並定位；缺項不擋核對，核對頁會標「待填」。
     for (const g of GROUPS) {
@@ -54,6 +56,7 @@ const RentRuleManagePage: React.FC = () => {
   };
   const save = async (status: 'pending' | 'confirmed') => {
     if (status === 'confirmed' && (missing > 0 || unsupported)) return;
+    if (status === 'pending' && !draftOk) return;
     setSaving(true); setMsg(null);
     const err = await saveRule(src, a, status);
     setSaving(false);
@@ -73,18 +76,19 @@ const RentRuleManagePage: React.FC = () => {
           </Button>
         )}
       </Stack>
+      {limit && !msg && <Alert severity="info" sx={{ mb: 1.25 }} data-testid="rr-limit">{limit}</Alert>}
       {msg && <Alert severity="warning" role="alert" sx={{ mb: 1.25 }} data-testid="rr-msg">{msg}</Alert>}
       {review ? (
         <>
-          <ReviewList a={a} ctx={ctx} src={src} onChangeGroup={(g) => { setOpen((o) => ({ ...o!, [g.id]: true })); navigate(-1); requestAnimationFrame(() => document.getElementById(`rr-group-${g.id}`)?.scrollIntoView({ block: 'start' })); }} />
+          <ReviewList a={a} ctx={ctx} src={src} onChangeGroup={(g) => { setOpen((o) => ({ ...o!, [g.id]: true })); navigate(-1); requestAnimationFrame(() => document.getElementById(`rr-group-${g.id}`)?.scrollIntoView?.({ block: 'start' })); }} />
           {(missing > 0 || unsupported) && (
             <Typography variant="body2" sx={{ color: WARN, fontWeight: 600, mb: 1 }} data-testid="rr-confirm-blocked">
-              {unsupported ? `合約代號 ${src.code} 目前沒有可確認的計算方式，只能存草稿。` : `還有 ${missing} 項待填，補齊後才能確認；也可以先存草稿。`}
+              {limit ?? `還有 ${missing} 項待填，補齊後才能確認${draftOk ? '；也可以先存草稿' : ''}。`}
             </Typography>
           )}
           <Stack direction="row" justifyContent="flex-end" gap={1.25} flexWrap="wrap" mt={1.5}>
             <Button variant="outlined" onClick={() => navigate(-1)} data-testid="rr-prev">上一步</Button>
-            <Button variant="outlined" onClick={() => save('pending')} disabled={saving} data-testid="rr-save-draft">存草稿</Button>
+            {draftOk && <Button variant="outlined" onClick={() => save('pending')} disabled={saving} data-testid="rr-save-draft">存草稿</Button>}
             <Button variant="contained" onClick={() => save('confirmed')} disabled={saving || missing > 0 || unsupported} data-testid="rr-save-confirmed">確認規則並儲存</Button>
           </Stack>
         </>
@@ -95,7 +99,7 @@ const RentRuleManagePage: React.FC = () => {
           ))}
           <Stack direction="row" justifyContent="flex-end" gap={1.25} flexWrap="wrap" mt={1.5}>
             <Button onClick={cancel} data-testid="rr-cancel">取消</Button>
-            <Button variant="outlined" onClick={() => save('pending')} disabled={saving} data-testid="rr-save-draft">存草稿</Button>
+            {draftOk && <Button variant="outlined" onClick={() => save('pending')} disabled={saving} data-testid="rr-save-draft">存草稿</Button>}
             <Button variant="contained" onClick={toReview} data-testid="rr-to-review">核對設定</Button>
           </Stack>
           <Typography variant="body2" color="text.secondary" sx={{ mt: 1, textAlign: 'right' }}>草稿不會排期；確認後才生效。</Typography>

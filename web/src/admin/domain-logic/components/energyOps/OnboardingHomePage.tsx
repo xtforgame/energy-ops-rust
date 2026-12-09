@@ -1,14 +1,13 @@
 import * as React from 'react';
-import { Box, Button, Card, CardContent, Stack, Tab, Tabs, Typography } from '@mui/material';
+import { Box, Button, Card, CardContent, Stack, Tab, Tabs, Table, TableBody, TableCell, TableHead, TableRow, Typography, useMediaQuery, useTheme } from '@mui/material';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { rentRuleTaskRoute } from './rentRule/routes';
 import { energyBase } from '@/api/energy';
 import { useSelection } from '@/platform/selection/store';
-import { EnergyPageFrame, jvTokens, useCanViewEnergy } from './shared';
-import {
-  LaneChip, OWNER_LABEL, myActions, useSiteReadiness, type Lane, type SiteAction, type SiteReadiness,
-} from './SiteLanes';
-import { billListRoute, stationRoute } from './routes';
+import { EnergyPageFrame, useCanViewEnergy } from './shared';
+import { myActions, useSiteReadiness, type Lane, type SiteAction, type SiteReadiness } from './SiteLanes';
+import { SiteMobileRow, SiteTableRow } from './SiteRow';
+import { billListRoute } from './routes';
 import { SiteTaskPanel } from './siteTasks/SiteTaskPanel';
 
 /**
@@ -37,17 +36,21 @@ const OnboardingHomePage: React.FC = () => {
   const perms = { canManage: !!data?.canManage, canAct: !!data?.canAct };
   const items = data?.items ?? [];
 
-  const mine = items
-    .flatMap((it) => myActions(it, perms).filter((a) => a.task !== 'pendingMatch').map((a) => ({ it, a })))
-    .sort((x, y) => rankOf(x.it, x.a) - rankOf(y.it, y.a) || x.it.name.localeCompare(y.it.name, 'zh-Hant'));
-  const waiting = (state: Lane['state']) => items.flatMap((it) => (['bill', 'rent'] as const)
-    .filter((k) => it[k].state === state).map((k) => ({ it, kind: k, lane: it[k] })));
+  // 卡 20261209-1202：與案場列表同一種單行列（案場名稱｜電費｜租金｜下一步）。一個案場一列，
+  // 「我能處理」把排序最前的那件事放在下一步（固定租金建完就可排期，最先做）。
+  const theme = useTheme();
+  const wide = useMediaQuery(theme.breakpoints.up('md'));
+  const mineRows = items
+    .map((it) => ({ it, acts: myActions(it, perms).filter((a) => a.task !== 'pendingMatch').sort((x, y) => rankOf(it, x) - rankOf(it, y)) }))
+    .filter((r) => r.acts.length)
+    .sort((x, y) => rankOf(x.it, x.acts[0]) - rankOf(y.it, y.acts[0]) || x.it.name.localeCompare(y.it.name, 'zh-Hant'));
+  const waiting = (state: Lane['state']) => items.filter((it) => it.bill.state === state || it.rent.state === state).map((it) => ({ it, acts: [] as SiteAction[] }));
   const others = waiting('waitOthers');
   const bills = waiting('waitBill');
   const firstBill = items.filter((it) => it.bill.state === 'waitBill').length;
-  // 抬頭依「案場數」計（同一案場電費有兩件事也只算一個案場）；頁籤上是事項數。
-  const count = (k: 'bill' | 'rent') => new Set(mine.filter((m) => (m.a.lane === 'onboarding' ? 'rent' : m.a.lane) === k).map((m) => m.it.stationId)).size;
-  const sites = (rows: Array<{ it: SiteReadiness }>) => new Set(rows.map((r) => r.it.stationId)).size;
+  const count = (k: 'bill' | 'rent') => mineRows.filter((m) => m.acts.some((a) => (a.lane === 'onboarding' ? 'rent' : a.lane) === k)).length;
+  const sites = (rows: unknown[]) => rows.length;
+  const rows = tab === 'mine' ? mineRows : tab === 'waitOthers' ? others : bills;
 
   const open = (it: SiteReadiness, a: SiteAction) => {
     if (a.task === 'pendingMatch') navigate(billListRoute({ tab: 'pendingMatch' }));
@@ -93,55 +96,28 @@ const OnboardingHomePage: React.FC = () => {
       )}
       <Card>
         <Tabs value={tab} onChange={(_, v) => { setTab(v); setShown(PAGE); }} variant="scrollable" sx={{ px: 1, borderBottom: 1, borderColor: 'divider' }}>
-          <Tab value="mine" label={`我能處理（${mine.length} 件事）`} data-testid="home-tab-mine" />
+          <Tab value="mine" label={`我能處理（${mineRows.length}）`} data-testid="home-tab-mine" />
           <Tab value="waitOthers" label={`等別人（${others.length}）`} data-testid="home-tab-others" />
           <Tab value="waitBill" label={`等單（${bills.length}）`} data-testid="home-tab-bills" />
         </Tabs>
         <CardContent>
-          {tab === 'mine' && (
-            mine.length === 0
-              ? <Typography variant="body2" color="text.secondary" data-testid="home-mine-empty">{perms.canManage ? '目前沒有要你補的事項。' : '你目前沒有可以處理的建檔事項。'}</Typography>
-              : <Box data-testid="home-mine">
-                {mine.slice(0, shown).map(({ it, a }) => {
-                  const lane = a.lane === 'bill' ? it.bill : it.rent;
-                  return (
-                    <Stack key={`${it.stationId}-${a.task}`} direction={{ xs: 'column', sm: 'row' }} gap={1} alignItems={{ sm: 'center' }}
-                      sx={{ py: 1.25, borderTop: 1, borderColor: 'divider' }} data-testid="home-item" data-task={a.task}>
-                      <Box sx={{ minWidth: 0, flex: 1 }}>
-                        <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap">
-                          <LaneChip state={a.lane === 'onboarding' ? 'todo' : lane.state} label={a.lane === 'bill' ? '電費・要補' : a.lane === 'onboarding' ? '建檔中' : '租金・要補'} />
-                          <Typography component="a" href={`#${stationRoute(it.stationId)}`} fontWeight={700} sx={{ color: 'inherit' }}>{it.name}</Typography>
-                          {it.projectCode && <Typography variant="caption" color="text.secondary">{it.projectCode}</Typography>}
-                        </Stack>
-                        <Typography variant="body2" sx={{ mt: 0.25 }}>
-                          {a.lane === 'onboarding' ? it.onboarding?.text : a.lane === 'bill' ? (a.task === 'easyflow' ? it.bill.handoff?.text : it.bill.autoFlow?.text) : lane.text}
-                        </Typography>
-                      </Box>
-                      <Button variant="contained" size="small" onClick={() => open(it, a)} data-testid={`home-action-${a.task}`} sx={{ whiteSpace: 'nowrap', alignSelf: { xs: 'flex-start', sm: 'center' } }}>{a.label}</Button>
-                    </Stack>
-                  );
-                })}
-                {mine.length > shown && <Button onClick={() => setShown((n) => n + PAGE)} data-testid="home-more">再顯示 {Math.min(PAGE, mine.length - shown)} 件</Button>}
-              </Box>
-          )}
-          {tab !== 'mine' && (
-            <Box data-testid={`home-${tab}`}>
-              {(tab === 'waitOthers' ? others : bills).slice(0, shown).map(({ it, kind, lane }) => (
-                <Stack key={`${it.stationId}-${kind}`} direction={{ xs: 'column', sm: 'row' }} gap={1} sx={{ py: 1.25, borderTop: 1, borderColor: 'divider' }} data-testid="home-wait-item">
-                  <Box sx={{ minWidth: 0, flex: 1 }}>
-                    <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap">
-                      <LaneChip state={lane.state} label={`${kind === 'bill' ? '電費' : '租金'}・${lane.label}`} />
-                      <Typography component="a" href={`#${stationRoute(it.stationId)}`} fontWeight={700} sx={{ color: 'inherit' }}>{it.name}</Typography>
-                    </Stack>
-                    <Typography variant="body2" sx={{ mt: 0.25 }}>{lane.text}</Typography>
-                    {lane.flags.filter((f) => f.key === 'payeeUnverified').map((f) => <Typography key={f.key} variant="body2" sx={{ color: jvTokens.primary }}>{f.detail}</Typography>)}
-                  </Box>
-                  <Typography variant="body2" fontWeight={600} sx={{ whiteSpace: 'nowrap' }}>在等：{OWNER_LABEL[lane.next.owner]}</Typography>
-                </Stack>
-              ))}
-              {(tab === 'waitOthers' ? others : bills).length > shown && <Button onClick={() => setShown((n) => n + PAGE)}>再顯示更多</Button>}
+          {tab === 'mine' && mineRows.length === 0 ? (
+            <Typography variant="body2" color="text.secondary" data-testid="home-mine-empty">{perms.canManage ? '目前沒有要你補的事項。' : '你目前沒有可以處理的建檔事項。'}</Typography>
+          ) : wide ? (
+            <Table size="small" sx={{ tableLayout: 'fixed' }} data-testid={`home-${tab}`}>
+              <TableHead><TableRow sx={{ height: 48 }}>
+                <TableCell sx={{ width: '40%' }}>案場名稱</TableCell><TableCell sx={{ width: '15%' }}>電費</TableCell><TableCell sx={{ width: '20%' }}>租金</TableCell><TableCell>下一步</TableCell>
+              </TableRow></TableHead>
+              <TableBody>
+                {rows.slice(0, shown).map(({ it, acts }) => <SiteTableRow key={it.stationId} item={it} actions={acts} onAction={(a) => open(it, a)} />)}
+              </TableBody>
+            </Table>
+          ) : (
+            <Box component="ul" sx={{ m: 0, p: 0 }} data-testid={`home-${tab}`}>
+              {rows.slice(0, shown).map(({ it, acts }) => <SiteMobileRow key={it.stationId} item={it} actions={acts} onAction={(a) => open(it, a)} />)}
             </Box>
           )}
+          {rows.length > shown && <Button onClick={() => setShown((n) => n + PAGE)} data-testid="home-more">再顯示 {Math.min(PAGE, rows.length - shown)} 個案場</Button>}
         </CardContent>
       </Card>
       {task && <SiteTaskPanel base={base} task={task} onClose={() => setTask(null)} onChanged={reload} />}

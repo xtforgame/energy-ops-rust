@@ -51,7 +51,8 @@ export function useRentRuleSource(stationId: number, ruleParam: string | null) {
         const wantId = ruleParam === 'new' ? null : ruleParam ? Number(ruleParam) : (c.ruleId ?? null);
         const found = wantId ? (rules.items ?? []).find((e: any) => e.id === wantId) : null;
         const entry: RuleEntry | null = found ? { id: found.id, version: found.version, rule: found.rule } : null;
-        const payeeEditable = ambiguous || (!defaultPayee && !entry?.rule?.payee);
+        // 受款對象：新規則且合約出租方唯一、無歧義時帶入唯讀；有歧義、帶不出來、或編輯既有規則（資產管理核實後可能要改）時可填。
+        const payeeEditable = ambiguous || !defaultPayee || !!entry;
         if (live) setState({ loading: false, error: null, denied: false, src: { base, item, entry, canManage: rules.canManage === true && r.canManage === true, ctx: { allowedTypes, payeeEditable }, contract, defaultPayee, code } });
       } catch (e: any) {
         if (live) setState({ loading: false, error: e?.response?.status === 403 ? null : '讀不到這個案場的資料，請重新整理。', denied: e?.response?.status === 403, src: null });
@@ -144,7 +145,9 @@ export const FieldControl: React.FC<{ f: FieldDef; a: Answers; ctx: Ctx; onChang
   const missing = isRequiredField(f, a) && isEmpty(v);
   const id = fieldId(f.key);
   const noteId = `${id}-note`;
-  const options: Array<[string, string]> = f.key === 'calculationType' ? ctx.allowedTypes.map((t) => [t, TYPE_LABEL[t] ?? t]) : (f.options ?? []);
+  const options: Array<[string, string]> = f.key === 'calculationType'
+    ? [...ctx.allowedTypes.map((t): [string, string] => [t, TYPE_LABEL[t] ?? t]), ...(v && !ctx.allowedTypes.includes(v) ? [[String(v), `${TYPE_LABEL[v] ?? v}（尚未支援確認）`] as [string, string]] : [])]
+    : (f.options ?? []);
   const select = f.kind === 'select' || f.kind === 'bool';
   return (
     <Box sx={{ gridColumn: f.wide ? '1 / -1' : undefined, minWidth: 0 }} data-testid={`rr-field-${f.key}`} data-missing={missing ? '1' : '0'}>
@@ -216,7 +219,7 @@ export function checkGroup(g: GroupDef, a: Answers, ctx: Ctx): { first: string; 
 export function focusField(key: string) {
   requestAnimationFrame(() => {
     const el = document.getElementById(fieldId(key));
-    el?.scrollIntoView({ block: 'center' });
+    el?.scrollIntoView?.({ block: 'center' });
     (el as HTMLElement | null)?.focus();
   });
 }
@@ -266,6 +269,15 @@ export const ReviewList: React.FC<{ a: Answers; ctx: Ctx; onChangeGroup: (g: Gro
 );
 
 /** 沒有主檔維護權：只說明與返回，不給表單（後端授權不變）。 */
+/** 確認的限制：合約代號沒有可確認的類型，或既有規則是尚未支援的類型（只能存草稿，原類型與來源資料保留）。 */
+export function confirmLimit(src: Source, a: Answers): string | null {
+  if (src.ctx.allowedTypes.length === 0) return `合約代號 ${src.code} 目前沒有可確認的計算方式，只能存草稿。`;
+  if (a.calculationType && !TYPE_LABEL[a.calculationType]) return `此規則類型（${a.calculationType}）尚未支援確認；可以補資料並存草稿，不會轉換為比例租金。`;
+  return null;
+}
+/** 已確認的規則不給「存草稿」：存草稿會把它改回待確認、停止排期。 */
+export const canSaveDraft = (src: Source) => src.entry?.rule?.status !== 'confirmed';
+
 export const NoPermission: React.FC<{ backHref: string }> = ({ backHref }) => (
   <Box sx={{ maxWidth: 720, mx: 'auto', py: 3 }} data-testid="rr-denied">
     <Link href={`#${backHref}`}>← 返回</Link>

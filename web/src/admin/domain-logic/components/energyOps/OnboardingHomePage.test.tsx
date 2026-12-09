@@ -6,7 +6,7 @@ import OnboardingHomePage from './OnboardingHomePage';
 const state = vi.hoisted(() => ({ perms: [] as string[] }));
 vi.mock('@/api/energy', () => ({ energyBase: () => '/api/test', energyHttp: { get: vi.fn() } }));
 vi.mock('@/platform/selection/store', () => ({ useSelection: () => ({ organizationId: 2 }) }));
-vi.mock('react-router-dom', () => ({ useNavigate: () => vi.fn() }));
+vi.mock('react-router-dom', () => ({ useNavigate: () => vi.fn(), useLocation: () => ({ pathname: '/energyOnboardingConsole', search: '' }) }));
 vi.mock('react-admin', async (importOriginal) => ({ ...(await importOriginal<any>()), usePermissions: () => ({ permissions: state.perms }) }));
 vi.mock('./shared', async () => {
   const real = await vi.importActual<any>('./shared');
