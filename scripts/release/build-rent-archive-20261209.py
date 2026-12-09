@@ -11,8 +11,8 @@ shutil.copytree(seed,dest,ignore=shutil.ignore_patterns('reports','checksums.jso
 shutil.copyfile(binary,dest/'energy-ops');shutil.copytree(repo/'web/dist',dest/'web')
 p=dest/'Update-Windows.ps1';s=p.read_text(encoding='utf-8-sig')
 assert "$new='local/energy-ops:20261208-finance-r3'" in s
-s=s.replace("$new='local/energy-ops:20261208-finance-r3'","$new='local/energy-ops:20261209-rent-archive-r1'")
-s=s.replace('20261208-finance-r3))','20261208-finance-r3|20261208-payment-r4|20261209-rent-archive-r1))')
+s=s.replace("$new='local/energy-ops:20261208-finance-r3'","$new='local/energy-ops:20261209-rent-archive-r2'")
+s=s.replace('20261208-finance-r3))','20261208-finance-r3|20261208-payment-r4|20261209-rent-archive-r1|20261209-rent-archive-r2))')
 p.write_text(s,encoding='utf-8-sig')
 # Copy only runtime code; retain customer's account, config, profiles and state.
 names=['Collect-And-Import.ps1','pipeline.mjs','process-lock.mjs','ingest-folder.mjs','form-fields.generated.mjs','platform-archive.mjs','share-archive.mjs','pdf-station-label.generated.mjs','SHARE-ARCHIVE.md']
@@ -29,9 +29,10 @@ p=dest/'Update-All.ps1';s=p.read_text(encoding='utf-8-sig');pos=s.index('$ps=Joi
 s=s[:pos]+"if(!(Test-Path -LiteralPath (Join-Path $IntakeDirectory 'pipeline-config.json'))){throw 'Install unified mail pipeline first. No update started.'}\n$intakeActive=Get-CimInstance Win32_Process -Filter \"Name='node.exe'\" | Where-Object { $_.CommandLine -and $_.CommandLine.IndexOf($IntakeDirectory,[StringComparison]::OrdinalIgnoreCase) -ge 0 -and $_.CommandLine -match '(pipeline|ingest-folder)\\.mjs' }\nif($intakeActive){throw 'Stop the mail/import tool before update; it has not been terminated.'}\n"+s[pos:]
 p.write_text(s,encoding='utf-8-sig')
 shutil.copyfile(repo/'docs/rent-archive-delivery-20261209.md',dest/'START-HERE.md')
+shutil.copyfile(repo/'docs/tianneng-invoice-sop-20261209.md',dest/'TIANNENG-SOP.md')
 shutil.copyfile(repo/'scripts/mail-intake/archive-finance.example.json',dest/'archive-finance.example.json')
 commit=subprocess.check_output(['git','-C',str(repo),'rev-parse','HEAD'],text=True).strip()
-(dest/'version.json').write_text(json.dumps({'release':'20261209-R1-rent-archive','sourceCommit':commit,'image':'local/energy-ops:20261209-rent-archive-r1','baseImage':'local/energy-ops:20261202-r3-csv','customerDeployed':False,'archiveConfigurationChanged':False,'includes':['merged Rick master updates','single-bill rental preview','station-labelled PDF archive','latest integrated intake runtime','EF operator handoff']},ensure_ascii=False,indent=2),encoding='utf-8-sig')
+(dest/'version.json').write_text(json.dumps({'release':'20261209-R2-rent-archive-invoice','sourceCommit':commit,'image':'local/energy-ops:20261209-rent-archive-r2','baseImage':'local/energy-ops:20261202-r3-csv','customerDeployed':False,'archiveConfigurationChanged':False,'includes':['merged Rick master updates','single-bill rental preview','station-labelled PDF archive','latest integrated intake runtime','EF operator handoff','Tianneng invoice SOP defaults and instructions']},ensure_ascii=False,indent=2),encoding='utf-8-sig')
 entries=[{'path':p.relative_to(dest).as_posix(),'sha256':hashlib.sha256(p.read_bytes()).hexdigest()} for p in sorted(dest.rglob('*')) if p.is_file()]
 (dest/'checksums.json').write_text(json.dumps(entries,ensure_ascii=False,indent=2),encoding='utf-8-sig')
 with zipfile.ZipFile(dest.with_suffix('.zip'),'w',zipfile.ZIP_DEFLATED) as z:

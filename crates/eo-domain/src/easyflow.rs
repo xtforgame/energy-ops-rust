@@ -232,6 +232,34 @@ pub fn build_application(bill: &Value, station: &Value, attachments: &Value) -> 
     let reconciliation=if high_voltage {json!({"basis":"signed_bill_charges_including_tax","lineSum":line_sum.normalize().to_string(),
        "roundedLineSum":rounded_sum.normalize().to_string(),"roundingDifference":(rounded_sum-line_sum).normalize().to_string(),
        "taxBreakdownReconciled":tax_reconciled,"message":"依原單計費項目保留正負號加總，按整元核對總額；稅前總額＋營業稅另行驗算，營業稅不重複加入明細。"})}else{Value::Null};
+    // Customer SOP (天能綠電電費單開立發票SOP.docx), reviewed with its screenshots.
+    // Match the actual invoice buyer, never every retailer or the landlord.
+    let buyer=text(&bill["ocrRaw"]["record"]["fields"]["buyerName"]["value"]);
+    let tianneng=retailer && matches!(buyer.as_deref(),Some("天能綠電股份有限公司"|"天能綠電"));
+    let mut invoice_sop=Value::Null;
+    if tianneng {
+        for f in &mut fields {
+            if f["key"]=="counterpartyTaxId" && f["value"].is_null() {
+                f["value"]=json!("83213541");f["status"]=json!("available");f["source"]=json!("天能綠電開票 SOP：收款對象統編；原單已有值優先保留");
+            }
+            if f["key"]=="counterpartyName" && buyer.as_deref()==Some("天能綠電") {f["value"]=json!("天能綠電股份有限公司");}
+        }
+        let company=fields.iter().find(|f|f["key"]=="companyName").and_then(|f|text(&f["value"]));
+        if text(&station["easyflowDefaults"]["summary"]).is_none() {
+            if let (Some(company),Some(site))=(company.as_deref(),text(&station["name"])) {
+                if let Some(f)=fields.iter_mut().find(|f|f["key"]=="summary") {f["value"]=json!(format!("天能綠電向{company}購買綠電({site})"));f["source"]=json!("天能綠電開票 SOP 項目說明：買方＋開票公司＋案場");}
+            }
+        }
+        let month_end=matches!(company.as_deref(),Some("綠青"|"綠青能源"|"綠青能源股份有限公司"|"綠順"|"綠順科技"|"綠順科技股份有限公司"));
+        invoice_sop=json!({"key":"tianneng_invoice","source":"天能綠電電費單開立發票SOP.docx",
+          "receiptDateRule":if month_end{"applicationMonthEnd"}else{"existingValueOrConfirm"},
+          "instructions":["本案只辦理開立發票；不需要付款對象、付款方式或付款申請。",
+            "開立金額取再生能源電費單上的未稅電能費，不取含稅總額。",
+            "申請附件：天能發電端電費單＋台電費用／轉供單清單；新案場另附購售電合約（不是地主租約）。",
+            "兩份單據依同案場、同一期核對後合併，採申請表的開立發票歸檔名。附件清單需另核對，這段說明不代表已合併或備齊。",
+            "開票後記錄申請單、發票開立日期與轉寄日期，保存發票電子檔，再由承辦確認寄給 GN_OD 群組。"],
+          "receiptDateNote":if month_end{"SOP：綠青／綠順預計收款日為申請當月月底；已填日期保留。"}else{"一般案場的預計收款日依申請表或既有設定；SOP 範例日期不是所有月份通用規則。"}});
+    }
     let mut pending = vec![
         json!({"key":"workflowApproval","message":"這是資料準備草稿，不代表審核通過，不可據此自動送出 EasyFlow。"}),
         json!({"key":"ledgerPeriodConvention","message":"紀錄表計費迄日採原單計費日或本次抄表日待確認；兩個日期分別保留。"}),
@@ -248,7 +276,7 @@ pub fn build_application(bill: &Value, station: &Value, attachments: &Value) -> 
     json!({"schemaVersion":"easyflow.application.v1","state":"draft","submissionAllowed":false,
         "billId":bill["id"],"reviewStatus":bill["reviewStatus"],"approvalState":bill["approvalState"],
         "sourceDocType":bill["docType"],"applicationType":kind,"fields":fields,"lineItems":line_items,"paymentLineItems":payment_lines,"lineItemsReconciled":reconciled,"reconciliation":reconciliation,
-        "attachments":attachments,"pending":pending})
+        "attachments":attachments,"pending":pending,"invoiceSop":invoice_sop})
 }
 
 /// 卡 20261126-0214：只補還是空的 `applicationDate`／`expectedReceiptDate`，已有值（手填或草稿存過）的不覆蓋。
@@ -269,6 +297,16 @@ pub fn fill_date_defaults(result: &mut Value, today: chrono::NaiveDate, expected
     }
     let Some(application_date) = application_date else { return };
     if result["applicationType"] != "invoice" { return }
+    if expected_receipt_days.is_none() && result["invoiceSop"]["receiptDateRule"]=="applicationMonthEnd" {
+        use chrono::Datelike;
+        if let Ok(base)=chrono::NaiveDate::parse_from_str(&application_date,"%Y-%m-%d") {
+            let (year,month)=if base.month()==12{(base.year()+1,1)}else{(base.year(),base.month()+1)};
+            if let Some(last)=chrono::NaiveDate::from_ymd_opt(year,month,1).and_then(|d|d.pred_opt()) {
+                if let Some(fields)=result["fields"].as_array_mut(){for f in fields {if f["key"]=="expectedReceiptDate" && f["value"].is_null(){f["value"]=json!(last.format("%Y-%m-%d").to_string());f["status"]=json!("available");f["source"]=json!("天能開票 SOP：綠青／綠順申請當月月底；非電費計費月份月底");}}}
+            }
+        }
+        return;
+    }
     let weekdays = expected_receipt_days.is_none() && result["sourceDocType"]=="renewableSurplus";
     let Some(days) = expected_receipt_days.or(if weekdays {Some(7)}else{None}) else { return };
     let Ok(base) = chrono::NaiveDate::parse_from_str(&application_date, "%Y-%m-%d") else { return };

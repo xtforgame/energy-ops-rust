@@ -282,3 +282,28 @@ fn zero_purchase_uses_customer_workbook_payment_rule_without_inventing_barcode()
  assert_eq!(value(&p,"paymentMethod"),"已確認付款方式");
  assert_eq!(value(&p,"voucherStatus"),"已確認憑證");
 }
+
+#[test]
+fn tianneng_sop_uses_invoice_buyer_pretax_amount_and_does_not_invent_payment() {
+ let bill=json!({"docType":"retailerSale","detailFields":{"purchaseEnergyFee":12000,"electricityFeeTotal":12600},"ocrRaw":{"record":{"fields":{"buyerName":{"value":"天能綠電股份有限公司"}}}}});
+ let station=json!({"name":"林水明","companyName":"辰宇能源"});
+ let mut app=build_application(&bill,&station,&json!([]));
+ assert_eq!(app["applicationType"],"invoice");assert_eq!(value(&app,"amount"),"12000");assert_eq!(value(&app,"counterpartyTaxId"),"83213541");
+ assert_eq!(value(&app,"summary"),"天能綠電向辰宇能源購買綠電(林水明)");assert!(value(&app,"paymentMethod").is_null());
+ eo_domain::easyflow::fill_date_defaults(&mut app,chrono::NaiveDate::from_ymd_opt(2026,12,9).unwrap(),None);
+ assert!(value(&app,"expectedReceiptDate").is_null());
+ let mut other=bill.clone();other["ocrRaw"]["record"]["fields"]["buyerName"]["value"]=json!("其他購電公司");
+ assert!(build_application(&other,&station,&json!([]))["invoiceSop"].is_null());
+ let mut corrected=bill.clone();corrected["ocrRaw"]["record"]["fields"]["buyerTaxId"]["value"]=json!("12345678");
+ assert_eq!(value(&build_application(&corrected,&station,&json!([])),"counterpartyTaxId"),"12345678");
+}
+#[test]
+fn tianneng_month_end_uses_application_month_and_keeps_explicit_dates() {
+ let bill=json!({"docType":"retailerSale","billingPeriodEnd":"2026-09-30","ocrRaw":{"record":{"fields":{"buyerName":{"value":"天能綠電股份有限公司"}}}}});
+ let mut app=build_application(&bill,&json!({"companyName":"綠順科技股份有限公司"}),&json!([]));
+ eo_domain::easyflow::fill_date_defaults(&mut app,chrono::NaiveDate::from_ymd_opt(2028,2,9).unwrap(),None);
+ assert_eq!(value(&app,"expectedReceiptDate"),"2028-02-29");
+ let mut app=build_application(&bill,&json!({"companyName":"綠順科技股份有限公司","easyflowDefaults":{"expectedReceiptDate":"2028-03-15","summary":"既有摘要"}}),&json!([]));
+ eo_domain::easyflow::fill_date_defaults(&mut app,chrono::NaiveDate::from_ymd_opt(2028,2,9).unwrap(),None);
+ assert_eq!(value(&app,"expectedReceiptDate"),"2028-03-15");assert_eq!(value(&app,"summary"),"既有摘要");
+}

@@ -172,3 +172,10 @@ describe('欄位分級：電費 EF 付款預覽', () => {
     await waitFor(()=>expect(energyHttp.post).toHaveBeenLastCalledWith('/api/test/bills/5/easyflow-application',{sourceRevision:'s1',draftRevision:'d1',action:'save',values:{applicant:'JVSS09',summary:''}}));
   });
 });
+it('shows the Tianneng SOP without claiming attachments are already complete',async()=>{
+ vi.mocked(energyHttp.get).mockResolvedValue({data:{applicationType:'invoice',fields:[],pending:[],attachments:[],invoiceSop:{instructions:['只開立發票，不申請付款。','新案場另附購售電合約，附件需另核對。'],receiptDateNote:'一般案場收款日依申請表確認。'}}} as any);
+ render(<EasyFlowApplication base="/api/test" billId={16} autoOpen/>);
+ expect((await screen.findByTestId('tianneng-invoice-sop')).textContent).toContain('新案場另附購售電合約');
+ expect(screen.getByText('尚未取得來源附件')).toBeTruthy();
+ expect(screen.queryByRole('button',{name:'送出 EasyFlow'})).toBeNull();
+});

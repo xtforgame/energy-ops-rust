@@ -1,15 +1,15 @@
-# 租金預覽與案場 PDF 歸檔更新 20261209 R1
+﻿# 租金預覽與案場 PDF 歸檔與天能開票更新 20261209 R2
 
-適用目前已安裝 12/08 R3／付款 R4、EF 交接修正及整合收信工具的環境。這是離線更新包，不是新機安裝包。保留資料庫、附件、登入、工具設定與去重紀錄。包含合併後 Rick 的案場列表、租金規則建檔與表單版面更新。
+適用目前已安裝 12/08 R3／付款 R4、EF 交接修正及整合收信工具的環境。已含 20261209 R1 全部修改，不需先裝 R1；已裝 R1 亦可直接更新 R2。這是離線更新包，不是新機安裝包。保留資料庫、附件、登入、工具設定與去重紀錄。包含合併後 Rick 的案場列表、租金規則建檔與表單版面更新。
 
 ## 更新步驟
 
-1. 解壓縮至桌面 `EnergyOps_Delivery_Update_20261209_R1`，不要覆蓋舊包。保留舊包與 C:\EnergyOps\Package\backups。
+1. 解壓縮至桌面 `EnergyOps_Delivery_Update_20261209_R2`，不要覆蓋舊包。保留舊包與 C:\EnergyOps\Package\backups。
 2. 完成或關閉正在填寫的 EF 表單，停止原收信上傳視窗與 EF 背景作業。若排程正在執行，在工作排程器停止 `EnergyOps-EF-AutoFill`；不要中斷正在核對的表單。
 3. 在 PowerShell 貼上：
 
 ```powershell
-Set-Location "$env:USERPROFILE\Desktop\EnergyOps_Delivery_Update_20261209_R1"
+Set-Location "$env:USERPROFILE\Desktop\EnergyOps_Delivery_Update_20261209_R2"
 Get-ChildItem -LiteralPath . -Filter '*.ps1' -File | Unblock-File
 powershell -NoProfile -ExecutionPolicy Bypass -File .\Update-All.ps1
 ```
@@ -39,3 +39,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\Update-All.ps1
 
 更新不自動審核、儲存或送出 EF。公槽尚未提供，客戶端公槽權限及連線需現場驗證。
 
+
+## 天能開票補充
+
+僅天能買受人的轉供單帶入 SOP 統編與項目說明，金額取未稅電能費；綠青／綠順空白收款日按申請當月月底補入，已有日期及案場設定保留。一般案場不套用範例日期。顯示天能單、台電費用清單與新案場購售電合約的附件要求；說明不代表附件已配齊。此包未新增自動合併附件或開票後自動寄信。
