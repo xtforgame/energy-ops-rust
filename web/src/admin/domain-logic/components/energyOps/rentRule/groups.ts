@@ -8,7 +8,7 @@
  * - 依租金類型即時決定哪些欄位出現、哪些必填；類型切換後重算。
  */
 export type Answers = Record<string, any>;
-export type Kind = 'text' | 'number' | 'date' | 'select' | 'bool';
+export type Kind = 'text' | 'number' | 'date' | 'select' | 'bool' | 'attachments';
 export interface Ctx {
   /** 合約租金代號容許的計算類型；只有一種時不讓選。 */
   allowedTypes: string[];
@@ -17,6 +17,9 @@ export interface Ctx {
   /** 合約租金代號與合約編號（選取元件標示來源用）。 */
   code?: string;
   contractNo?: string | null;
+  /** 租約附件（合約帶入）元件要用的 API 根路徑與案場。 */
+  base?: string;
+  stationId?: number;
 }
 export interface FieldDef {
   key: string; label: string; kind: Kind; unit?: string; hint?: string; wide?: boolean;
@@ -78,6 +81,8 @@ export const GROUPS: GroupDef[] = [
       { key: 'tolerancePercent', label: '年租金比較門檻（%）', kind: 'number', required: true, shown: type('annualReference'), check: num(0, 100, '門檻') },
       { key: 'rounding', label: '進位方式', kind: 'select', required: true, options: [['total', '合計後四捨五入'], ['perReceipt', '逐筆四捨五入後加總']] },
       { key: 'taxPercent', label: '租金稅率（%）', kind: 'number', required: true, check: num(0, 100, '稅率') },
+      // 審查 1：後端 rent_rules.rs 依 taxMode 決定稅額內含或外加；未填時照外加算。內含稅的案場一定要能選。
+      { key: 'taxMode', label: '稅額處理（選填）', kind: 'select', required: false, options: [['added', '外加稅額'], ['included', '內含稅額']], hint: '未填時依外加計算' },
     ],
   },
   {
@@ -93,11 +98,17 @@ export const GROUPS: GroupDef[] = [
       { key: 'validFrom', label: '規則生效日', kind: 'date', required: true, check: date('規則生效日') },
       { key: 'validTo', label: '規則迄日（選填）', kind: 'date', required: false, check: date('規則迄日') },
       { key: 'ruleSource', label: '確認依據', kind: 'text', wide: true, required: true, hint: '例如：租約第 4 條、付款紀錄' },
+      // 審查 1：租約備件與附件（原本在案場頁 modal）。狀態不是「合約尚缺」時要指定附件（後端同一條規則，草稿也擋）。
+      { key: 'leaseStatus', label: '租約備件狀態（選填）', kind: 'select', required: false, options: [['missing', '合約尚缺'], ['excerpt', '已有租金頁摘錄'], ['complete', '完整合約已備']] },
+      { key: 'leaseAttachmentIds', label: '租約附件與合約帶入', kind: 'attachments', wide: true, required: (a) => !!a.leaseStatus && a.leaseStatus !== 'missing' },
     ],
   },
 ];
 
-export const isEmpty = (v: any) => v == null || String(v).trim() === '';
+export const isEmpty = (v: any) => v == null || (Array.isArray(v) ? v.length === 0 : String(v).trim() === '');
+
+/** 租約備件選了摘錄或完整卻沒有附件：後端連草稿都不收（rent_rules.rs:10）。 */
+export const needsEvidence = (a: Answers) => !!a.leaseStatus && a.leaseStatus !== 'missing' && isEmpty(a.leaseAttachmentIds);
 
 export function visibleFields(g: GroupDef, a: Answers, c: Ctx): FieldDef[] {
   return g.fields.filter((f) => !f.shown || f.shown(a, c));
@@ -134,7 +145,9 @@ export function totalMissing(a: Answers, c: Ctx) {
  */
 export function buildPayload(original: Answers | null, a: Answers, c: Ctx, status: 'pending' | 'confirmed'): Answers {
   const body: Answers = { ...(original ?? { leaseEvidence: { status: 'missing', attachmentIds: [] } }) };
+  body.leaseEvidence = { ...(body.leaseEvidence ?? {}), status: a.leaseStatus || 'missing', attachmentIds: Array.isArray(a.leaseAttachmentIds) ? a.leaseAttachmentIds : [] };
   for (const k of activeKeys(a, c)) {
+    if (k === 'leaseStatus' || k === 'leaseAttachmentIds') continue;
     const v = a[k];
     if (k === 'cycleMonths') body[k] = isEmpty(v) ? null : Number(v);
     else if (k === 'transfer') body[k] = v == null || v === '' ? null : v === true || v === 'true';

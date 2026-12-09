@@ -22,6 +22,9 @@ function mockApi(code: string, opts: { canManage?: boolean; rules?: any[]; ctx?:
   (energyHttp.get as any).mockImplementation((url: string) => {
     if (url.endsWith('/station-readiness')) return Promise.resolve({ data: { canManage: opts.canManage ?? true, items: [item(code, opts.ctx)] } });
     if (url.endsWith('/rent-rules')) return Promise.resolve({ data: { canManage: opts.canManage ?? true, items: opts.rules ?? [] } });
+    // 審查 1：租約附件與合約帶入（RentRuleContract）讀本案場合約與合約附件。
+    if (url.endsWith('/contracts')) return Promise.resolve({ data: [{ id: 9, contractNo: 'C-9', stations: [{ id: 247 }], landowners: [{ id: 10, name: '出租方甲' }], validFrom: '2022-01-27', validTo: '2043-01-17', paymentTerms: '次月 15 日前' }] });
+    if (url.endsWith('/contracts/9/attachments')) return Promise.resolve({ data: [{ id: 31, originalFilename: 'lease.pdf' }] });
     return Promise.reject(new Error(url));
   });
   (energyHttp.post as any).mockResolvedValue({ data: {} });
@@ -271,5 +274,46 @@ describe('計算類型選取元件（名稱相近、算法不同、缺比例）'
     await screen.findByText('設定標竿案場的租金');
     expect(screen.queryByTestId('rr-input-calculationType')).toBeNull();
     expect(screen.getByTestId('rr-field-annualRent')).toBeTruthy();
+  });
+});
+
+describe('審查 1：稅額處理與租約備件、附件、合約帶入沒有因移除 modal 而消失', () => {
+  it('新規則：選內含稅；備件選摘錄但沒附件 → 待填加 1、存草稿被擋不送出；勾附件與合約帶入後存草稿帶 taxMode 與 leaseEvidence', async () => {
+    mockApi('R-A');
+    renderAt('/energyStationConsole/247/rent-rule');
+    await screen.findByText('標竿案場／租金規則');
+    fireEvent.click(screen.getByTestId('rr-toggle-all'));
+    await pick('taxMode', '內含稅額');
+    const before = Number(groupCount('basis'));
+    await pick('leaseStatus', '已有租金頁摘錄');
+    expect(Number(groupCount('basis'))).toBe(before + 1);
+    expect(screen.getByTestId('rr-input-leaseAttachmentIds').getAttribute('aria-invalid')).toBe('true');
+    fireEvent.click(screen.getByTestId('rr-save-draft'));
+    expect((await screen.findByTestId('rr-msg')).textContent).toContain('要勾選至少一個附件');
+    expect(energyHttp.post).not.toHaveBeenCalled();
+    fireEvent.mouseDown(screen.getByLabelText('本案場合約'));
+    fireEvent.click(await screen.findByRole('option', { name: 'C-9' }));
+    fireEvent.click(await screen.findByLabelText('lease.pdf'));
+    await waitFor(() => expect(screen.getByTestId('rr-lease-selected').textContent).toContain('#31'));
+    expect(Number(groupCount('basis'))).toBe(before);
+    fireEvent.click(screen.getByText('帶入合約來源、效期及付款條件（僅補空白欄位）'));
+    fireEvent.click(screen.getByTestId('rr-save-draft'));
+    await waitFor(() => expect(energyHttp.post).toHaveBeenCalled());
+    expect((energyHttp.post as any).mock.calls[0][1]).toMatchObject({
+      status: 'pending', taxMode: 'included', leaseEvidence: { status: 'excerpt', attachmentIds: [31] },
+      ruleSource: '合約 C-9', paymentDeadline: '次月 15 日前', validFrom: '2022-01-27',
+    });
+  });
+
+  it('既有規則：原本的內含稅與完整合約附件讀回並原樣送出', async () => {
+    const rule = { id: 8, version: 3, rule: { status: 'pending', calculationType: 'fixed', payee: '出租方甲', taxMode: 'included', leaseEvidence: { status: 'complete', attachmentIds: [5] } } };
+    mockApi('R-A', { rules: [rule], ctx: { ruleId: 8, ruleStatus: 'pending' } });
+    renderAt('/energyStationConsole/247/rent-rule');
+    await screen.findByText('標竿案場／租金規則');
+    fireEvent.click(screen.getByTestId('rr-toggle-all'));
+    expect(screen.getByTestId('rr-lease-selected').textContent).toContain('#5');
+    fireEvent.click(screen.getByTestId('rr-save-draft'));
+    await waitFor(() => expect(energyHttp.post).toHaveBeenCalled());
+    expect((energyHttp.post as any).mock.calls[0][1]).toMatchObject({ id: 8, expectedVersion: 3, taxMode: 'included', leaseEvidence: { status: 'complete', attachmentIds: [5] } });
   });
 });

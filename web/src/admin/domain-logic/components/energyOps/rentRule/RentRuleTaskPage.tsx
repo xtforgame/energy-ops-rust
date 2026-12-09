@@ -1,7 +1,7 @@
 import * as React from 'react';
 import { Alert, Box, Button, Stack, Typography } from '@mui/material';
 import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { GROUPS, totalMissing } from './groups';
+import { GROUPS, needsEvidence, totalMissing } from './groups';
 import { GroupPanel, NoPermission, canSaveDraft, confirmLimit, RentRuleLayout, ReviewList, WARN, checkGroup, focusField, saveRule, useBack, useRentRuleSource, useSessionAnswers } from './RentRuleParts';
 import { RENT_STAGES, rentRuleTaskRoute } from './routes';
 
@@ -55,6 +55,8 @@ const RentRuleTaskPage: React.FC = () => {
   const unsupported = !!limit;
   const draftOk = canSaveDraft(src);
   const save = async (status: 'pending' | 'confirmed') => {
+    // 審查 1：後端連草稿都不收「有備件狀態、沒附件」（rent_rules.rs:10）；先在這裡說明並定位。
+    if (needsEvidence(a)) { if (stage !== RENT_STAGES || review) go(RENT_STAGES); setMsg('租約備件選了「摘錄」或「完整合約」，要勾選至少一個附件；還沒有附件就把狀態改回「合約尚缺」。這次沒有存。'); setTimeout(() => focusField('leaseAttachmentIds'), 300); return; }
     if (status === 'confirmed' && (missing > 0 || unsupported)) return;
     if (status === 'pending' && !draftOk) return;
     setSaving(true); setMsg(null);

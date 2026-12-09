@@ -7,6 +7,7 @@ import { jvTokens } from '../shared';
 import type { SiteReadiness } from '../SiteLanes';
 import { stationRoute } from '../routes';
 import { TypePicker } from './TypePicker';
+import RentRuleContract from '../RentRuleContract';
 import { CODE_LABEL, GROUPS, TYPES_BY_CODE, TYPE_LABEL, buildPayload, invalidIn, isEmpty, isRequiredField, missingIn, visibleFields, type Answers, type Ctx, type FieldDef, type GroupDef } from './groups';
 
 /**
@@ -54,7 +55,7 @@ export function useRentRuleSource(stationId: number, ruleParam: string | null) {
         const entry: RuleEntry | null = found ? { id: found.id, version: found.version, rule: found.rule } : null;
         // 受款對象：新規則且合約出租方唯一、無歧義時帶入唯讀；有歧義、帶不出來、或編輯既有規則（資產管理核實後可能要改）時可填。
         const payeeEditable = ambiguous || !defaultPayee || !!entry;
-        if (live) setState({ loading: false, error: null, denied: false, src: { base, item, entry, canManage: rules.canManage === true && r.canManage === true, ctx: { allowedTypes, payeeEditable, code, contractNo: contract?.contractNo ?? null }, contract, defaultPayee, code } });
+        if (live) setState({ loading: false, error: null, denied: false, src: { base, item, entry, canManage: rules.canManage === true && r.canManage === true, ctx: { allowedTypes, payeeEditable, code, contractNo: contract?.contractNo ?? null, base, stationId }, contract, defaultPayee, code } });
       } catch (e: any) {
         if (live) setState({ loading: false, error: e?.response?.status === 403 ? null : '讀不到這個案場的資料，請重新整理。', denied: e?.response?.status === 403, src: null });
       }
@@ -68,11 +69,13 @@ export function useRentRuleSource(stationId: number, ruleParam: string | null) {
 export function initialAnswers(src: Source): Answers {
   if (src.entry) {
     const r = src.entry.rule;
-    return { ...r, cycleMonths: r.cycleMonths == null ? '' : String(r.cycleMonths), transfer: r.transfer == null ? '' : String(r.transfer) };
+    return { ...r, cycleMonths: r.cycleMonths == null ? '' : String(r.cycleMonths), transfer: r.transfer == null ? '' : String(r.transfer),
+      leaseStatus: r.leaseEvidence?.status ?? 'missing', leaseAttachmentIds: r.leaseEvidence?.attachmentIds ?? [] };
   }
   return {
     payee: src.defaultPayee, calculationType: src.ctx.allowedTypes[0] ?? '', validFrom: src.contract?.validFrom ?? '',
-    percent: '', basis: '', transfer: '', rounding: '', taxPercent: '', cycleMonths: '', cycleAnchor: '', ruleSource: '', paymentDeadline: '', invoiceTiming: '',
+    percent: '', basis: '', transfer: '', rounding: '', taxPercent: '', taxMode: '', cycleMonths: '', cycleAnchor: '', ruleSource: '', paymentDeadline: '', invoiceTiming: '',
+    leaseStatus: 'missing', leaseAttachmentIds: [],
   };
 }
 
@@ -156,7 +159,17 @@ export const FieldControl: React.FC<{ f: FieldDef; a: Answers; ctx: Ctx; onChang
         {f.label}
         {missing && <Box component="span" id={noteId} data-testid="rr-needed" sx={{ fontSize: 12, fontWeight: 700, color: WARN, bgcolor: WARN_BG, px: 0.75, py: 0.125, borderRadius: 0.5 }}>待填</Box>}
       </Box>
-      {f.key === 'calculationType' ? (
+      {f.kind === 'attachments' ? (
+        // 審查 1：原本案場頁 modal 的「合約帶入與租約備件」——選本案場合約、勾附件、上傳；帶入合約來源／效期／付款條件（只補空白）。
+        <Box id={id} tabIndex={-1} data-testid="rr-input-leaseAttachmentIds" aria-labelledby={`${id}-label`} aria-invalid={missing || undefined} aria-describedby={missing ? noteId : undefined}
+          sx={{ border: `${missing ? 2 : 1}px solid ${missing ? WARN : '#8E8A9C'}`, bgcolor: missing ? WARN_BG : '#fff', borderRadius: 1, px: 1.5, py: 1, outline: 'none' }}>
+          <Typography variant="body2" sx={{ mb: 0.5 }} data-testid="rr-lease-selected">已關聯附件：{isEmpty(v) ? '無' : (v as number[]).map((x) => `#${x}`).join('、')}</Typography>
+          {ctx.base && ctx.stationId && (
+            <RentRuleContract base={ctx.base} stationId={ctx.stationId} ids={Array.isArray(v) ? v : []} onIds={(ids) => onChange(f.key, ids)}
+              onUse={(vals) => Object.entries(vals).forEach(([k, x]) => { if (x != null && x !== '' && (k === 'payee' || isEmpty(a[k]))) onChange(k, x); })} />
+          )}
+        </Box>
+      ) : f.key === 'calculationType' ? (
         <TypePicker id={id} labelId={`${id}-label`} noteId={noteId} missing={missing} value={v ?? ''} types={ctx.allowedTypes} code={ctx.code ?? ''} contractNo={ctx.contractNo}
           answers={a} onChange={(x) => onChange(f.key, x)} />
       ) : (
@@ -235,6 +248,7 @@ export function focusField(key: string) {
 const display = (f: FieldDef, v: any, ctx: Ctx) => {
   if (isEmpty(v)) return null;
   if (f.key === 'calculationType') return TYPE_LABEL[v] ?? v;
+  if (f.kind === 'attachments') return (v as number[]).map((x) => `附件 #${x}`).join('、');
   const o = (f.options ?? []).find(([k]) => k === String(v));
   return o ? o[1] : String(v);
 };
