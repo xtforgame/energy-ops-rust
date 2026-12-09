@@ -54,7 +54,7 @@ const NextLink: React.FC<{ item: SiteReadiness; actions: SiteAction[]; onAction:
 export const SiteTableRow: React.FC<{ item: SiteReadiness; actions: SiteAction[]; onAction: (a: SiteAction) => void }> = ({ item, actions, onAction }) => (
   <TableRow hover data-testid="station-row" data-station-id={item.stationId} sx={{ height: 48, '& td': { py: 0, typography: 'body2' } }}>
     <TableCell sx={{ maxWidth: 0 }}><NameLink item={item} /></TableCell>
-    <TableCell><ShortCell s={billShort(item.bill)} testId="lane-bill-short" /></TableCell>
+    <TableCell><ShortCell s={billShort(item.bill, item.context)} testId="lane-bill-short" /></TableCell>
     <TableCell><ShortCell s={rentShort(item.rent, item.context)} testId="lane-rent-short" /></TableCell>
     <TableCell><NextLink item={item} actions={actions} onAction={onAction} /></TableCell>
   </TableRow>
@@ -66,7 +66,7 @@ export const SiteMobileRow: React.FC<{ item: SiteReadiness; actions: SiteAction[
     <NameLink item={item} />
     {/* 第二行：兩個短字在左、下一步靠右；放不下時下一步換到下一行（不縮字、不截斷）。 */}
     <Stack direction="row" alignItems="center" columnGap={1.5} rowGap={0.25} flexWrap="wrap" mt={0.25}>
-      <Typography component="span" variant="body2" sx={{ display: 'inline-flex', gap: 0.5, alignItems: 'center', whiteSpace: 'nowrap', color: 'text.secondary' }}>電費 <ShortCell s={billShort(item.bill)} testId="lane-bill-short" /></Typography>
+      <Typography component="span" variant="body2" sx={{ display: 'inline-flex', gap: 0.5, alignItems: 'center', whiteSpace: 'nowrap', color: 'text.secondary' }}>電費 <ShortCell s={billShort(item.bill, item.context)} testId="lane-bill-short" /></Typography>
       <Typography component="span" variant="body2" sx={{ display: 'inline-flex', gap: 0.5, alignItems: 'center', whiteSpace: 'nowrap', color: 'text.secondary' }}>租金 <ShortCell s={rentShort(item.rent, item.context)} testId="lane-rent-short" /></Typography>
       <Box component="span" sx={{ ml: 'auto' }}><NextLink item={item} actions={actions} onAction={onAction} /></Box>
     </Stack>

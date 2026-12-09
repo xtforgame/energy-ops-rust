@@ -47,13 +47,24 @@ describe('billShort', () => {
     collect: { state: collect, label: '', text: collect === 'waitBill' ? '尚無電號：第一張電費單到件時…' : '電號表 1 筆：可送審。' },
     handoff: missing ? { state: 'todo', label: `缺 ${missing} 項`, text: '案場預設缺：EasyFlow 公司代碼。', missing: [] } : { state: 'ready', label: '資料齊', text: '', missing: [] },
   });
-  it('有電號＝可送審；交接缺項寫在完整說明', () => {
-    const s = billShort(bill('ready', 5));
-    expect(s.text).toBe('可送審');
+  it('有電號＝「已設電號」（中性，不是綠色「可送審」）；交接缺項與配對說明寫在完整說明', () => {
+    const s = billShort(bill('ready', 5), { meterCount: 1 });
+    expect(s.text).toBe('已設電號');
+    expect(s.tone).toBe('muted');
+    expect(s.full).toContain('已設電號 1 筆：收到電費單後依電號配對');
     expect(s.full).toContain('付款交接缺 5 項');
   });
-  it('沒電號＝等帳單', () => expect(billShort(bill('waitBill', 5)).text).toBe('等帳單'));
-  it('交接齊＝可送審，說明不提交接', () => expect(billShort(bill('ready', 0)).full).not.toContain('付款交接'));
+  it('沒電號＝未設電號', () => expect(billShort(bill('waitBill', 5)).text).toBe('未設電號'));
+  it('交接齊時說明不提交接', () => expect(billShort(bill('ready', 0)).full).not.toContain('付款交接'));
+  it('停用＝已停用；判斷不了＝「—」，不預設成功', () => {
+    expect(billShort({ ...bill('ready', 0), state: 'off' }).text).toBe('已停用');
+    const unknown = billShort({ ...lane('todo', 'x'), collect: undefined, handoff: undefined } as any);
+    expect(unknown.text).toBe('—');
+    expect(unknown.tone).not.toBe('ok');
+  });
+  it('任何情況都不再出現「可送審」短字', () => {
+    for (const l of [bill('ready', 0), bill('ready', 5), bill('waitBill', 0)]) expect(billShort(l).text).not.toBe('可送審');
+  });
 });
 
 describe('nextStep：最多一個', () => {

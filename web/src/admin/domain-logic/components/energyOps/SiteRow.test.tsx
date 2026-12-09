@@ -22,7 +22,7 @@ describe('案場列表一列', () => {
     const row = screen.getByTestId('station-row');
     expect(row.querySelectorAll('td')).toHaveLength(4);
     expect(screen.getByTestId('station-name-link').getAttribute('href')).toBe('#/energyStationConsole/247/show');
-    expect(screen.getByTestId('lane-bill-short').textContent).toBe('可送審');
+    expect(screen.getByTestId('lane-bill-short').textContent).toBe('已設電號');
     expect(screen.getByTestId('lane-rent-short').textContent).toBe('缺規則');
     expect(row.textContent).not.toContain('112WJC0033');
     expect(row.querySelectorAll('button')).toHaveLength(1);

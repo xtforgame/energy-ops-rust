@@ -1,8 +1,9 @@
 import * as React from 'react';
-import { Box, Tabs, Tab } from '@mui/material';
+import { Alert, Box, IconButton, Stack, Tab, Tabs, Tooltip } from '@mui/material';
+import RefreshIcon from '@mui/icons-material/Refresh';
 import { useTranslate } from 'react-admin';
 import { useSearchParams } from 'react-router-dom';
-import PendingBillInbox from './PendingBillInbox';
+import PendingBillInbox, { type SectionState } from './PendingBillInbox';
 import WorkbenchPage from './WorkbenchPage';
 import ExecutionsPage from './ExecutionsPage';
 import BillDetailDrawer from './BillDetailDrawer';
@@ -72,21 +73,53 @@ const MyWorkConsolePage: React.FC = () => {
     setSearchParams(next, { replace: true });
   };
 
+  /**
+   * 卡 20261209-1202 第三輪：「等我處理」＝新收單據＋其他待辦兩區組成一頁。
+   * - 重新整理只有一顆，在頁籤列右側，同時刷新兩區（refreshKey）。
+   * - 兩區各自回報狀態；整頁「真的沒事」（兩區都載完、都沒讀取失敗、都是 0 筆）才在最後顯示一個空狀態。
+   *   只有一區有資料時，不出現「目前沒有需要你處理的事」；讀不到的那一區寫「暫時無法讀取」，不當成沒有。
+   */
+  const [refreshKey, setRefreshKey] = React.useState(0);
+  const blank: SectionState = { loaded: false, loading: true, error: false, count: 0 };
+  const [inbox, setInbox] = React.useState<SectionState>(blank);
+  const [work, setWork] = React.useState<SectionState>(blank);
+  const busy = inbox.loading || work.loading;
+  const allEmpty = inbox.loaded && work.loaded && !busy && !inbox.error && !work.error && inbox.count === 0 && work.count === 0;
+
   return (
     <Box>
-      <Box px={2} pt={2}>
+      <Stack direction="row" alignItems="center" justifyContent="space-between" px={2} pt={2}>
         <Tabs value={tab} onChange={(_, v) => setTab(v)} data-testid="mywork-tabs" data-active={tab}>
           {TABS.map((t) => (
             <Tab key={t} value={t} data-testid={`mywork-tab-${t}`} label={translate(`energy.myWork.tab.${t}`)} />
           ))}
         </Tabs>
-      </Box>
+        {tab === 'todo' && (
+          <Tooltip title="重新整理（新收單據與待辦）">
+            <span>
+              <IconButton data-testid="mywork-refresh" aria-label="重新整理" onClick={() => setRefreshKey((n) => n + 1)} disabled={busy}>
+                <RefreshIcon />
+              </IconButton>
+            </span>
+          </Tooltip>
+        )}
+      </Stack>
       {/*
         兩個頁籤各自是**既有的整頁元件** —— 刻意不把它們拆開重組：
         「等我處理」那一格的規格（依角色變形的分區、四層優先序、退回理由印在列上）
         一個字都沒有變，重寫一份只會讓兩邊慢慢長歪。
       */}
-      {tab === 'todo' ? <><PendingBillInbox/><WorkbenchPage embedded /></> : (
+      {tab === 'todo' ? (
+        // 兩區與頁籤同一條左邊界：工作台外層的頁框自帶 16px 內距，單據區與提示用同樣的 px／pt 對齊。
+        <Box data-testid="mywork-todo" data-state={allEmpty ? 'empty' : busy ? 'loading' : 'ready'}>
+          <Box px={2} pt={2}>
+            <PendingBillInbox embedded refreshKey={refreshKey} onState={setInbox} />
+            {work.error && <Alert severity="warning" data-testid="mywork-work-error">其他待辦暫時無法讀取，請稍後重新整理；新收單據不受影響。</Alert>}
+          </Box>
+          <Box sx={{ mt: -2 }}><WorkbenchPage embedded refreshKey={refreshKey} onState={setWork} /></Box>
+          {allEmpty && <Box px={2}><Alert severity="info" data-testid="mywork-empty">目前沒有需要你處理的事。</Alert></Box>}
+        </Box>
+      ) : (
         <Box px={2} pb={2}>
           <ExecutionsPage
             scope="mine"

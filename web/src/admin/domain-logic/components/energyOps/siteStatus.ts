@@ -8,7 +8,9 @@ import { OWNER_LABEL, turnText } from './SiteLanes';
  * 原則：短字只說「現在是什麼狀況」，不說成還沒發生的事。
  * - 固定型規則確認後是「可排期」（週期結束才會產生租金待核對），不寫成「已排期」。
  * - 比例型規則確認後是「等帳單」（要本期電費單才能試算）。
- * - 電費能不能送審看收單（collect）；付款交接缺的欄位寫在完整說明，不擠進短字。
+ * - 電費短字只說「電號設了沒」（第三輪驗收：不預設綠色「可送審」——它不代表已有帳單或已能付款）：
+ *   有電號＝「已設電號」（中性）；沒電號＝「未設電號」；停用＝「已停用」；判斷不了＝「—」。
+ *   收到帳單後依電號配對送審、付款交接缺什麼，都寫在完整說明。
  */
 export type Tone = 'ok' | 'wait' | 'todo' | 'muted';
 export interface ShortStatus { text: string; full: string; tone: Tone }
@@ -37,13 +39,17 @@ export function rentShort(lane: Lane, ctx?: Record<string, any>): ShortStatus {
   }
 }
 
-export function billShort(lane: Lane): ShortStatus {
-  const parts = [lane.collect?.text ?? lane.text];
-  if (lane.handoff && lane.handoff.state !== 'ready') parts.push(`付款交接${lane.handoff.label}：${lane.handoff.text}`);
-  const full = parts.join(' ');
-  if (lane.state === 'off') return { text: '已停用', full, tone: 'muted' };
-  if (lane.collect?.state === 'waitBill' || lane.state === 'waitBill') return { text: '等帳單', full, tone: 'wait' };
-  return { text: '可送審', full, tone: 'ok' };
+export function billShort(lane: Lane, ctx?: Record<string, any>): ShortStatus {
+  const handoff = lane.handoff && lane.handoff.state !== 'ready' ? `付款交接${lane.handoff.label}：${lane.handoff.text}` : '';
+  const n = ctx?.meterCount;
+  if (lane.state === 'off') return { text: '已停用', full: ['案場停用。', handoff].filter(Boolean).join(' '), tone: 'muted' };
+  if (lane.collect?.state === 'waitBill') {
+    return { text: '未設電號', full: ['還沒有電號：第一張電費單到件時，收單人在「待指認」選這個案場，電號就會記上。', handoff].filter(Boolean).join(' '), tone: 'wait' };
+  }
+  if (lane.collect?.state === 'ready') {
+    return { text: '已設電號', full: [`已設電號${typeof n === 'number' ? ` ${n} 筆` : ''}：收到電費單後依電號配對到這個案場，再送審。`, handoff].filter(Boolean).join(' '), tone: 'muted' };
+  }
+  return { text: '—', full: ['電費狀態不明。', handoff].filter(Boolean).join(' '), tone: 'muted' };
 }
 
 /** 列上唯一的「下一步」：目前角色能做的第一個動作；沒有就回 null（列上畫「—」並說明輪到誰）。 */

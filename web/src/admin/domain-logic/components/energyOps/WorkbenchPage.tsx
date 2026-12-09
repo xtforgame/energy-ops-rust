@@ -78,9 +78,13 @@ export interface WorkbenchPageProps {
    * 重新整理那顆留著：它是這一頁真的會用到的動作。
    */
   embedded?: boolean;
+  /** 卡 20261209-1202 第三輪：組合頁頁首的重新整理（同時刷新單據與待辦）—— 值變了就重抓。 */
+  refreshKey?: number;
+  /** 回報載入／讀取失敗／筆數給組合頁，讓「整頁真的沒事」只由組合頁判斷一次。 */
+  onState?: (s: { loaded: boolean; loading: boolean; error: boolean; count: number }) => void;
 }
 
-const WorkbenchPage: React.FC<WorkbenchPageProps> = ({ embedded }) => {
+const WorkbenchPage: React.FC<WorkbenchPageProps> = ({ embedded, refreshKey = 0, onState }) => {
   const notify = useNotify();
   const translate = useTranslate();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -88,6 +92,8 @@ const WorkbenchPage: React.FC<WorkbenchPageProps> = ({ embedded }) => {
 
   const [loading, setLoading] = React.useState(false);
   const [denied, setDenied] = React.useState(false);
+  const [failed, setFailed] = React.useState(false);
+  const [loaded, setLoaded] = React.useState(false);
   const [sections, setSections] = React.useState<Section[]>([]);
   /**
    * 門檻由**後端**回（`PAYOUT_OVERDUE_DAYS`，seed 常數）——
@@ -120,7 +126,7 @@ const WorkbenchPage: React.FC<WorkbenchPageProps> = ({ embedded }) => {
 
   const load = React.useCallback(async () => {
     if (!orgId) { setSections([]); setDenied(false); return; }
-    setLoading(true); setDenied(false);
+    setLoading(true); setDenied(false); setFailed(false);
     try {
       const { data } = await energyHttp.get(`${base}/workbench`);
       setSections(Array.isArray(data?.sections) ? data.sections : []);
@@ -129,11 +135,16 @@ const WorkbenchPage: React.FC<WorkbenchPageProps> = ({ embedded }) => {
       if (data?.payoutOverdueDays) setOverdueDays(Number(data.payoutOverdueDays));
     } catch (e: any) {
       if (e?.response?.status === 403) setDenied(true);
-      else notify(apiErrorCode(e) || e?.message || 'load failed', { type: 'error' });
-    } finally { setLoading(false); }
+      else { setFailed(true); notify(apiErrorCode(e) || e?.message || 'load failed', { type: 'error' }); }
+    } finally { setLoading(false); setLoaded(true); }
   }, [orgId, base, notify]);
 
   React.useEffect(() => { load(); }, [load]);
+  // 組合頁頁首按了重新整理（第一次載入由上一個 effect 負責）。
+  const firstRefresh = React.useRef(true);
+  React.useEffect(() => { if (firstRefresh.current) { firstRefresh.current = false; return; } load(); }, [refreshKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  const rowCount = sections.reduce((n, s) => n + s.rows.length, 0);
+  React.useEffect(() => { onState?.({ loaded, loading, error: failed || denied, count: rowCount }); }, [loaded, loading, failed, denied, rowCount]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /**
    * 把**更新後的那一列**就地換掉（`LIFECYCLE.md §8.3`）。
@@ -245,7 +256,9 @@ const WorkbenchPage: React.FC<WorkbenchPageProps> = ({ embedded }) => {
               />
             )}
           </Stack>
-          <Table size="small">
+          {/* 手機：欄名與關卡名不再被擠成一字一行；不換行、整張表可橫向捲動（欄位與資料不變）。 */}
+          <Box sx={{ overflowX: 'auto' }}>
+          <Table size="small" sx={{ '& th, & td': { whiteSpace: { xs: 'nowrap', md: 'normal' } } }}>
             <TableHead>
               <TableRow>
                 <TableCell>{translate('energy.bills.station')}</TableCell>
@@ -404,6 +417,7 @@ const WorkbenchPage: React.FC<WorkbenchPageProps> = ({ embedded }) => {
               }) : <EmptyRow colSpan={6} loading={loading} />}
             </TableBody>
           </Table>
+          </Box>
         </CardContent>
       </Card>
     );
@@ -411,10 +425,9 @@ const WorkbenchPage: React.FC<WorkbenchPageProps> = ({ embedded }) => {
 
   return (
     <EnergyPageFrame orgId={orgId} denied={denied} loading={loading}>
-      <Stack direction="row" alignItems="center" justifyContent="space-between" mb={2}>
-        {embedded
-          ? <span />
-          : <Typography variant="h6">{translate('energy.workbench.title')}</Typography>}
+      {/* 內嵌在「我的工作」時：標題與重新整理都在組合頁頁首（頁籤列右側），這裡不再獨占一列。 */}
+      {!embedded && <Stack direction="row" alignItems="center" justifyContent="space-between" mb={2}>
+        <Typography variant="h6">{translate('energy.workbench.title')}</Typography>
         <Tooltip title={translate('ra.action.refresh')}>
           {/* 解說影片要指著它按：處理完的列會留在原位標「已處理」，
               按了這顆才會移走、也才會把**新輪到我的那一關**抓進來。 */}
@@ -422,10 +435,11 @@ const WorkbenchPage: React.FC<WorkbenchPageProps> = ({ embedded }) => {
             <RefreshIcon />
           </IconButton>
         </Tooltip>
-      </Stack>
+      </Stack>}
 
       {sections.map(renderSection)}
-      {!sections.length && !loading && (
+      {/* 內嵌時整頁空狀態由組合頁決定（另一區可能有資料）；讀取失敗也不能說成「沒有」。 */}
+      {!embedded && !sections.length && !loading && !failed && (
         <Alert severity="info">{translate('energy.workbench.nothing')}</Alert>
       )}
 
