@@ -76,3 +76,5 @@ pub mod upload_filename;
 pub mod workflow_defs;
 pub mod rent_worksheet;
 pub mod site_readiness;
+
+pub mod invoice_pairing;

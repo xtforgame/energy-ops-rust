@@ -5,7 +5,7 @@ if(!(Test-Path -LiteralPath (Join-Path $target 'Start-EF.ps1'))){throw '找不�
 if($target -eq $PSScriptRoot){throw '請指定原工具資料夾，不可指定更新包自身。'}
 $backup=Join-Path $target ('backup-before-auto-tasks-'+(Get-Date -Format 'yyyyMMdd-HHmmss'))
 New-Item -ItemType Directory -Path $backup|Out-Null
-$names=@('operator-handoff.mjs','worker-lock.mjs','Install-EF-Autostart.ps1','Run-EF-Background.ps1','task-worker.mjs','session.mjs','unified-demo.mjs','csv-fields.mjs','form-completion.mjs','ef-live-completion.mjs','rental-csv.generated.mjs','rent-calculation-document.mjs','Start-Worker.ps1','Start-Worker.cmd','Recover-Worker.ps1','Start-EF.ps1','Start-EF.cmd')
+$names=@('invoice-merge.generated.mjs','operator-handoff.mjs','worker-lock.mjs','Install-EF-Autostart.ps1','Run-EF-Background.ps1','task-worker.mjs','session.mjs','unified-demo.mjs','csv-fields.mjs','form-completion.mjs','ef-live-completion.mjs','rental-csv.generated.mjs','rent-calculation-document.mjs','Start-Worker.ps1','Start-Worker.cmd','Recover-Worker.ps1','Start-EF.ps1','Start-EF.cmd')
 foreach($name in $names){if(!(Test-Path -LiteralPath (Join-Path $PSScriptRoot $name))){throw "Missing update file: $name"}}
 foreach($name in $names){
  $dest=Join-Path $target $name

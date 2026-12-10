@@ -194,6 +194,22 @@ pub(crate) async fn application_snapshot(tx: &mut Tx<'_>,ctx:&Ctx,bill_id:i64)->
     let expected_receipt_days = station.as_ref().and_then(|s| s["easyflowDefaults"]["expectedReceiptDays"].as_i64());
     let mut result = eo_domain::easyflow::build_application(&view,&station.unwrap_or(Value::Null),&json!(source));
     result["organizationId"] = json!(org);
+    if result["invoiceSop"]["key"]=="tianneng_invoice" {
+        // Include parent OCR from mixed packets, plus standalone fee-list attachments in this organization.
+        let candidates:Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_object('id',a.id,'hash',a.hash,'hashAlgorithm',a.hash_algo,'mimeType',a.mime_type,'originalFilename',a.original_filename,'pages',r.pages) FROM tbl_energy_attachment a JOIN LATERAL (SELECT i.data->'ocrRaw'->'record'->'sourcePages' AS pages FROM tbl_energy_ingest_item i WHERE i.attachment_id=a.id AND i.organization_id=a.organization_id AND i.deleted_at IS NULL AND jsonb_typeof(i.data->'ocrRaw'->'record'->'sourcePages')='array' ORDER BY jsonb_array_length(i.data->'ocrRaw'->'record'->'sourcePages') DESC,i.id LIMIT 1) r ON true WHERE a.organization_id=$1 AND a.deleted_at IS NULL AND a.status='active' AND a.mime_type='application/pdf' ORDER BY a.id")
+          .bind(org).fetch_all(&mut **tx).await?;
+        let field=|key:&str|result["fields"].as_array().and_then(|fs|fs.iter().find(|f|f["key"]==key)).and_then(|f|f["value"].as_str()).unwrap_or("").to_string();
+        let meter=bill.customer_number_raw.as_deref().unwrap_or("").chars().filter(char::is_ascii_digit).collect::<String>();
+        let start=field("billingPeriodStart");let month=start.get(..7).unwrap_or("");
+        let mut pairing=eo_domain::invoice_pairing::pair(&meter,month,bill.source_attachment_id.unwrap_or(0),&candidates);
+        pairing["filename"]=json!(format!("{}_{}_天能開立發票附件.pdf",month,field("siteName")));
+        if pairing["state"]=="matched" {
+            let ids:std::collections::BTreeSet<i64>=pairing["parts"].as_array().unwrap().iter().filter_map(|p|p["attachmentId"].as_i64()).collect();
+            result["attachments"]=json!(candidates.iter().filter(|a|ids.contains(&a["id"].as_i64().unwrap_or(0))).map(|a|{let mut a=a.clone();a.as_object_mut().unwrap().remove("pages");a["downloadPath"]=json!(format!("/api/v1/orgs/{org}/energy/attachments/{}/download",a["id"]));a}).collect::<Vec<_>>());
+        }
+        result["invoiceAttachmentPairing"]=pairing;
+    }
+
 
 
     use sha2::{Digest, Sha256};
@@ -427,7 +443,7 @@ pub async fn list_batches(core: Core, user: CurrentUser, meta: RequestMeta, org:
     let limit = q_num(&q, "limit")?;
     let mut tx = core.pool.begin().await?;
     let items = if q["pendingOnly"].as_str()==Some("true") {
-        sqlx::query_scalar::<_,Value>("SELECT jsonb_build_object('id',b.id,'pendingCount',count(i.id)) FROM tbl_energy_ingest_batch b JOIN tbl_energy_ingest_item i ON i.batch_id=b.id WHERE b.organization_id=$1 AND b.deleted_at IS NULL AND i.deleted_at IS NULL AND i.execution_id IS NULL AND i.status NOT IN ('submitted','discarded') AND i.data->'splitDocument' IS DISTINCT FROM 'true'::jsonb GROUP BY b.id,b.submitted_at ORDER BY b.submitted_at DESC,b.id DESC").bind(ctx.org_id()).fetch_all(&mut *tx).await?
+        sqlx::query_scalar::<_,Value>("SELECT jsonb_build_object('id',b.id,'pendingCount',count(i.id)) FROM tbl_energy_ingest_batch b JOIN tbl_energy_ingest_item i ON i.batch_id=b.id WHERE b.organization_id=$1 AND b.deleted_at IS NULL AND i.deleted_at IS NULL AND i.execution_id IS NULL AND i.status NOT IN ('submitted','discarded','supporting') AND i.data->'splitDocument' IS DISTINCT FROM 'true'::jsonb GROUP BY b.id,b.submitted_at ORDER BY b.submitted_at DESC,b.id DESC").bind(ctx.org_id()).fetch_all(&mut *tx).await?
     } else {service::list_batches(&mut tx, &ctx.access, limit).await?};
     Ok(HttpResponse::Ok().json(json!({ "items": items })))
 }

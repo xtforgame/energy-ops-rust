@@ -231,8 +231,8 @@ const IngestBatchDetailPage: React.FC = () => {
 
   const items = batch?.items ?? [];
   /** 校對區＝還沒有結論的。已送審／已捨棄的下沉成一行摘要。 */
-  const open = items.filter((i) => !i.splitDocument && !['submitted', 'discarded'].includes(i.status));
-  const closed = items.filter((i) => ['submitted', 'discarded'].includes(i.status));
+  const open = items.filter((i) => !i.splitDocument && !['submitted', 'discarded', 'supporting'].includes(i.status));
+  const closed = items.filter((i) => ['submitted', 'discarded', 'supporting'].includes(i.status));
   const ready = open.filter((i) => ['extracted', 'classified'].includes(i.status) && !i.rentalWorksheet && !i.splitDocument && !i.duplicateOfItemId);
   const blockedCount = open.length - ready.length;
 
@@ -932,6 +932,7 @@ const IngestBatchDetailPage: React.FC = () => {
                       )}
                     </>
                   )}
+                  {i.status === 'supporting' && <Typography variant="body2" color="success.main">已保留開票佐證附件，不另送審；配對結果請看天能開票預覽</Typography>}
                   {i.status === 'discarded' && (
                     <Typography variant="caption" color="text.secondary">
                       {translate('energy.itemStatus.discarded')}

@@ -23,3 +23,5 @@ it('reads the real paged API shape; a removed legacy bill does not hide a new bi
  expect(screen.getByText('原單已移除，請查看收件紀錄。')).toBeTruthy();
  await waitFor(()=>expect(energyHttp.get).toHaveBeenCalledTimes(4));
 });
+
+it("does not ask finance to submit supporting fee lists",()=>{expect(pendingItems([{id:1,items:[{id:5,status:"supporting"}]}])).toEqual([]);});

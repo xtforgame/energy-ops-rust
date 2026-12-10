@@ -179,3 +179,9 @@ it('shows the Tianneng SOP without claiming attachments are already complete',as
  expect(screen.getByText('尚未取得來源附件')).toBeTruthy();
  expect(screen.queryByRole('button',{name:'送出 EasyFlow'})).toBeNull();
 });
+
+it('shows unique invoice attachment pages and merged download without a submit button',async()=>{
+ vi.mocked(energyHttp.get).mockResolvedValue({data:{applicationType:'invoice',fields:[],pending:[],attachments:[{id:14,originalFilename:'packet.pdf'}],invoiceAttachmentPairing:{state:'matched',message:'已依發電電號與計費月份配對',filename:'merged.pdf',parts:[{attachmentId:14,pages:[4],role:'tiannengBill'},{attachmentId:14,pages:[5,6,7,8,9],role:'taipowerFeeList'}],candidates:[]}}} as any);
+ render(<EasyFlowApplication base="/api/test" billId={16} autoOpen/>);
+ expect(await screen.findByTestId('invoice-attachment-pairing')).toHaveTextContent('第 5、6、7、8、9 頁');expect(screen.getByRole('button',{name:'下載合併開票附件'})).toBeTruthy();expect(screen.queryByRole('button',{name:'送出 EasyFlow'})).toBeNull();
+});

@@ -8,7 +8,7 @@ import BillDetailDrawer from './BillDetailDrawer';
 /** 組合頁（我的工作／等我處理）要知道的狀態：載入中、讀取失敗、筆數。三者分開，不能把「讀不到」當成「沒有」。 */
 export interface SectionState { loaded: boolean; loading: boolean; error: boolean; count: number }
 
-export const pendingItems=(batches:any[])=>batches.flatMap(b=>(b.items??[]).filter((i:any)=>!i.executionId&&!i.splitDocument&&!['submitted','discarded','duplicate','split'].includes(i.status)).map((i:any)=>({...i,batchId:b.id})));
+export const pendingItems=(batches:any[])=>batches.flatMap(b=>(b.items??[]).filter((i:any)=>!i.executionId&&!i.splitDocument&&!['submitted','discarded','duplicate','split','supporting'].includes(i.status)).map((i:any)=>({...i,batchId:b.id})));
 
 /**
  * 新收到、尚未核對的單據。

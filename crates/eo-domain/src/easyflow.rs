@@ -30,6 +30,7 @@ pub fn missing_handoff_fields(application: &Value) -> Vec<String> {
         if value.is_none() || (["applicationDate","expectedReceiptDate"].contains(&key) && value.is_some_and(|v|chrono::NaiveDate::parse_from_str(v,"%Y-%m-%d").is_err())) {missing.push(key.to_string());}
     }
     if application["attachments"].as_array().is_none_or(|a|a.is_empty()){missing.push("sourceAttachment".into());}
+    if application["invoiceSop"]["key"]=="tianneng_invoice" && application["invoiceAttachmentPairing"]["state"]!="matched" {missing.push("tiannengAttachmentPair".into());}
     missing
 }
 use std::str::FromStr;

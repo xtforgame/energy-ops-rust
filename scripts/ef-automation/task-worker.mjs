@@ -1,4 +1,6 @@
 import fs from 'node:fs/promises';
+import {mergeInvoicePdf} from './invoice-merge.generated.mjs';
+import {createHash} from 'node:crypto';
 import {acquireWorkerLock} from './worker-lock.mjs';
 import {installDialogPolicy,handoffToOperator} from './operator-handoff.mjs';
 import path from 'node:path';
@@ -26,6 +28,7 @@ export function taskFields(p){
   return readFields(rentalCsv(p.rental));
  }
  if(p.kind!=='bill'||p.approvalState!=='approved'||p.applicationReview?.state!=='confirmed_for_handoff'||p.applicationReview?.stale)throw Error('bill_not_approved');
+ if(p.invoiceSop?.key==='tianneng_invoice'&&p.invoiceAttachmentPairing?.state!=='matched')throw Error('invoice_attachment_pair_not_ready');
  const f=Object.fromEntries(p.fields.map(x=>[x.key,x.value==null?'':String(x.value)]));
  f.applicationType=p.applicationType;
  f.paymentLineItems=JSON.stringify(p.paymentLineItems||[]);
@@ -85,7 +88,16 @@ export async function fillApprovedTask({chromium,context,opened,fields,task,api,
        result.pending=result.pending.filter(s=>!s.startsWith('明細僅填入'));
       }
       const refs=task.payload.attachments||[];
-      const files=await downloadAttachments(api,refs,path.join(attemptDir,'attachments'));
+      let files=await downloadAttachments(api,refs,path.join(attemptDir,'attachments'));
+      if(task.payload.invoiceSop?.key==='tianneng_invoice'){
+       const plan=task.payload.invoiceAttachmentPairing;
+       const bytes=await mergeInvoicePdf(plan,async id=>{const f=files.find(f=>f.id===id);if(!f)throw Error('paired_attachment_missing');return fs.readFile(f.path);});
+       const name=(plan.filename||'天能開立發票附件.pdf').replace(/[<>:\"/\\|?*\x00-\x1f]/g,'_');
+       const file=path.join(attemptDir,name);await fs.writeFile(file,bytes);
+       const hash=createHash('sha256').update(bytes).digest('hex');
+       result.completion.invoiceAttachment={name,hash,parts:plan.parts};
+       files=[{path:file,name,hash,size:bytes.length}];
+      }
       if(!files.length)throw Error('source_attachments_missing');
       if(task.payload.kind==='rent'){
        await recheck();

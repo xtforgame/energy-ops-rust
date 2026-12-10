@@ -63,7 +63,7 @@ pub const ITEM_COLS: &str = "id, original_filename, doc_type, workflow_key, clas
     organization_id, batch_id, attachment_id, bill_id, execution_id, installment_id";
 
 /// 已經有結論的兩個 item 狀態。「還沒送出去」用補集定義：新狀態會被算成待辦（錯得看得見）。
-pub const CLOSED_ITEM_STATUSES: [&str; 2] = ["submitted", "discarded"];
+pub const CLOSED_ITEM_STATUSES: [&str; 3] = ["submitted", "discarded", "supporting"];
 
 fn is_closed(status: &str) -> bool {
     CLOSED_ITEM_STATUSES.contains(&status)
@@ -129,7 +129,7 @@ pub async fn recompute_batch_status(tx: &mut Tx<'_>, batch_id: i64) -> ApiResult
     let n = statuses.len();
     let count = |st: &[&str]| statuses.iter().filter(|s| st.contains(&s.as_str())).count();
     let submitted = count(&["submitted"]);
-    let discarded = count(&["discarded"]);
+    let discarded = count(&["discarded", "supporting"]);
     let failed = count(&["failed"]);
     let uploaded = count(&["uploaded"]);
     let recognizing = count(&["recognizing"]);
@@ -271,6 +271,13 @@ async fn find_installment(tx: &mut Tx<'_>, org_id: i64, ex: &ExtractedDepositReq
 
 /// 分類 → 抽取 → 寫回某一筆 item（新建或既有）。抽取失敗時那一份標 `failed`，不讓整批倒。
 async fn classify_into_item(tx: &mut Tx<'_>, ctx: &Ctx, item: &ItemRow, ocr_raw: &Value) -> ApiResult<ItemRow> {
+    if item.bill_id.is_none() && eo_domain::invoice_pairing::is_supporting_fee_list(ocr_raw) {
+        let data=merge(&item.data,json!({"ocrRaw":ocr_raw,"invoiceSupportingDocument":true,"classifyReason":"台電轉供費用清單，保留為開票佐證附件；自動供同電號、同期天能開票配對，不另建付款單或租金收入。"}));
+        let row=sqlx::query_as(&format!("UPDATE tbl_energy_ingest_item SET status='supporting',doc_type='unclassified',workflow_key=NULL,error_message=NULL,data=$2 WHERE id=$1 RETURNING {ITEM_COLS}"))
+          .bind(item.id).bind(data).fetch_one(&mut **tx).await?;
+        recompute_batch_status(tx,item.batch_id).await?;
+        return Ok(row);
+    }
     if let Some(row) = try_rent_worksheet(tx, ctx, item, ocr_raw).await? { return Ok(row); }
     let mapped = eo_domain::retailer_bills::recognize_greenet_source(ocr_raw);
     let ocr_raw = mapped.as_ref().unwrap_or(ocr_raw);
@@ -818,6 +825,7 @@ pub async fn submit_item(tx: &mut Tx<'_>, ctx: &Ctx, item_id: i64, business_date
         "unmatched" => return Err(err(409, "item_needs_source_match")),
         "submitted" => return Err(err(409, "item_already_submitted")),
         "discarded" => return Err(err(409, "item_discarded")),
+        "supporting" => return Err(err(409, "supporting_document_not_a_bill")),
         _ => {}
     }
     let item_doc_type = item.doc_type.clone().unwrap_or_default();
@@ -973,6 +981,7 @@ fn counts_of(items: &[&ItemRow]) -> Value {
         "unclassified": by("unclassified"),
         "unmatched": by("unmatched"),
         "discarded": by("discarded"),
+        "supporting": by("supporting"),
         "failed": by("failed"),
     })
 }
