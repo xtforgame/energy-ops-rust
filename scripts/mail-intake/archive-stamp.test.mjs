@@ -33,3 +33,15 @@ test('notice month never falls back to billing dates; configured routing wins',(
  assert.equal(classifyArchive([{bill,application}],{...config,root:'Z:\\案場電費單據'} )[0],'台電電費單');
  assert.equal(classifyArchive([{bill,application}],{...config,companyAliases:{},taipowerFolderLabel:''}).at(-1),'2026年11月_京承能源股份有限公司');
 });
+
+test('empty-open-password encrypted PDF is labeled; password-required PDF keeps original on failure',async t=>{
+ const {PDFDocument:EncryptedPDF}=await import('@cantoo/pdf-lib');
+ const dir=await fs.mkdtemp(path.join(os.tmpdir(),'encrypted-stamp-'));t.after(()=>fs.rm(dir,{recursive:true,force:true}));
+ for(const password of ['', 'required-secret']){
+  const pdf=await EncryptedPDF.create();pdf.addPage([400,600]).drawText('ENCRYPTED INVERTER 5035',{x:30,y:300});pdf.encrypt({ownerPassword:'owner-secret',userPassword:password});const bytes=Buffer.from(await pdf.save());const source=path.join(dir,password?'locked.pdf':'open.pdf');await fs.writeFile(source,bytes);
+  const job={source,hash:hash(bytes),originalFilename:path.basename(source),documents:[{bill,application}]};const cfg={...config,root:dir};
+  if(!password){const result=await archiveFile(job,cfg);assert.equal(result.status,'archived');assert.deepEqual(await fs.readFile(result.originalDestination),bytes);assert.equal((await PDFDocument.load(await fs.readFile(result.destination))).getPageCount(),1);assert.equal((await archiveFile(job,cfg)).status,'duplicate');}
+  else {await assert.rejects(archiveFile(job,cfg));const original=path.join(dir,...classifyArchive(job.documents,cfg),'原始檔',path.basename(source));assert.deepEqual(await fs.readFile(original),bytes);}
+  assert.deepEqual(await fs.readFile(source),bytes);
+ }
+});

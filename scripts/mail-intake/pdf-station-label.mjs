@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {PDFDocument,rgb,degrees} from 'pdf-lib';
+import {PDFDocument as EncryptedPDFDocument} from '@cantoo/pdf-lib';
 import fontkit from '@pdf-lib/fontkit';
 
 // New derivative only: source bytes never change. Added margin avoids covering the bill.
@@ -10,7 +11,13 @@ export async function labelStationPdf(bytes,station,{fontPath}={}){
  const candidates=fontPath?[fontPath]:['kaiu.ttf'].map(n=>path.join(process.env.SystemRoot||'C:/Windows','Fonts',n));
  let fontBytes;for(const p of candidates){try{fontBytes=await fs.readFile(p);break;}catch(e){if(e.code!=='ENOENT')throw e;}}
  if(!fontBytes)throw Error('chinese_font_missing');
- const src=await PDFDocument.load(bytes);if(!src.getPageCount())throw Error('empty_pdf');
+ let src;try{src=await PDFDocument.load(bytes);}catch(e){
+  if(!/encrypted/i.test(e.message))throw e;
+  // Authenticate only with an empty open password; never ignore encrypted streams.
+  const decrypted=await EncryptedPDFDocument.load(bytes,{password:''});
+  const normalized=await decrypted.save();
+  src=await PDFDocument.load(normalized);
+ }if(!src.getPageCount())throw Error('empty_pdf');
  const out=await PDFDocument.create();out.registerFontkit(fontkit);out.setCreationDate(new Date(0));out.setModificationDate(new Date(0));
  const font=await out.embedFont(fontBytes,{subset:true});
  const title=`案場：${station}`;const chars=new Set(font.getCharacterSet());
