@@ -2,13 +2,13 @@ import test from 'node:test';import assert from 'node:assert/strict';import fs f
 import {PDFDocument,degrees} from 'pdf-lib';
 import {archiveFile,classifyArchive} from './share-archive.mjs';
 const hash=b=>createHash('sha256').update(b).digest('hex');
-const bill={stationId:2,station:{name:'三鎮埤'},docType:'renewableSurplus',reviewStatus:'reviewed',billingPeriodEnd:'2026-11-30'};
+const bill={stationId:2,station:{name:'三鎮埤'},docType:'renewableSurplus',reviewStatus:'reviewed',billingPeriodEnd:'2026-10-30',noticeYearMonth:'115年11月'};
 const application={fields:[{key:'companyName',value:'京承能源股份有限公司'}]};
-const config={layout:'finance',dateField:'billingPeriodEnd',yearFormat:'gregorian',taipowerFolderLabel:'Lynn(京承辰宇)',companyAliases:{'京承能源股份有限公司':'京承'},stampStation:true};
+const config={layout:'finance',dateField:'noticeYearMonth',yearFormat:'gregorian',taipowerFolderLabel:'Lynn(京承辰宇)',companyAliases:{'京承能源股份有限公司':'京承'},stampStation:true};
 test('finance paths exactly follow supplied layout; missing labels do not guess',()=>{
  assert.deepEqual(classifyArchive([{bill,application}],config),['案場電費單據','台電電費單','2026年電費單','2026年11月_Lynn(京承辰宇)']);
- assert.deepEqual(classifyArchive([{bill:{...bill,docType:'retailerSale',billingPeriodEnd:'2026-10-31'},application}],config),['案場電費單據','轉供電費單','京承','三鎮埤','2026年10月']);
- assert.throws(()=>classifyArchive([{bill,application}],{...config,taipowerFolderLabel:''}),/missing/);
+ assert.deepEqual(classifyArchive([{bill:{...bill,docType:'retailerSale',noticeYearMonth:'2026年10月'},application}],config),['案場電費單據','轉供電費單','京承','三鎮埤','2026年10月']);
+ assert.equal(classifyArchive([{bill,application}],{...config,taipowerFolderLabel:''}).at(-1),'2026年11月_京承');
 });
 test('stamped archive retains original bytes, rotation and pages; repeats and crash recovery deduplicate',async t=>{
  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'stamp-test-'));t.after(()=>fs.rm(dir,{recursive:true,force:true}));
@@ -23,4 +23,13 @@ test('stamped archive retains original bytes, rotation and pages; repeats and cr
  await fs.unlink(out.destination);assert.equal((await archiveFile(job,c)).status,'archived');
  const empty=await PDFDocument.create();empty.addPage();await fs.writeFile(out.destination,await empty.save());
  await assert.rejects(archiveFile(job,c),/annotated_copy_changed/);
+});
+
+test('notice month never falls back to billing dates; configured routing wins',()=>{
+ assert.throws(()=>classifyArchive([{bill:{...bill,noticeYearMonth:null},application}],config),/notice_month/);
+ assert.throws(()=>classifyArchive([{bill:{...bill,noticeYearMonth:'115年13月'},application}],config),/notice_month/);
+ assert.equal(classifyArchive([{bill:{...bill,noticeYearMonth:'115 年 12 月'},application}],{...config,taipowerFolderLabel:''}).at(-1),'2026年12月_京承');
+ assert.equal(classifyArchive([{bill,application}],{...config,taipowerFolderLabels:{'京承能源股份有限公司':'指定分類'}}).at(-1),'2026年11月_指定分類');
+ assert.equal(classifyArchive([{bill,application}],{...config,root:'Z:\\案場電費單據'} )[0],'台電電費單');
+ assert.equal(classifyArchive([{bill,application}],{...config,companyAliases:{},taipowerFolderLabel:''}).at(-1),'2026年11月_京承能源股份有限公司');
 });

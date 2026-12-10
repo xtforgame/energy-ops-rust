@@ -10,7 +10,9 @@ async fn context(core:&web::Data<CoreRef>,u:&CurrentUser,org:i64,m:&RequestMeta,
  Ok(Ctx::new(core,core.rbac.authorize_org(u,org,gate).await?,m))
 }
 async fn config(core:&CoreRef,org:i64)->ApiResult<Value>{
- Ok(sqlx::query_scalar::<_,Value>("SELECT config || jsonb_build_object('version',version) FROM tbl_energy_archive_config WHERE organization_id=$1").bind(org).fetch_optional(&core.pool).await?.unwrap_or(json!({"enabled":false,"root":"","dateField":"billingPeriodEnd","yearFormat":"gregorian","version":0})))
+ let mut value=sqlx::query_scalar::<_,Value>("SELECT config || jsonb_build_object('version',version) FROM tbl_energy_archive_config WHERE organization_id=$1").bind(org).fetch_optional(&core.pool).await?.unwrap_or(json!({"enabled":false,"root":"","dateField":"noticeYearMonth","yearFormat":"gregorian","version":0}));
+ if value["layout"]=="finance" {value["dateField"]=json!("noticeYearMonth");}
+ Ok(value)
 }
 pub async fn get_config(core:web::Data<CoreRef>,u:CurrentUser,m:RequestMeta,org:web::Path<i64>)->ApiResult<HttpResponse>{
  let ctx=context(&core,&u,*org,&m,false).await?;let manage=context(&core,&u,*org,&m,true).await.is_ok();
@@ -23,7 +25,7 @@ pub async fn save_config(core:web::Data<CoreRef>,u:CurrentUser,m:RequestMeta,org
  let absolute=(root.starts_with("\\\\")&&root[2..].split('\\').filter(|s|!s.is_empty()).count()>=2)||(root.len()>=3&&root.as_bytes()[0].is_ascii_alphabetic()&&root.as_bytes()[1]==b':'&&root.as_bytes()[2]==b'\\');
  if root.len()>1000||root.contains(['\n','\r','\0'])||root.split(['\\','/']).any(|s|s=="..")|| (enabled&&!absolute){return Err(err(400,"absolute_windows_share_root_required"))}
  let date=b["dateField"].as_str().unwrap_or("");let year=b["yearFormat"].as_str().unwrap_or("");
- if !["billingPeriodStart","billingPeriodEnd","issuedAt"].contains(&date)||!["gregorian","roc"].contains(&year){return Err(err(400,"invalid_archive_date_setting"))}
+ if !["noticeYearMonth","billingPeriodStart","billingPeriodEnd","issuedAt"].contains(&date)||!["gregorian","roc"].contains(&year){return Err(err(400,"invalid_archive_date_setting"))}
  let layout=b["layout"].as_str().unwrap_or("legacy");
  if !["legacy","finance"].contains(&layout){return Err(err(400,"invalid_archive_layout"))}
  let aliases=b["companyAliases"].as_object().cloned().unwrap_or_default();
@@ -31,7 +33,7 @@ pub async fn save_config(core:web::Data<CoreRef>,u:CurrentUser,m:RequestMeta,org
  let safe=|s:&str|!s.is_empty()&&s.len()<300&&!s.contains(['\\','/',':','*','?','"','<','>','|','\0','\n','\r'])&&s!="."&&s!="..";
  let label=b["taipowerFolderLabel"].as_str().unwrap_or("");
  if (!label.is_empty()&&!safe(label))||aliases.iter().chain(labels.iter()).any(|(k,v)|!safe(k)||!v.as_str().is_some_and(safe)){return Err(err(400,"invalid_archive_folder_label"))}
- let v=json!({"enabled":enabled,"root":root,"dateField":date,"yearFormat":year,"layout":layout,"stampStation":b["stampStation"].as_bool().unwrap_or(false),"taipowerFolderLabel":label,"companyAliases":aliases,"taipowerFolderLabels":labels});
+ let v=json!({"enabled":enabled,"root":root,"dateField":if layout=="finance" {"noticeYearMonth"} else {date},"yearFormat":year,"layout":layout,"stampStation":b["stampStation"].as_bool().unwrap_or(false),"taipowerFolderLabel":label,"companyAliases":aliases,"taipowerFolderLabels":labels});
  let n=sqlx::query("INSERT INTO tbl_energy_archive_config(organization_id,config) SELECT $1,$2 WHERE $3=0 ON CONFLICT(organization_id) DO NOTHING").bind(ctx.org_id()).bind(&v).bind(b["version"].as_i64().unwrap_or(-1) as i32).execute(&core.pool).await?.rows_affected();
  if n==0 {let n=sqlx::query("UPDATE tbl_energy_archive_config SET config=$2,version=version+1,updated_at=clock_timestamp() WHERE organization_id=$1 AND version=$3").bind(ctx.org_id()).bind(&v).bind(b["version"].as_i64().unwrap_or(-1) as i32).execute(&core.pool).await?.rows_affected();if n==0{return Err(err(409,"archive_config_changed_refresh"))}}
  Ok(HttpResponse::Ok().json(config(&core,ctx.org_id()).await?))
@@ -43,6 +45,39 @@ pub async fn list(core:web::Data<CoreRef>,u:CurrentUser,m:RequestMeta,org:web::P
  let rows:Vec<Value>=sqlx::query_scalar(&format!("SELECT jsonb_build_object('id',a.id,'originalFilename',a.original_filename,'state',COALESCE(t.state,'queued'),'result',t.result,'updatedAt',t.updated_at,'retryAt',t.retry_at,'attempt',COALESCE(t.attempt,0)) FROM tbl_energy_attachment a LEFT JOIN tbl_energy_archive_task t ON t.organization_id=a.organization_id AND t.attachment_id=a.id WHERE a.organization_id=$1 AND {SOURCE} AND a.id>$2 ORDER BY a.id LIMIT 100"))
  .bind(ctx.org_id()).bind(q.after).fetch_all(&core.pool).await?;
  Ok(HttpResponse::Ok().json(json!({"items":rows,"nextAfter":if rows.len()==100 {rows.last().unwrap()["id"].clone()}else{Value::Null}})))
+}
+// Existing retailer records can lack the structured month. Read only this bill's
+// title evidence, never its billing dates or another page's month.
+fn notice_month(detail:&Value,raw:&Value)->Value {
+ if let Some(v)=detail.get("noticeYearMonth") {return v.clone();}
+ let mut months=std::collections::BTreeSet::new();
+ if let Some(fields)=raw.pointer("/record/fields").and_then(Value::as_object) {
+  for field in fields.values() {
+   if let Some(text)=field.pointer("/evidence/rawText").and_then(Value::as_str) {
+    for line in text.lines() {
+     let line:String=line.chars().filter(|c|!c.is_whitespace()).collect();
+     if let Some((y,rest))=line.split_once('年') {
+      if let Some((m,title))=rest.split_once('月') {
+       if (title.contains("電費單")||title.contains("通知單"))&&y.chars().all(|c|c.is_ascii_digit())&&m.chars().all(|c|c.is_ascii_digit()) {
+        if let (Ok(y),Ok(m))=(y.parse::<u32>(),m.parse::<u32>()) {if y>0&&y<=9999&&(1..=12).contains(&m){months.insert(format!("{y}年{m:02}月"));}}
+       }
+      }
+     }
+    }
+   }
+  }
+ }
+ if months.len()==1 {json!(months.into_iter().next().unwrap())}else{Value::Null}
+}
+#[cfg(test)]mod month_tests {
+ use super::*;
+ #[test]fn title_only_and_manual_override(){
+  let raw=json!({"record":{"fields":{"fee":{"evidence":{"rawText":"天能綠電\n2026年10 月 售電電費單\n產出日期:2026-11-16\n計費期間2026/10/01~2026/10/31"}}}}});
+  assert_eq!(notice_month(&json!({}),&raw),json!("2026年10月"));
+  assert_eq!(notice_month(&json!({"noticeYearMonth":"115年12月"}),&raw),json!("115年12月"));
+  assert_eq!(notice_month(&json!({"noticeYearMonth":null}),&raw),Value::Null);
+  assert_eq!(notice_month(&json!({}),&json!({"record":{"fields":{"fee":{"evidence":{"rawText":"計費期間2026年10月"}}}}})),Value::Null);
+ }
 }
 async fn snapshot(core:&CoreRef,ctx:&Ctx,id:i64,c:&Value)->ApiResult<(Value,String)>{
  let mut tx=core.pool.begin().await?;
@@ -58,7 +93,7 @@ async fn snapshot(core:&CoreRef,ctx:&Ctx,id:i64,c:&Value)->ApiResult<(Value,Stri
   bill["docType"]=json!(b.effective_doc_type().as_str());
   if let Some(sid)=b.station_id {let s:Option<Value>=sqlx::query_scalar("SELECT jsonb_build_object('name',name) FROM tbl_energy_station WHERE organization_id=$1 AND id=$2 AND deleted_at IS NULL").bind(ctx.org_id()).bind(sid).fetch_optional(&mut *tx).await?;bill["station"]=s.unwrap_or(Value::Null);}
   // Only classification inputs enter the revision; money/review of EF is independent.
-  documents.push(json!({"bill":{"id":bid,"stationId":bill["stationId"],"station":bill["station"],"reviewStatus":bill["reviewStatus"],"docType":bill["docType"],"billingPeriodStart":bill["billingPeriodStart"],"billingPeriodEnd":bill["billingPeriodEnd"],"issuedAt":bill["issuedAt"]},"application":{"fields":app["fields"].as_array().into_iter().flatten().filter(|f|f["key"]=="companyName").cloned().collect::<Vec<_>>()}}));
+  documents.push(json!({"bill":{"id":bid,"stationId":bill["stationId"],"station":bill["station"],"reviewStatus":bill["reviewStatus"],"docType":bill["docType"],"billingPeriodStart":bill["billingPeriodStart"],"billingPeriodEnd":bill["billingPeriodEnd"],"issuedAt":bill["issuedAt"],"noticeYearMonth":notice_month(&b.detail_fields,&b.ocr_raw)},"application":{"fields":app["fields"].as_array().into_iter().flatten().filter(|f|f["key"]=="companyName").cloned().collect::<Vec<_>>()}}));
  }
  let incomplete:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM tbl_energy_ingest_item WHERE organization_id=$1 AND attachment_id=$2 AND deleted_at IS NULL AND status IN ('uploaded','recognizing','failed','unclassified'))").bind(ctx.org_id()).bind(id).fetch_one(&mut *tx).await?;
  p["incomplete"]=json!(incomplete);

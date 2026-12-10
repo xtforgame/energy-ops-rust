@@ -6,12 +6,21 @@ import {fork} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 
 const digest=b=>createHash('sha256').update(b).digest('hex');
-const dates=['billingPeriodStart','billingPeriodEnd','issuedAt'];
+const dates=['noticeYearMonth','billingPeriodStart','billingPeriodEnd','issuedAt'];
 const taipower=new Set(['renewableSurplus','renewableNoSurplus','consumptionDevice','consumptionDeviceRental','electricityBill','consumptionBill']);
 function component(v,label){
  if(typeof v!=='string'||!v.trim())throw Error(`missing_${label}`);
  if(v!==v.trim()||/[<>:"/\\|?*\x00-\x1f]/.test(v)||/[. ]$/.test(v)||/^(con|prn|aux|nul|com[0-9]|lpt[0-9])(?:\.|$)/i.test(v)||v==='.'||v==='..')throw Error(`unsafe_${label}`);
  return v;
+}
+export function noticeMonth(value){
+ if(typeof value!=='string')throw Error('missing_or_invalid_notice_month');
+ const text=value.normalize('NFKC').trim();
+ const m=text.match(/^(?:民國\s*)?(\d{2,4})\s*(?:年|[-/])\s*(\d{1,2})\s*月?$/);
+ if(!m)throw Error('missing_or_invalid_notice_month');
+ let year=Number(m[1]),month=Number(m[2]);if(year<1911)year+=1911;
+ if(year<1912||year>9999||month<1||month>12)throw Error('missing_or_invalid_notice_month');
+ return `${year}-${String(month).padStart(2,'0')}-01`;
 }
 export function classifyArchive(documents,config){
  if(!dates.includes(config.dateField))throw Error('missing_or_invalid_dateField');
@@ -22,7 +31,7 @@ export function classifyArchive(documents,config){
   if(bill.reviewStatus!=='reviewed')throw Error('awaiting_review');
   const company=component(application?.fields?.find(f=>f.key==='companyName')?.value,'companyName');
   const station=component(bill.station?.name,'stationName');
-  const day=bill[config.dateField];
+  const day=config.dateField==='noticeYearMonth'||config.layout==='finance'?noticeMonth(bill.detailFields?.noticeYearMonth ?? bill.noticeYearMonth):bill[config.dateField];
   if(typeof day!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(day)||!Number.isFinite(Date.parse(day))||new Date(day).toISOString().slice(0,10)!==day)throw Error('missing_or_invalid_date');
   const year=Number(day.slice(0,4))-(config.yearFormat==='roc'?1911:0);
   if(year<1)throw Error('invalid_year');
@@ -30,14 +39,16 @@ export function classifyArchive(documents,config){
   let parts=taipower.has(bill.docType)?['台電電費單',...ym,company]:bill.docType==='retailerSale'?['轉供電費單',company,station,...ym]:null;
   if(parts&&config.layout==='finance'){
    const shortCompany=component(config.companyAliases?.[company]||company,'companyAlias');
-   const label=taipower.has(bill.docType)?component(config.taipowerFolderLabels?.[company]||config.taipowerFolderLabel,'taipowerFolderLabel'):null;
+   const label=taipower.has(bill.docType)?component(config.taipowerFolderLabels?.[company]||config.taipowerFolderLabel||shortCompany,'taipowerFolderLabel'):null;
    parts=taipower.has(bill.docType)?['案場電費單據','台電電費單',`${year}年電費單`,`${year}年${ym[1]}月_${label}`]:['案場電費單據','轉供電費單',shortCompany,station,`${year}年${ym[1]}月`];
   }
   if(!parts)throw Error('unknown_docType');
   return {stationId:bill.stationId,parts};
  });
  if(new Set(routes.map(r=>JSON.stringify(r))).size!==1)throw Error('mixed_pdf_requires_split');
- return routes[0].parts;
+ const parts=routes[0].parts;
+ if(config.layout==='finance'&&config.root?.replace(/[\\/]+$/,'').split(/[\\/]/).at(-1)==='案場電費單據')return parts.slice(1);
+ return parts;
 }
 async function hashFile(file){return digest(await fs.readFile(file));}
 async function directory(dir){const st=await fs.lstat(dir);if(!st.isDirectory()||st.isSymbolicLink())throw Error('unsafe_directory');}
@@ -93,7 +104,7 @@ export async function archiveFile(job,config){
   catch(e){if(e.code!=='ENOENT')throw e;}
  }
  const {labelStationPdf}=await import('./pdf-station-label.generated.mjs');
- const bytes=await labelStationPdf(await fs.readFile(job.source),station,config);
+ let bytes;try{bytes=await labelStationPdf(await fs.readFile(job.source),station,config);}catch(e){if(/encrypted/i.test(e.message))throw Error('encrypted_pdf_annotation_failed');throw e;}
  const annotatedHash=digest(bytes);
  let filename=prior?.filename||component(`${station}__${job.originalFilename}`,'filename'),dest=path.join(dir,filename);
  try{const st=await fs.lstat(dest);if(!st.isFile()||st.isSymbolicLink()||await hashFile(dest)!==annotatedHash){filename=component(`${station}__${job.hash.slice(0,12)}__${job.originalFilename}`,'filename');dest=path.join(dir,filename);}}catch(e){if(e.code!=='ENOENT')throw e;}
@@ -155,7 +166,7 @@ export async function archiveBatch(jobs,config,stateDir,{now=Date.now(),run=runA
   }
   await fs.writeFile(path.join(stateDir,'archive-last-run.json'),JSON.stringify({at:now,report},null,2));
   const labels={archived:'已歸檔',archived_conflict:'已隔離同名不同內容，請核對',duplicate:'相同內容，未重複複製',already_archived:'先前已歸檔',needs_metadata:'待分類／補資料',retry:'待重試',retry_wait:'等待下次重試',pending_next_scan:'下輪繼續',classification_changed_needs_review:'已歸檔分類變更，請人工核對'};
-  const reasons={awaiting_review:'平台單據尚未校對',missing_stationId:'尚未對應案場',missing_companyName:'平台申請資料缺公司名稱',missing_stationName:'平台缺案場名稱',missing_or_invalid_dateField:'尚未設定年份月份依據',missing_or_invalid_date:'選定日期缺值或無效',mixed_pdf_requires_split:'同一 PDF 涉及不同案場或分類，需要拆分',missing_root:'尚未設定公槽根路徑',unknown_docType:'此單別不屬於已支援的電費單分類',ENOENT:'公槽或來源路徑不存在／未連線',EACCES:'沒有讀寫權限',EPERM:'作業系統拒絕讀寫',archive_timeout:'公槽讀寫逾時，下輪到期重試',source_hash_changed:'來源檔內容已變更，請核對原始下載紀錄',destination_conflict_requires_review:'目的檔已存在但內容不同，請核對',copy_verification_failed:'複製後內容核對失敗，未標記成功'};
+  const reasons={encrypted_pdf_annotation_failed:'原始 PDF 已保留；檔案加密，無法產生案場加註副本',missing_or_invalid_notice_month:'歸檔月份待補：請核對電費單最上方年月',awaiting_review:'平台單據尚未校對',missing_stationId:'尚未對應案場',missing_companyName:'平台申請資料缺公司名稱',missing_stationName:'平台缺案場名稱',missing_or_invalid_dateField:'尚未設定年份月份依據',missing_or_invalid_date:'選定日期缺值或無效',mixed_pdf_requires_split:'同一 PDF 涉及不同案場或分類，需要拆分',missing_root:'尚未設定公槽根路徑',unknown_docType:'此單別不屬於已支援的電費單分類',ENOENT:'公槽或來源路徑不存在／未連線',EACCES:'沒有讀寫權限',EPERM:'作業系統拒絕讀寫',archive_timeout:'公槽讀寫逾時，下輪到期重試',source_hash_changed:'來源檔內容已變更，請核對原始下載紀錄',destination_conflict_requires_review:'目的檔已存在但內容不同，請核對',copy_verification_failed:'複製後內容核對失敗，未標記成功'};
   await fs.writeFile(path.join(stateDir,'archive-last-run.txt'),report.map(r=>`${labels[r.status]??r.status}\n來源：${r.source??''}\n位置：${r.destination??''}\n原因：${reasons[r.reason]??r.reason??''}\n下次重試：${r.nextRetryAt?new Date(r.nextRetryAt).toISOString():''}\n`).join('\n'),'utf8');
   return report;
  }finally{await lock.close();await fs.unlink(lockPath);}

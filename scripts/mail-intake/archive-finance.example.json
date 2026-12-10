@@ -1,15 +1,12 @@
 {
   "enabled": false,
   "root": "",
-  "dateField": "billingPeriodEnd",
+  "dateField": "noticeYearMonth",
   "yearFormat": "gregorian",
   "layout": "finance",
   "stampStation": true,
   "taipowerFolderLabel": "",
-  "taipowerFolderLabels": {
-    "京承能源股份有限公司": "Lynn(京承辰宇)",
-    "辰宇能源股份有限公司": "Lynn(京承辰宇)"
-  },
+  "taipowerFolderLabels": {},
   "companyAliases": {
     "京承能源股份有限公司": "京承",
     "辰宇能源股份有限公司": "辰宇"

@@ -18,3 +18,14 @@ it('read-only viewers cannot edit archive settings',async()=>{
  vi.mocked(energyHttp.get).mockImplementation(async(url:any)=>({data:url.endsWith('/config')?{config:{enabled:false},canManage:false}:{items:[],nextAfter:null}}) as any);render(<ArchivePage/>);
  await screen.findByText('目前沒有上傳的 PDF。');expect(screen.queryByRole('button',{name:'設定路徑與日期分類'})).toBeNull();
 });
+
+it('finance archive uses title month and permits a company fallback without a staff label',async()=>{
+ const config={enabled:false,root:'',dateField:'noticeYearMonth',yearFormat:'gregorian',layout:'finance',version:2,companyAliases:{'京承能源股份有限公司':'京承'},taipowerFolderLabels:{}};
+ vi.mocked(energyHttp.get).mockImplementation(async(url:any)=>({data:url.endsWith('/config')?{config,canManage:true}:{items:[],nextAfter:null}}) as any);
+ vi.mocked(energyHttp.post).mockResolvedValue({data:{}} as any);render(<ArchivePage/>);
+ await screen.findByText('目前沒有上傳的 PDF。');fireEvent.click(screen.getByRole('button',{name:'設定路徑與日期分類'}));
+ expect(screen.getByText('電費單最上方年月（通知年月）')).toBeInTheDocument();
+ expect(screen.getByLabelText('京承能源股份有限公司 的台電指定分類（選填）')).toHaveValue('');
+ fireEvent.click(screen.getByRole('button',{name:'儲存設定'}));
+ await waitFor(()=>expect(energyHttp.post).toHaveBeenCalledWith('/energy/archive/config',config));
+});
