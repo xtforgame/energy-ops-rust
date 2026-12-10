@@ -1,4 +1,5 @@
 import * as React from 'react';
+import {intakeProgress} from './intakeProgress';
 import {
   Box, Card, CardContent, Typography, Button, Table, TableHead, TableBody, TableRow, TableCell,
   Stack, Chip, LinearProgress, IconButton, Tooltip, Alert,
@@ -27,6 +28,7 @@ export interface BatchRow {
   pendingCount: number;
   billIds: number[];
   workflowCounts: Record<string, number>;
+  attachments?: {itemId:number;filename:string;attachmentId:number|null;stationName:string|null;customerNumber:string|null;periodStart:string|null;periodEnd:string|null;reviewStatus:string|null;approvalState:string|null;status:string}[];
 }
 
 /**
@@ -280,7 +282,7 @@ const IngestConsolePage: React.FC = () => {
             <TableHead>
               <TableRow>
                 <TableCell sx={{ width: 6, p: 0 }} />
-                <TableCell>{translate('energy.batches.when')}</TableCell>
+                <TableCell>附件與案場</TableCell><TableCell>{translate('energy.batches.when')}</TableCell>
                 <TableCell>{translate('energy.batches.who')}</TableCell>
                 <TableCell align="right">{translate('energy.batches.files')}</TableCell>
                 <TableCell>{translate('energy.batches.breakdown')}</TableCell>
@@ -303,6 +305,14 @@ const IngestConsolePage: React.FC = () => {
                   >
                     {/* 左側色條：未完成的那幾批一眼看得出來，不必讀字。 */}
                     <TableCell sx={{ width: 6, p: 0, background: pending > 0 ? jvTokens.gold : 'transparent' }} />
+                    <TableCell sx={{minWidth:300,maxWidth:480}} data-testid="batch-attachments">
+                      {(b.attachments??[]).map(a=><Box key={a.itemId} sx={{mb:1}}>
+                        <Typography variant="body2" fontWeight={600} sx={{overflowWrap:'anywhere'}}>{a.filename}</Typography>
+                        <Typography variant="body2">{a.stationName??'案場待辨識'}{a.customerNumber?` · ${a.customerNumber}`:''}</Typography>
+                        <Typography variant="caption" display="block">{a.periodStart??'期間待辨識'}{a.periodEnd?` ～ ${a.periodEnd}`:''}</Typography>
+                        <Chip size="small" label={intakeProgress(a)} sx={{mt:.5}}/>
+                      </Box>)}
+                    </TableCell>
                     <TableCell sx={{ whiteSpace: 'nowrap' }}>
                       <Typography variant="caption">
                         {String(b.submittedAt ?? '').slice(0, 19).replace('T', ' ')}
@@ -332,8 +342,8 @@ const IngestConsolePage: React.FC = () => {
                         {['uploading', 'recognizing', 'classifying'].includes(String(b.status)) && (
                           <RecognizingIndicator size={12} />
                         )}
-                        {countChip('submitted', b.counts?.submitted ?? 0)}
-                        {countChip('extracted', b.counts?.extracted ?? 0)}
+                        {!b.attachments?.length&&countChip('submitted', b.counts?.submitted ?? 0)}
+                        {!b.attachments?.length&&countChip('extracted', b.counts?.extracted ?? 0)}
                         {countChip('unclassified', b.counts?.unclassified ?? 0, true)}
                         {countChip('unmatched', b.counts?.unmatched ?? 0, true)}
                         {countChip('failed', b.counts?.failed ?? 0, true)}
@@ -361,7 +371,7 @@ const IngestConsolePage: React.FC = () => {
                     </TableCell>
                   </TableRow>
                 );
-              }) : <EmptyRow colSpan={7} loading={loading} />}
+              }) : <EmptyRow colSpan={8} loading={loading} />}
             </TableBody>
           </Table>
         </CardContent>

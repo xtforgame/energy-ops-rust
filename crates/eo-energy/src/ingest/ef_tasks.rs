@@ -75,6 +75,24 @@ fn bill_ready(p:&Value)->bool {p["approvalState"]=="approved" && p["applicationR
 
 #[cfg(test)] mod readiness_tests {use super::*;#[test]fn requires_explicit_complete_confirmation(){let mut p=json!({"approvalState":"approved","applicationReview":{"state":"draft"},"missingHandoffFields":[]});assert!(!bill_ready(&p));p["applicationReview"]["state"]=json!("confirmed_for_handoff");assert!(bill_ready(&p));p["applicationReview"]["stale"]=json!(true);assert!(!bill_ready(&p));}}
 
+fn automatic_confirmation(p:&Value)->Option<Value>{
+ if p["approvalState"]!="approved" || !p["missingHandoffFields"].as_array().is_some_and(|a|a.is_empty()){return None}
+ let allowed=["companyCode","applicant","department","applicationDate","summary","expectedReceiptDate","paymentMethod","paymentTerms","voucherStatus","contractOption"];
+ let mut values=serde_json::Map::new();
+ for f in p["fields"].as_array().into_iter().flatten(){if let Some(k)=f["key"].as_str(){if allowed.contains(&k){if let Some(v)=f["value"].as_str(){values.insert(k.into(),json!(v));}}}}
+ Some(json!({"values":values,"sourceRevision":p["sourceRevision"],"state":"confirmed_for_handoff"}))
+}
+/// Called only by final workflow approval, in the same transaction as that approval.
+pub async fn approve_and_enqueue_bill(tx:&mut Tx<'_>,ctx:&Ctx,id:i64)->ApiResult<()>{
+ let p=super::handlers::application_snapshot(tx,ctx,id).await?;
+ if !bill_ready(&p){if let Some(mut saved)=automatic_confirmation(&p){
+  saved["reviewedBy"]=json!(ctx.user_id());saved["reviewedAt"]=json!(ctx.now());saved["updatedBy"]=json!(ctx.user_id());saved["updatedAt"]=json!(ctx.now());saved["confirmationSource"]=json!("workflowApproval");
+  sqlx::query("UPDATE tbl_energy_bill SET data=jsonb_set(COALESCE(data,'{}'::jsonb),'{easyflowApplication}',$1,true),updated_at=clock_timestamp() WHERE id=$2 AND organization_id=$3").bind(&saved).bind(id).bind(ctx.org_id()).execute(&mut **tx).await?;
+  crate::audit::record(tx,ctx,crate::audit::AuditInput::new("bill.corrected",id,"審核通過，自動準備 EF 填表任務（未送出）").payload(json!({"changes":{"easyflowApplication":{"from":p["applicationReview"],"to":saved}},"markReviewed":false}))).await?;
+ }}
+ enqueue_bill(tx,ctx,id).await
+}
+
 pub async fn enqueue_bill(tx:&mut Tx<'_>,ctx:&Ctx,id:i64)->ApiResult<()> {
     let mut p=super::handlers::application_snapshot(tx,ctx,id).await?;
     if !bill_ready(&p) {return Ok(())}
@@ -213,4 +231,14 @@ pub async fn update(core:web::Data<CoreRef>,u:CurrentUser,m:RequestMeta,path:web
     sqlx::query("UPDATE tbl_energy_ef_task SET state=$2,result=$3,updated_at=clock_timestamp() WHERE id=$1")
         .bind(id).bind(state).bind(result).execute(&mut *tx).await?;
     tx.commit().await?;Ok(HttpResponse::Ok().json(json!({"state":state,"submitted":false})))
+}
+
+#[cfg(test)] mod automatic_handoff_tests {
+ use super::*;
+ #[test]fn approval_freezes_defaults_without_second_confirmation(){
+  let p=json!({"approvalState":"approved","fields":[{"key":"companyCode","value":"002"},{"key":"applicationDate","value":"2026-12-10"}],"missingHandoffFields":[],"sourceRevision":"abc"});
+  assert_eq!(automatic_confirmation(&p).unwrap()["values"]["companyCode"],"002");
+  let mut blocked=p.clone();blocked["missingHandoffFields"]=json!(["sourceAttachment"]);assert!(automatic_confirmation(&blocked).is_none());
+  blocked=p;blocked["approvalState"]=json!("pending");assert!(automatic_confirmation(&blocked).is_none());
+ }
 }

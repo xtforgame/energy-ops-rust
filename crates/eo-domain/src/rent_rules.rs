@@ -3,6 +3,8 @@ use chrono::{Datelike,Days,Months,NaiveDate};
 use serde_json::{json,Value};
 fn date(v:&Value)->Result<NaiveDate,String>{NaiveDate::parse_from_str(v.as_str().unwrap_or(""),"%Y-%m-%d").map_err(|_|"日期格式不正確".into())}
 pub fn validate(v:&Value)->Result<(),String>{
+ if v["calculationType"]=="generationTariff" {let mut mapped=v.clone();mapped["calculationType"]=json!("percentage");mapped["basis"]=json!("untaxed");return validate(&mapped);}
+
  if !["pending","confirmed"].contains(&v["status"].as_str().unwrap_or("")){return Err("規則狀態不正確".into())}
  if !["missing","excerpt","complete"].contains(&v["leaseEvidence"]["status"].as_str().unwrap_or("")){return Err("租約附件狀態不正確".into())}
  let ids=v["leaseEvidence"]["attachmentIds"].as_array().ok_or("缺少附件清單")?;
@@ -67,6 +69,15 @@ fn strict_preview(v:&Value,day:&str,bills:&[Value])->Value{
 fn number(v:&Value)->Option<rust_decimal::Decimal>{use std::str::FromStr;let s=if let Some(s)=v.as_str(){s.to_owned()}else{v.to_string()};rust_decimal::Decimal::from_str(&s).ok().filter(|d|*d>=rust_decimal::Decimal::ZERO&&*d<=rust_decimal::Decimal::from(1_000_000_000_000i64))}
 fn amount(v:Option<rust_decimal::Decimal>)->Value{v.map(|d|json!(d.normalize().to_string())).unwrap_or(Value::Null)}
 pub fn assess(v:&Value,input:&Value)->Value{
+ if v["calculationType"]=="generationTariff" {
+  let mut mapped=v.clone();mapped["calculationType"]=json!("percentage");mapped["basis"]=json!("untaxed");
+  let kwh=number(&input["generationKwh"]);let tariff=number(&v["feedInTariff"]).or_else(||number(&input["feedInTariff"]));
+  let mut params=input.clone();params["incomeAmount"]=amount(kwh.zip(tariff).and_then(|(a,b)|a.checked_mul(b)));
+  let mut out=assess(&mapped,&params);let mut missing=Vec::new();
+  if kwh.is_none(){missing.push(json!("缺少發電度數"));}if tariff.is_none(){missing.push(json!("缺少躉購費率"));}
+  if !missing.is_empty(){for key in ["missingInputs","requirements","issues"]{let mut items=out[key].as_array().cloned().unwrap_or_default();items.retain(|x|!x.as_str().is_some_and(|s|s.contains("incomeAmount")));items.extend(missing.clone());out[key]=json!(items);}}
+  out["knownInputs"]=v.clone();out["formulaSummary"]=json!(format!("發電度數 × 躉購費率 × {}%",v["percent"].as_str().unwrap_or("待補")));return out;
+ }
  use rust_decimal::{Decimal,RoundingStrategy};
  if v["calculationType"]=="notApplicable"&&v["rentRequired"]==false {
  return json!({"status":v["status"],"state":"notApplicable","readiness":"notApplicable","formulaSummary":"業主自建案，不需付租金；不影響電費流程","rentRequired":false,"knownInputs":v,"missingInputs":[],"requirements":[],"issues":[],"warnings":[],"baseRentRaw":null,"baseRent":null,"taxRaw":null,"tax":null,"grossRentRaw":null,"grossRent":null,"paymentAllowed":false,"inputMode":"manualTrial","inputMethod":"manualTrial","lines":[]});
@@ -132,6 +143,12 @@ pub fn assess(v:&Value,input:&Value)->Value{
 }
 
 pub fn preview(v:&Value,day:&str,bills:&[Value])->Value {
+ if v["calculationType"]=="generationTariff" {
+  let mut mapped=v.clone();mapped["calculationType"]=json!("percentage");mapped["basis"]=json!("untaxed");
+  let sources:Vec<Value>=bills.iter().map(|b|{let mut x=b.clone();let tariff=number(&v["feedInTariff"]).or_else(||number(&b["unitPrice"]));let value=amount(number(&b["kwh"]).zip(tariff).and_then(|(a,r)|a.checked_mul(r)));x["purchaseEnergyFee"]=value.clone();x["electricityFeeTotal"]=value;x}).collect();
+  let mut result=preview(&mapped,day,&sources);result["calculationType"]=json!("generationTariff");result["formulaSummary"]=assess(v,&json!({}))["formulaSummary"].clone();
+  if sources.iter().any(|b|b["purchaseEnergyFee"].is_null()){for key in ["issues","requirements"]{if let Some(a)=result[key].as_array_mut(){a.push(json!("來源單據缺少發電度數或躉購費率，不以售電收入代替"));}}}return result;
+ }
  let mut assessment=assess(v,&json!({}));
  if assessment["state"]=="notApplicable"{assessment["inputMode"]=json!("autoBills");assessment["inputMethod"]=json!("autoBills");return assessment;}
  if v["status"]=="confirmed" {
@@ -157,7 +174,7 @@ pub fn preview(v:&Value,day:&str,bills:&[Value])->Value {
  // Coverage uses a zero-rate surrogate; expose only actual rule contributions in source lines.
  for line in &mut lines {
   use rust_decimal::{Decimal,RoundingStrategy};
-  let contribution=number(&line["income"]).zip(number(&v["percent"]).filter(|rate|*rate<=Decimal::from(100))).filter(|_|["percentage","percentageFloor","annualReference"].contains(&v["calculationType"].as_str().unwrap_or("percentage"))).map(|(income,rate)|income*rate/Decimal::from(100));
+  let contribution=number(&line["income"]).zip(number(&v["percent"]).filter(|rate|*rate<=Decimal::from(100))).filter(|_|["percentage","percentageFloor","annualReference","generationTariff"].contains(&v["calculationType"].as_str().unwrap_or("percentage"))).map(|(income,rate)|income*rate/Decimal::from(100));
   line["proportionalRent"]=amount(contribution);line["roundedRent"]=amount(contribution.map(|n|n.round_dp_with_strategy(0,RoundingStrategy::MidpointAwayFromZero)));
   line["contributionOnly"]=json!(true);line["note"]=json!("單筆收入的比例租金貢獻，非整期應付；最低額及年度調整須按完整週期計算");
  }
@@ -187,19 +204,19 @@ pub fn source_contributions(v:&Value,bills:&[Value])->Value {
  if ["fixed","areaRate"].contains(&kind){
   // A monthly reference is independent of when the customer settles. Never prorate a cycle fee.
   let unit=if kind=="fixed"{&v["fixedUnit"]}else{&v["ratePeriod"]};
-  if unit!="month" {return json!([])}
-  let trial=assess(v,&json!({"periodMonths":1}));
-  return json!([{"sourceContributionRaw":trial["baseRentRaw"],"formulaSummary":trial["formulaSummary"],"trialLabel":"每月固定租金試算","missingInputs":trial["missingInputs"],"paymentAllowed":false,"note":"每月基準金額；尚未乘付款週期，不代表完整結算金額。"}]);
+  if unit!="month" && unit!="year" {return json!([])}
+  let trial=assess(v,&json!({"periodMonths":if unit=="year"{12}else{1}}));
+  return json!([{"sourceContributionRaw":if v["groupAllocationMissing"]==true{trial["groupReferenceRent"].clone()}else{trial["baseRentRaw"].clone()},"formulaSummary":trial["formulaSummary"],"trialLabel":if unit=="year"{if v["groupAllocationMissing"]==true{"年度固定租金參考（整組只計一次）"}else{"年度租金參考"}}else{"每月固定租金試算"},"missingInputs":trial["missingInputs"],"paymentAllowed":false,"note":"依已知時間單位列出基準金額；不代表本期應付，不自行推定跨期分攤。"}]);
  }
- if !["percentage","percentageFloor","annualReference"].contains(&kind){return json!([]);}
+ if !["percentage","percentageFloor","annualReference","generationTariff"].contains(&kind){return json!([]);}
  json!(bills.iter().filter(|b|["renewableSurplus","renewableNoSurplus","retailerSale"].contains(&b["docType"].as_str().unwrap_or(""))).filter(|b|{
   !v["validFrom"].as_str().zip(b["end"].as_str()).is_some_and(|(from,end)|end<from)&&!v["validTo"].as_str().zip(b["start"].as_str()).is_some_and(|(to,start)|start>to)
  }).map(|b|{
  let key=if v["basis"]=="untaxed"{"purchaseEnergyFee"}else{"electricityFeeTotal"};
- let mut result=assess(v,&json!({"incomeAmount":b[key]}));
- if !["percentage","percentageFloor","annualReference"].contains(&v["calculationType"].as_str().unwrap_or("percentage")){result["baseRentRaw"]=Value::Null;result["baseRent"]=Value::Null;}
+ let mut result=assess(v,&json!({"incomeAmount":b[key],"generationKwh":b["kwh"],"feedInTariff":b["unitPrice"]}));
+ if !["percentage","percentageFloor","annualReference","generationTariff"].contains(&v["calculationType"].as_str().unwrap_or("percentage")){result["baseRentRaw"]=Value::Null;result["baseRent"]=Value::Null;}
  // Floors and annual adjustments apply to a whole period, never to one bill.
- let contribution=if ["percentage","percentageFloor","annualReference"].contains(&v["calculationType"].as_str().unwrap_or("percentage")){result["referenceRent"].clone()}else{Value::Null};
+ let contribution=if ["percentage","percentageFloor","annualReference","generationTariff"].contains(&v["calculationType"].as_str().unwrap_or("percentage")){result["referenceRent"].clone()}else{Value::Null};
  let note=if kind=="percentage"{"依本張帳單收入先試算；整期金額另依結算區間彙整，不重複加總。"}else{"僅顯示本張收入的比例計算；最低租金、年度級距需整期資料才能結算。"};
  json!({"source":if b["docType"]=="retailerSale"{"transfer"}else{"taipower"},"billId":b["id"],"attachmentId":b["attachmentId"],"page":b["page"],"start":b["start"],"end":b["end"],"income":if ["gross","untaxed"].contains(&v["basis"].as_str().unwrap_or("")){b[key].clone()}else{Value::Null},"sourceContributionRaw":contribution,"formulaSummary":result["formulaSummary"],"missingInputs":result["missingInputs"],"trialLabel":"本張電費單租金試算","inputMode":"actualBillContribution","paymentAllowed":false,"note":note})
  }).collect::<Vec<_>>())

@@ -105,7 +105,7 @@ impl BillRow {
     }
 }
 
-/// 值是否相等：兩邊都是數字就用數值比（DB 的 decimal 帶尾零、辨識值是 JSON number），否則比 `YYYY-MM-DD` 前綴。
+/// 值是否相等：兩邊都是數字就用數值比（DB 的 decimal 帶尾零、辨識值是 JSON number），只有有效 ISO 日期才比日期部分，其餘文字必須完整比較。
 /// 直接比字串會讓每一張單都被標成「被人工改過」。
 pub fn same_value(a: Option<&Value>, b: Option<&Value>) -> bool {
     let num = |v: Option<&Value>| -> Option<f64> {
@@ -126,7 +126,14 @@ pub fn same_value(a: Option<&Value>, b: Option<&Value>) -> bool {
     let text = |v: Option<&Value>| -> String {
         match v {
             None | Some(Value::Null) => String::new(),
-            Some(v) => js_str(v).chars().take(10).collect(),
+            Some(v) => {
+                let text = js_str(v);
+                // Only normalize actual dates. Meter/contract/document suffixes are significant.
+                let day = text.get(..10).filter(|day| NaiveDate::parse_from_str(day, "%Y-%m-%d").is_ok());
+                if let Some(day) = day.filter(|_| text.len() == 10 || chrono::DateTime::parse_from_rfc3339(&text).is_ok()) {
+                    day.to_owned()
+                } else { text }
+            },
         }
     };
     text(a) == text(b)
@@ -1199,6 +1206,13 @@ pub async fn payouts(tx: &mut Tx<'_>, access: &OrgAccess, bill_id: i64) -> ApiRe
 mod tests {
     use super::same_value;
     use serde_json::json;
+
+    #[test]
+    fn corrections_compare_complete_identifiers() {
+        assert!(!same_value(Some(&json!("11-PV-112-0037")), Some(&json!("11-PV-112-0038"))));
+        assert!(!same_value(Some(&json!("11-72-8007-95-8")), Some(&json!("11-72-8007-94-7"))));
+        assert!(!same_value(Some(&json!("ED0003-11508-BBR1491646")), Some(&json!("ED0003-11508-BBR1491647"))));
+    }
 
     /// 來源：BillIngestService.ts `sameValue` 的註解（decimal 帶尾零、dateonly 前綴）。
     #[test]

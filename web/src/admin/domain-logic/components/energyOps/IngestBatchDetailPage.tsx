@@ -1,4 +1,5 @@
 import * as React from 'react';
+import {intakeProgress} from './intakeProgress';
 import {
   Box, Card, CardContent, Typography, Button, Table, TableHead, TableBody, TableRow, TableCell,
   Stack, Chip, Alert, MenuItem, TextField, Tooltip, IconButton, Collapse, Divider,
@@ -763,7 +764,7 @@ const IngestBatchDetailPage: React.FC = () => {
                           size="small"
                           variant="outlined"
                           data-testid="intake-item-status"
-                          label={translate(`energy.itemStatus.${i.status}`, { _: i.status })}
+                          label={intakeProgress(i)}
                           sx={{
                             color: STATUS_BAR[i.status] ?? jvTokens.muted,
                             borderColor: STATUS_BAR[i.status] ?? jvTokens.border,

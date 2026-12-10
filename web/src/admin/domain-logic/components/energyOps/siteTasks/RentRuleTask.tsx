@@ -10,12 +10,12 @@ const TYPES_BY_CODE: Record<string, string[]> = {
   'R-A': ['fixed', 'areaRate'],
   'R-B': ['percentage', 'percentageFloor'],
   'R-C': ['annualReference'],
-  'R-D': [],
+  'R-D': ['generationTariff'],
 };
 const TYPE_LABEL: Record<string, string> = {
-  fixed: '固定租金', areaRate: '面積計租', percentage: '售電收入比例', percentageFloor: '收入比例與保底比較', annualReference: '年租金參考比較',
+  fixed: '固定租金', areaRate: '面積計租', percentage: '售電收入比例', percentageFloor: '收入比例與保底比較', annualReference: '年租金參考比較', generationTariff: '度數 × 躉購費率 × 比例',
 };
-const CODE_LABEL: Record<string, string> = { 'R-0': '不付租金', 'R-A': '固定金額', 'R-B': '售電收入比例', 'R-C': '級距', 'R-D': '度數×差購費率' };
+const CODE_LABEL: Record<string, string> = { 'R-0': '不付租金', 'R-A': '固定金額', 'R-B': '售電收入比例', 'R-C': '級距', 'R-D': '度數×躉購費率' };
 const UNIT = [['month', '每月'], ['year', '每年'], ['cycle', '每付款週期']] as const;
 
 type Form = Record<string, any>;
@@ -63,7 +63,7 @@ export const RentRuleTask: React.FC<{ base: string; item: SiteReadiness; open: b
 
   const set = (k: string, v: any) => setForm((f) => ({ ...f, [k]: v }));
   const kind = form.calculationType;
-  const isPct = ['percentage', 'percentageFloor', 'annualReference'].includes(kind);
+  const isPct = ['percentage', 'percentageFloor', 'annualReference', 'generationTariff'].includes(kind);
   const blockers = confirmBlockers({ ...form, status: 'confirmed' } as any, isPct, !allowed.includes(kind));
 
   const save = async (status: 'pending' | 'confirmed') => {
@@ -125,7 +125,7 @@ export const RentRuleTask: React.FC<{ base: string; item: SiteReadiness; open: b
         {kind === 'fixed' && <>{tf('fixedAmount', '固定租金金額（元）')}{unit('fixedUnit', '金額是每')}</>}
         {kind === 'areaRate' && <>{tf('area', '面積')}{tf('areaUnit', '面積單位')}{tf('unitRate', '每單位面積租金（元）')}{tf('rateAreaUnit', '單價對應面積單位')}{unit('ratePeriod', '單價是每')}</>}
         {isPct && <>
-          {tf('percent', '租金比例（%）')}
+          {tf('percent', '租金比例（%）')}{kind==='generationTariff'&&tf('feedInTariff','躉購費率（元／度）')}
           <TextField select size="small" fullWidth label="收入基底" value={form.basis ?? ''} onChange={(e) => set('basis', e.target.value || null)} inputProps={{ 'data-testid': 'rule-basis' }}>
             <MenuItem value="">待確認</MenuItem><MenuItem value="untaxed">未稅售電收入</MenuItem><MenuItem value="gross">含稅售電收入</MenuItem>
           </TextField>

@@ -34,3 +34,10 @@ it('recognizes linked bill attachments without mistaking bill sourceRow for a wo
  const historical={...draft,lines:[{source:'taipower',attachmentId:3,page:1,sourceRow:'E3'}]};
  expect(rentDocumentChecklist(historical,'later')[2].status).toContain('試算表紀錄');
 });
+
+it('keeps individual and public evidence requirements without assuming files arrived',()=>{
+ const rows=rentDocumentChecklist({grossRent:null,issues:[],lines:[],payeeKind:'individual',requiredEvidenceKinds:['paymentLetter','accountantAttestation']},'unknown');
+ expect(rows.find(r=>r.key==='invoice')?.status).toContain('不要求個人地主');
+ expect(rows.find(r=>r.key==='paymentLetter')?.status).toContain('尚待連結');
+ expect(rows.some(r=>r.key==='accountantAttestation')).toBe(true);
+});

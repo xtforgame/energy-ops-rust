@@ -882,10 +882,16 @@ pub async fn submit_item(tx: &mut Tx<'_>, ctx: &Ctx, item_id: i64, business_date
     if flows.is_empty() {
         return Err(err(409, "item_has_no_workflow"));
     }
+    if subject_type=="energyBill" {confirm_submission_review(tx,ctx,subject_id).await?;}
     let executions =
         start_flows(tx, ctx, flows, &station_key, station_id, subject_type, subject_id, business_date, item.attachment_id).await?;
     mark_item_submitted(tx, &item, &executions).await?;
     Ok(executions)
+}
+
+async fn confirm_submission_review(tx:&mut Tx<'_>,ctx:&Ctx,id:i64)->ApiResult<()>{
+ let input=serde_json::from_value(json!({"markReviewed":true})).map_err(|_|err(400,"invalid_review"))?;
+ bills::correct(tx,ctx,id,&input).await?;Ok(())
 }
 
 /// 從電費單直接送審 —— 與 `submit_item` 同一套去重與流程解析（兩條送審路徑不可以有兩種規則）。
@@ -917,6 +923,7 @@ pub async fn submit_bill(tx: &mut Tx<'_>, ctx: &Ctx, bill_id: i64, business_date
         Some(i) => i.attachment_id,
         None => bill.source_attachment_id,
     };
+    confirm_submission_review(tx,ctx,bill_id).await?;
     let executions = start_flows(
         tx,
         ctx,
@@ -1006,13 +1013,15 @@ pub async fn list_batches(tx: &mut Tx<'_>, access: &OrgAccess, limit: Option<i64
             .bind(&ids)
             .fetch_all(&mut **tx)
             .await?;
+    let summaries:Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_object('batchId',i.batch_id,'itemId',i.id,'filename',i.original_filename,'attachmentId',i.attachment_id,'billId',i.bill_id,'stationName',s.name,'customerNumber',b.customer_number_raw,'periodStart',b.billing_period_start,'periodEnd',b.billing_period_end,'reviewStatus',b.review_status,'approvalState',b.approval_state,'status',i.status) FROM tbl_energy_ingest_item i LEFT JOIN tbl_energy_bill b ON b.id=i.bill_id AND b.organization_id=i.organization_id AND b.deleted_at IS NULL LEFT JOIN tbl_energy_station s ON s.id=b.station_id AND s.organization_id=i.organization_id AND s.deleted_at IS NULL WHERE i.batch_id=ANY($1) AND i.organization_id=$2 AND i.deleted_at IS NULL ORDER BY i.id")
+      .bind(&ids).bind(access.org_id()).fetch_all(&mut **tx).await?;
     let user_ids: Vec<i64> = crate::common::uniq(rows.iter().filter_map(|r| r.submitted_by_user_id));
     let names = user_names(tx, &user_ids).await?;
     let mut views: Vec<(usize, DateTime<Utc>, i64, Value)> = rows
         .iter()
         .map(|r| {
             let mine: Vec<&ItemRow> = items.iter().filter(|i| i.batch_id == r.id).collect();
-            let pending = mine.iter().filter(|i| !is_closed(&i.status) && i.data["splitDocument"].as_bool()!=Some(true)).count();
+            let pending = mine.iter().filter(|i| i.data["splitDocument"].as_bool()!=Some(true) && (!is_closed(&i.status) || (i.status=="submitted" && summaries.iter().any(|s|s["itemId"]==i.id && s["approvalState"]!="approved")))).count();
             let mut wf = Map::new();
             for i in &mine {
                 if i.data["splitDocument"].as_bool()==Some(true) { continue; }
@@ -1033,6 +1042,7 @@ pub async fn list_batches(tx: &mut Tx<'_>, access: &OrgAccess, limit: Option<i64
                 "pendingCount": pending,
                 "billIds": mine.iter().filter_map(|i| i.bill_id).collect::<Vec<_>>(),
                 "workflowCounts": wf,
+                "attachments": summaries.iter().filter(|x|x["batchId"]==r.id).collect::<Vec<_>>(),
             });
             (usize::from(pending == 0), r.submitted_at, r.id, v)
         })

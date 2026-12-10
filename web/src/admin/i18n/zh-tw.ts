@@ -415,7 +415,7 @@ const customChineseTWMessages: TranslationMessages = {
       state: '狀態',
       assignType: '指定單別',
       review: '校對',
-      submit: '送審',
+      submit: '確認並送審',
       submitted: '已送審。',
       amountMismatch: '金額與合約不符',
       alreadyPaid: '這期已標記為已付',
@@ -636,7 +636,7 @@ const customChineseTWMessages: TranslationMessages = {
     // 送件 Console（收件台 ＋ 送單紀錄合併後的唯一資源）。
     ingest: {
       title: '送件',
-      listHint: '每一批是一次送件。四個數字要對得起來：上傳幾份 → 送審幾份、還有幾份待處理。未完成的排在最上面。',
+      listHint: '每批列出附件、對應案場與處理進度，未完成的排在最上面。審核通過後，資料齊全即自動交接 EF。',
       new: '新增送件',
       pendingBadge: '待處理 %{count}',
       continue: '繼續處理',
@@ -768,7 +768,7 @@ const customChineseTWMessages: TranslationMessages = {
       openExecution: '看流程單',
       // 「校對完卻沒送出」是**電費單的狀態** —— 所以這一格在這裡，不在 P12。
       unsubmitted: '尚未送審',
-      submit: '送審',
+      submit: '確認並送審',
       submitted: '已送審，流程開始跑了。',
       visibilityNote: '只顯示你參與的單據；具備「全組織流程檢視」權限者可看到全部。',
       field: {
@@ -1053,7 +1053,7 @@ const customChineseTWMessages: TranslationMessages = {
     reviewStatus: {
       pendingMatch: '待指認案場',
       pendingContract: '租約待設定（不影響電費審核）',
-      pendingReview: '待校對',
+      pendingReview: '未校對',
       reviewed: '已校對',
     },
     stationStatus: {

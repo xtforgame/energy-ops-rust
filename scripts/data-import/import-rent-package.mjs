@@ -8,12 +8,17 @@ const portable=v=>Array.isArray(v)?v.map(portable):v&&typeof v==='object'?Object
 const sourceEqual=(a,b)=>equal(portable(a),portable(b));
 const meter=v=>String(v??'').replace(/\D/g,'');
 const digest=v=>createHash('sha256').update(canonical(v)).digest('hex');
+function matchStations(entry,stations){
+ const key=meter(entry.customerNumber);
+ if(key)return key.length===11?stations.filter(s=>meter(s.customerNumber)===key):[];
+ return entry.projectCode?stations.filter(s=>s.projectCode===entry.projectCode):[];
+}
 export function planEntry(entry,stations,rules){
- const hits=stations.filter(s=>meter(s.customerNumber)===meter(entry.customerNumber));
- if(meter(entry.customerNumber).length!==11||hits.length!==1)throw Error('電號未唯一對應案場：'+entry.customerNumber);
+ const hits=matchStations(entry,stations);
+ if(hits.length!==1)throw Error('電號或專案未唯一對應案場：'+(entry.customerNumber??entry.projectCode));
  const s=hits[0];if(s.name!==entry.canonicalName)throw Error('案名與電費主表不符：'+entry.customerNumber);
  const matches=rules.filter(r=>r.rule.sourceKey===entry.after.sourceKey);
- const common={stationId:s.id,customerNumber:entry.customerNumber,name:s.name};
+ const common={stationId:s.id,customerNumber:entry.customerNumber,projectCode:entry.projectCode??null,name:s.name};
  if(matches.length>1)throw Error('已有重複規則：'+entry.customerNumber);
  if(!matches.length){
   if(rules.length)throw Error('已有其他來源規則，需先核對，未新增：'+entry.customerNumber);
@@ -50,8 +55,8 @@ export async function main(argv=process.argv.slice(2)){
   if(pack.schema!=='energy-rent-portable-v1')throw Error('Unknown package schema');
   const items=[],errors=[],seen=new Set();
   for(const entry of pack.items){try{
-   const key=meter(entry.customerNumber);if(seen.has(key))throw Error('資料包電號重複：'+key);seen.add(key);
-   const matches=stations.filter(s=>meter(s.customerNumber)===key);
+   const key=meter(entry.customerNumber)?'meter:'+meter(entry.customerNumber):'project:'+String(entry.projectCode??'');if(seen.has(key))throw Error('資料包對應鍵重複：'+key);seen.add(key);
+   const matches=matchStations(entry,stations);
    const rules=matches.length===1?(await request(`stations/${matches[0].id}/rent-rules`)).items:[];
    items.push(planEntry(entry,stations,rules));
   }catch(e){errors.push(e.message);}}
@@ -64,7 +69,7 @@ export async function main(argv=process.argv.slice(2)){
  if(plan.schema!=='energy-rent-plan-v1'||plan.base!==base||String(plan.org)!==org||plan.errors.length)throw Error('計畫目標或預檢不符');
  const keys=new Set();
  async function check(step){
-  const hit=stations.filter(s=>s.id===step.stationId&&meter(s.customerNumber)===meter(step.customerNumber)&&s.name===step.name);if(hit.length!==1)throw Error('案場自預檢後已變動');
+  const hit=matchStations(step,stations).filter(s=>s.id===step.stationId&&s.name===step.name);if(hit.length!==1)throw Error('案場自預檢後已變動');
   const all=(await request(`stations/${step.stationId}/rent-rules`)).items;
   const same=all.filter(r=>r.rule.sourceKey===step.after.sourceKey);
   if(same.length===1&&equal(same[0].rule,step.after))return 'unchanged';

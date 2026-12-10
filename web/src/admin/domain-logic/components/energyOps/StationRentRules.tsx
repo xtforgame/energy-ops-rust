@@ -9,7 +9,7 @@ import { rentRuleManageRoute } from './rentRule/routes';
 import { stationRoute } from './routes';
 
 type Assessment = RentReferenceData & {referenceRent?:string|null;formulaSummary?:string;readiness?:string;missingInputs?:string[];warnings?:string[];baseRentRaw?:string|null;baseRent?:string|null;taxRaw?:string|null;grossRentRaw?:string|null;tax?:string|null;grossRent?:string|null};
-type Rule = RentReferenceData & {paymentDeadline?:string|null;invoiceTiming?:string|null;sourceOwnerEvidence?:{name:string|null;amount?:string|number|null;paymentSchedule?:string|null;sourceSheet?:string;sourceRow?:number;noRent?:boolean}[];taxMode?:string|null;fixedAmount?:string|null;fixedUnit?:string|null;area?:string|null;areaUnit?:string|null;rateUnit?:string|null;rateAreaUnit?:string|null;minimumBasis?:string|null;unitRate?:string|null;ratePeriod?:string|null;minimumRent?:string|null;minimumUnit?:string|null;annualRent?:string|null;tolerancePercent?:string|null;partyGroup?:{label:string;count:number|null;members:{name:string;share?:string|null}[];allocationStatus:string};calculationType?:string;sourceValues?:Record<string,unknown>;sourceRow?:number;sourceProjectCode?:string;notes?:string[];payee?:string|null;basis?:string|null;percent?:string|null;taxPercent?:string|null;rounding?:string|null;transfer?:boolean|null;cycleMonths?:number|null;cycleAnchor?:string|null;validFrom?:string|null;validTo:string|null;status:string;ruleSource:string;leaseEvidence:{status:string;attachmentIds:number[]}};
+type Rule = RentReferenceData & {feedInTariff?:string|null;paymentDeadline?:string|null;invoiceTiming?:string|null;sourceOwnerEvidence?:{name:string|null;amount?:string|number|null;paymentSchedule?:string|null;sourceSheet?:string;sourceRow?:number;noRent?:boolean}[];taxMode?:string|null;fixedAmount?:string|null;fixedUnit?:string|null;area?:string|null;areaUnit?:string|null;rateUnit?:string|null;rateAreaUnit?:string|null;minimumBasis?:string|null;unitRate?:string|null;ratePeriod?:string|null;minimumRent?:string|null;minimumUnit?:string|null;annualRent?:string|null;tolerancePercent?:string|null;partyGroup?:{label:string;count:number|null;members:{name:string;share?:string|null}[];allocationStatus:string};calculationType?:string;sourceValues?:Record<string,unknown>;sourceRow?:number;sourceProjectCode?:string;notes?:string[];payee?:string|null;basis?:string|null;percent?:string|null;taxPercent?:string|null;rounding?:string|null;transfer?:boolean|null;cycleMonths?:number|null;cycleAnchor?:string|null;validFrom?:string|null;validTo:string|null;status:string;ruleSource:string;leaseEvidence:{status:string;attachmentIds:number[]}};
 type Entry = {id:number;version:number;rule:Rule;assessment?:Assessment};
 const evidenceLabels:Record<string,string> = {missing:'合約尚缺',excerpt:'已有租金頁摘錄',complete:'完整合約已備'};
 const sourceTerms:Record<string,string> = {AS:'面積',AT:'申報地價',AU:'年租率',AV:'稅額',AW:'固定金額',AY:'收入含稅',AZ:'稅額處理',BA:'比例',BB:'金額',BC:'週期',BD:'付款時點'};
@@ -40,9 +40,9 @@ export default function StationRentRules({base,stationId,primaryShown=false,prim
   React.useEffect(()=>{void load();},[load]);
   const edit=(entry:Entry|null)=>{setEditing(entry);setForm(entry?{...entry.rule,leaseEvidence:{...entry.rule.leaseEvidence}}:emptyRule());setAttachments(entry?.rule.leaseEvidence.attachmentIds.join('、')??'');setError('');setOpen(true);};
   const change=(key:keyof Rule,value:unknown)=>setForm(f=>({...f,[key]:value}));
-  const unsupported=!!form.calculationType&&!['percentage','fixed','areaRate','percentageFloor','annualReference','notApplicable'].includes(form.calculationType);
-  const confirmationUnsupported=!!form.calculationType&&!['percentage','fixed','areaRate','percentageFloor','annualReference'].includes(form.calculationType);
-  const isPercentage=!form.calculationType||['percentage','percentageFloor','annualReference'].includes(form.calculationType);
+  const unsupported=!!form.calculationType&&!['percentage','fixed','areaRate','percentageFloor','annualReference','generationTariff','notApplicable'].includes(form.calculationType);
+  const confirmationUnsupported=!!form.calculationType&&!['percentage','fixed','areaRate','percentageFloor','annualReference','generationTariff'].includes(form.calculationType);
+  const isPercentage=!form.calculationType||['percentage','percentageFloor','annualReference','generationTariff'].includes(form.calculationType);
   const confirming=form.status==='confirmed';
   const missingFields = confirming ? confirmBlockers(form, isPercentage, confirmationUnsupported) : [];
   const paymentNeedsInput = confirming && (!form.cycleMonths || !form.rounding || (isPercentage && form.transfer == null));
@@ -100,7 +100,7 @@ export function confirmBlockers(form: Partial<Rule>, isPercentage: boolean, unsu
     [form.taxPercent, '租金稅率（%）'], [form.validFrom, '規則生效日'], [form.cycleAnchor, '週期起算日'],
     [form.cycleMonths, '付款週期（月）'], [form.rounding, '進位方式'],
   );
-  if (isPercentage) fields.push([form.basis, '收入基底'], [form.transfer, '是否已轉供']);
+  if (isPercentage) { if(kind!=='generationTariff')fields.push([form.basis, '收入基底']);fields.push([form.transfer, '是否已轉供']); }
   if (kind === 'fixed') fields.push([form.fixedAmount, '固定租金金額（元）'], [form.fixedUnit, '固定租金時間單位']);
   if (kind === 'areaRate') fields.push([form.area, '面積'], [form.areaUnit, '面積單位'], [form.unitRate, '每單位面積租金（元）'], [form.rateAreaUnit ?? form.rateUnit, '單價對應面積單位'], [form.ratePeriod, '面積租金時間單位']);
   if (kind === 'percentageFloor') fields.push([form.minimumRent, '保底租金（元）'], [form.minimumBasis, '保底金額稅基'], [form.minimumUnit, '保底租金時間單位']);
@@ -108,7 +108,7 @@ export function confirmBlockers(form: Partial<Rule>, isPercentage: boolean, unsu
   const missing = fields.filter(([value]) => value == null || String(value).trim() === '').map(([, label]) => label);
   return unsupported ? ['此公式尚不支援確認（請保留待確認）', ...missing] : missing;
 }
-const calculationLabels:Record<string,string>={notApplicable:'不需付租金',percentage:'收入比例',fixed:'固定租金',areaRate:'面積計租',percentageFloor:'收入比例與保底比較',annualReference:'年租金參考比較'};
+const calculationLabels:Record<string,string>={notApplicable:'不需付租金',percentage:'收入比例',fixed:'固定租金',areaRate:'面積計租',percentageFloor:'收入比例與保底比較',annualReference:'年租金參考比較',generationTariff:'度數 × 躉購費率 × 比例'};
 function fallbackFormula(r:Rule){
  if(r.calculationType==='notApplicable'&&r.rentRequired===false)return '業主自建案，不需付租金；不影響電費流程';
  if(r.calculationType==='fixed')return `固定租金 ${r.fixedAmount??'金額待補'} 元／${r.fixedUnit??'時間單位待補'}`;
@@ -119,11 +119,13 @@ function fallbackFormula(r:Rule){
 function UnitField({label,value,onChange,required}:{label:string;required:boolean;value?:string|null;onChange:(v:string|null)=>void}){return <TextField select required={required} label={label} value={value??''} onChange={e=>onChange(e.target.value||null)}><MenuItem value="">待確認</MenuItem><MenuItem value="month">每月</MenuItem><MenuItem value="year">每年</MenuItem><MenuItem value="cycle">每付款週期</MenuItem></TextField>;}
 function RuleTrial({entry,endpoint}:{entry:Entry;endpoint:string}){
  const [income,setIncome]=React.useState(''),[months,setMonths]=React.useState(''),[result,setResult]=React.useState<Assessment|null>(null),[error,setError]=React.useState(''),[loading,setLoading]=React.useState(false);
+ const [kwh,setKwh]=React.useState(''),[tariff,setTariff]=React.useState('');
  const a=result??entry.assessment;
- const preview=async()=>{setLoading(true);setError('');setResult(null);try{const {data}=await energyHttp.post(`${endpoint}/${entry.id}/preview`,{...(income.trim()?{incomeAmount:income.trim()}:{}),...(months?{periodMonths:Number(months)}:{})});setResult(data);}catch{setError('試算失敗，請核對收入、期間與規則後重試。');}finally{setLoading(false);}};
+ const preview=async()=>{setLoading(true);setError('');setResult(null);try{const {data}=await energyHttp.post(`${endpoint}/${entry.id}/preview`,{...(entry.rule.calculationType==='generationTariff'?{generationKwh:kwh,feedInTariff:tariff}:{}),...(income.trim()?{incomeAmount:income.trim()}:{}),...(months?{periodMonths:Number(months)}:{})});setResult(data);}catch{setError('試算失敗，請核對收入、期間與規則後重試。');}finally{setLoading(false);}};
  const invalidate=()=>{setResult(null);setError('');};
  return <FormDisclosure title={`公式試算與待補條件 #${entry.id}`}>
   <Typography variant="body2" color="text.secondary">手動試算，不是實際帳單或付款申請。可先計算已知公式；稅額、進位與分配條件分別核對。</Typography>
+  {entry.rule.calculationType==='generationTariff'&&<Stack direction="row" spacing={2}><TextField label="發電度數" value={kwh} onChange={e=>{setKwh(e.target.value);invalidate();}}/><TextField label="躉購費率（元／度）" value={tariff} onChange={e=>{setTariff(e.target.value);invalidate();}}/></Stack>}
   <Stack direction={{xs:'column',sm:'row'}} spacing={2}><TextField disabled={loading} label={`手動收入（元）#${entry.id}`} value={income} onChange={e=>{setIncome(e.target.value);invalidate();}} helperText="依上方收入基底填寫；固定或面積租金可留空"/><TextField disabled={loading} label={`試算期間（月）#${entry.id}`} type="number" value={months} inputProps={{min:1,step:1}} onChange={e=>{setMonths(e.target.value);invalidate();}} helperText="依實際欲比較的期間輸入"/><Button disabled={loading} onClick={preview}>{loading?'試算中…':'手動試算'}</Button></Stack>
   {error&&<Alert severity="error">{error}</Alert>}
   <Box>
@@ -148,7 +150,7 @@ function paymentSummary(r:Rule){
 }
 
 function knownConditions(r:Rule){
- const fields:[keyof Rule,string][]=[['percent','租金比例 %'],['basis','收入基底'],['fixedAmount','固定金額'],['fixedUnit','固定金額單位'],['area','面積'],['areaUnit','面積單位'],['rateAreaUnit','單價對應面積單位'],['rateUnit','原單價面積單位'],['unitRate','面積單價'],['ratePeriod','單價期間'],['minimumRent','保底金額'],['minimumUnit','保底期間'],['minimumBasis','保底金額稅基'],['annualRent','契約年租金'],['tolerancePercent','比較門檻 %'],['taxMode','稅額處理'],['taxPercent','稅率 %']];
+ const fields:[keyof Rule,string][]=[['feedInTariff','躉購費率（元／度）'],['percent','租金比例 %'],['basis','收入基底'],['fixedAmount','固定金額'],['fixedUnit','固定金額單位'],['area','面積'],['areaUnit','面積單位'],['rateAreaUnit','單價對應面積單位'],['rateUnit','原單價面積單位'],['unitRate','面積單價'],['ratePeriod','單價期間'],['minimumRent','保底金額'],['minimumUnit','保底期間'],['minimumBasis','保底金額稅基'],['annualRent','契約年租金'],['tolerancePercent','比較門檻 %'],['taxMode','稅額處理'],['taxPercent','稅率 %']];
  const labels:Record<string,string>={included:'內含稅額',added:'外加稅額',gross:'含稅',untaxed:'未稅',month:'每月',year:'每年',cycle:'每付款週期'};
  return fields.filter(([k])=>r[k]!=null&&r[k]!=='').map(([k,label])=>`${label}：${labels[String(r[k])]??String(r[k])}`).join('；')||'來源原文已保留，數值尚待核對';
 }

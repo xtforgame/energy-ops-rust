@@ -65,3 +65,11 @@ test('HTTP plan/apply/readback/repeat updates once and creates once',async()=>{
   assert.equal(stored[1000].length,1);assert.deepEqual(stored[999][0].rule.leaseEvidence.attachmentIds,[777]);
  }finally{await new Promise(resolve=>server.close(resolve));fs.rmSync(tmp,{recursive:true,force:true});}
 });
+
+test('missing meter uses a unique project code, never a shared site name',()=>{
+ const e={...entry,customerNumber:null,projectCode:'P1'};
+ const sites=[{id:7,name:entry.canonicalName,customerNumber:null,projectCode:'P1'},{id:8,name:entry.canonicalName,projectCode:'P2'}];
+ assert.equal(planEntry(e,sites,[]).stationId,7);
+ assert.throws(()=>planEntry({...e,projectCode:null},sites,[]));
+ assert.throws(()=>planEntry(e,[...sites,{...sites[0],id:9}],[]));
+});

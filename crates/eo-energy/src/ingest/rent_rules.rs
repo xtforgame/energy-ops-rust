@@ -75,7 +75,13 @@ pub async fn save(core:Core,user:CurrentUser,meta:RequestMeta,path:web::Path<(i6
 /// Auto candidates never merge into manual historical worksheets.
 pub async fn append(core:&CoreRef,org:i64,sid:i64,station:&Value,items:&mut Vec<Value>,filter:Option<(chrono::NaiveDate,chrono::NaiveDate)>)->ApiResult<()>{
  let scheduled:Vec<(i64,chrono::NaiveDate)>=sqlx::query_as("SELECT rule_id,period_start FROM tbl_energy_rent_schedule_period WHERE organization_id=$1 AND station_id=$2").bind(org).bind(sid).fetch_all(&core.pool).await?;
- let rules=load(core,org,sid).await?;
+ let mut rules=load(core,org,sid).await?;
+ // Shared meters retain project-specific candidates; never pick an arbitrary rate.
+ let related:Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_object('id',r.id,'version',r.version,'rule',r.rule,'relatedProject',s.project_code,'relatedStationId',s.id) FROM tbl_energy_station_rent_rule r JOIN tbl_energy_station s ON s.id=r.station_id AND s.organization_id=r.organization_id AND s.deleted_at IS NULL JOIN tbl_energy_station current ON current.id=$2 AND current.organization_id=r.organization_id WHERE r.organization_id=$1 AND r.station_id<>$2 AND NULLIF(regexp_replace(r.rule->>'sourceMeter','[^0-9]','','g'),'')=current.customer_number_key ORDER BY r.id")
+ .bind(org).bind(sid).fetch_all(&core.pool).await?;
+ let mut groups=std::collections::BTreeSet::new();
+ for row in related {let group=row["rule"]["sharedGroupKey"].as_str().map(str::to_owned);if group.is_none_or(|g|groups.insert(g)){rules.push(row);}}
+
  let bills:Vec<BillRow>=sqlx::query_as(&format!("SELECT {BILL_COLS} FROM tbl_energy_bill b WHERE organization_id=$1 AND station_id=$2 AND deleted_at IS NULL AND (NOT EXISTS(SELECT 1 FROM tbl_energy_ingest_item i WHERE i.organization_id=b.organization_id AND i.bill_id=b.id) OR EXISTS(SELECT 1 FROM tbl_energy_ingest_item i WHERE i.organization_id=b.organization_id AND i.bill_id=b.id AND i.deleted_at IS NULL AND i.status<>'discarded')) ORDER BY billing_period_start,id")).bind(org).bind(sid).fetch_all(&core.pool).await?;
  let mut sources=Vec::new();
  let attachment_ids:Vec<i64>=bills.iter().filter_map(|b|b.source_attachment_id).collect();
@@ -83,7 +89,7 @@ pub async fn append(core:&CoreRef,org:i64,sid:i64,station:&Value,items:&mut Vec<
  for b in &bills{
   let attached=if let Some(id)=b.source_attachment_id{let mut tx=core.pool.begin().await?;crate::attachments::service::attachment_in_org(&mut tx,org,id).await.is_ok()}else{false};
   let page=eo_domain::taipower_extractor::as_canonical_record(&b.ocr_raw).and_then(|record|record.fields.get("electricityFeeTotal").or_else(||record.fields.get("purchaseEnergyFee")).and_then(|f|f.evidence.as_ref()).and_then(|ev|ev.page_number)).filter(|p|*p>0);
-  sources.push(json!({"id":b.id,"page":page,"docType":b.effective_doc_type().as_str(),"start":b.billing_period_start,"end":b.billing_period_end,"electricityFeeTotal":b.field_value("electricityFeeTotal"),"purchaseEnergyFee":b.field_value("purchaseEnergyFee"),"kwh":if b.generation_kwh.is_some(){b.field_value("generationKwh")}else{b.field_value("purchaseKwh")},"attachmentId":if attached{b.source_attachment_id}else{None}}));
+  sources.push(json!({"id":b.id,"page":page,"docType":b.effective_doc_type().as_str(),"start":b.billing_period_start,"end":b.billing_period_end,"electricityFeeTotal":b.field_value("electricityFeeTotal"),"purchaseEnergyFee":b.field_value("purchaseEnergyFee"),"unitPrice":b.field_value("purchaseUnitPrice"),"kwh":if b.generation_kwh.is_some(){b.field_value("generationKwh")}else{b.field_value("purchaseKwh")},"attachmentId":if attached{b.source_attachment_id}else{None}}));
  }
  for source in &mut sources{source["sourceHash"]=source["attachmentId"].as_i64().and_then(|id|hashes.get(&id)).map(|h|json!(h)).unwrap_or(Value::Null);}
  let sources=unique_document_sources(sources);
@@ -112,7 +118,7 @@ fn candidate_cycles(rule:&Value,dates:impl IntoIterator<Item=chrono::NaiveDate>,
 fn finance_summary(item:&mut Value,rule:&Value){
  use chrono::{NaiveDate,Days};
  let amounts:Vec<Value>=item["sourceContributions"].as_array().into_iter().flatten().filter(|c|{
-  let v=&c["income"];let s=v.as_str().map(str::to_owned).unwrap_or_else(||v.to_string());
+  let v=if c["income"].is_null(){&c["sourceContributionRaw"]}else{&c["income"]};let s=v.as_str().map(str::to_owned).unwrap_or_else(||v.to_string());
   s.parse::<rust_decimal::Decimal>().is_ok()
  }).cloned().collect();
  if !amounts.is_empty(){
@@ -154,7 +160,7 @@ fn finance_summary(item:&mut Value,rule:&Value){
 
 fn decorate(item:&mut Value,row:&Value,sid:i64,station:&Value){
  let rule=&row["rule"];
- for key in ["payee","basis","percent","taxPercent","taxMode","rounding","ruleSource","invoiceTiming","paymentDeadline","calculationType","notes","rentRequired"] {
+ for key in ["payee","basis","percent","taxPercent","taxMode","rounding","ruleSource","invoiceTiming","paymentDeadline","calculationType","notes","rentRequired","payeeKind","paymentEvidencePatterns","paymentEvidenceSource","requiredEvidenceKinds"] {
   if item[key].is_null(){item[key]=rule[key].clone();}
  }
  if !item["paymentDeadline"].as_str().is_some_and(|s|!s.trim().is_empty()) {
@@ -164,6 +170,13 @@ fn decorate(item:&mut Value,row:&Value,sid:i64,station:&Value){
  if item["issues"].is_null(){item["issues"]=json!([]);}
  item["customerNumber"]=station["customerNumber"].clone();
  item["assessment"]=eo_domain::rent_rules::assess(rule,&json!({}));item["status"]=rule["status"].clone();item["ruleId"]=row["id"].clone();item["ruleVersion"]=row["version"].clone();item["stationId"]=json!(sid);item["stationName"]=station["name"].clone();item["evidenceStatus"]=rule["leaseEvidence"]["status"].clone();item["leaseEvidence"]=rule["leaseEvidence"].clone();
+ if !row["relatedProject"].is_null(){
+  item["relatedProjectCode"]=row["relatedProject"].clone();item["relatedStationId"]=row["relatedStationId"].clone();
+  item["stationName"]=json!(format!("{}（專案 {}）",station["name"].as_str().unwrap_or(""),row["relatedProject"].as_str().unwrap_or("")));
+  item["grossRent"]=Value::Null;item["paymentAllowed"]=json!(false);
+  let reason=json!("同電號有不同專案租金條件；此處呈現公式試算，需確認本張單據所屬專案，不重複申請付款");
+  for key in ["sourceBlockers","issues"]{let mut a=item[key].as_array().cloned().unwrap_or_default();a.push(reason.clone());item[key]=json!(a);}
+ }
  finance_summary(item,rule);
 }
 

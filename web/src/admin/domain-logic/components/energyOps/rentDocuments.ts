@@ -1,6 +1,6 @@
 export type InvoiceTiming = 'unknown' | 'before' | 'later';
 type Source = {source:string;attachmentId:number;page:number;sourceRow?:string;billId?:number};
-type Draft = {sourceContributions?:Partial<Source>[];application?:{voucherAttachmentIds?:number[];state?:string;draftRevision?:number};grossRent:string|null;issues:string[];lines:Source[];inputMethod?:string;evidenceStatus?:string;leaseEvidence?:{status:string;attachmentIds:number[]}};
+type Draft = {payeeKind?:string;paymentEvidencePatterns?:string[];requiredEvidenceKinds?:string[];sourceContributions?:Partial<Source>[];application?:{voucherAttachmentIds?:number[];state?:string;draftRevision?:number};grossRent:string|null;issues:string[];lines:Source[];inputMethod?:string;evidenceStatus?:string;leaseEvidence?:{status:string;attachmentIds:number[]}};
 export function rentDocumentChecklist(r:Draft, invoiceTiming:InvoiceTiming) {
  const refs=(source:string)=>{const rows=r.lines.filter(l=>l.source===source);return rows.length?rows:(r.sourceContributions??[]).filter(l=>l.source===source&&l.attachmentId).map(l=>({source,attachmentId:l.attachmentId!,page:l.page??0,billId:l.billId}));};
  const sourceStatus=(source:string,empty:string)=>{
@@ -15,7 +15,8 @@ export function rentDocumentChecklist(r:Draft, invoiceTiming:InvoiceTiming) {
   {key:'contract',label:'合約租金頁面截圖',status:r.evidenceStatus==='complete'?'完整合約已備（請核對附件）':r.evidenceStatus==='excerpt'?'已有租金頁摘錄（完整合約待補）':'待附合約租金頁面',references:(r.leaseEvidence?.attachmentIds??[]).map(attachmentId=>({source:'lease',attachmentId,page:0}))},
   {key:'taipower',label:'台電電費單',status:sourceStatus('taipower','尚未引用台電來源'),references:refs('taipower')},
   {key:'transfer',label:'轉供電費單',status:sourceStatus('transfer','尚未引用；待確認是否適用'),references:refs('transfer')},
-  {key:'invoice',label:'地主發票／收據',status:(r.application?.voucherAttachmentIds?.length??0)>0?`已連結 ${r.application!.voucherAttachmentIds!.length} 份憑證（請核對內容）`:invoiceTiming==='later'?'發票待後補（尚未收到）':invoiceTiming==='before'?'申請前需附發票（尚未確認收件）':'先附／後補待確認',references:(r.application?.voucherAttachmentIds??[]).map(attachmentId=>({source:'voucher',attachmentId,page:0}))},
+  {key:'invoice',label:r.payeeKind==='individual'?'個人地主憑證':'地主發票／收據',status:r.payeeKind==='individual'?'使用租金計算表，不要求個人地主開立發票':(r.application?.voucherAttachmentIds?.length??0)>0?`已連結 ${r.application!.voucherAttachmentIds!.length} 份憑證（請核對內容）`:invoiceTiming==='later'?'發票待後補（尚未收到）':invoiceTiming==='before'?'申請前需附發票（尚未確認收件）':'先附／後補待確認',references:(r.application?.voucherAttachmentIds??[]).map(attachmentId=>({source:'voucher',attachmentId,page:0}))},
+  ...(r.requiredEvidenceKinds??[]).map(key=>({key,label:key==='paymentLetter'?'租金付款函文':key==='accountantAttestation'?'會計師簽證文件':key,status:'依案場規則需備妥，尚待連結及核對本期附件',references:[] as Source[]})),
  ];
 }
 export const escapeRentHtml=(s:unknown)=>String(s??'待確認').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]!));

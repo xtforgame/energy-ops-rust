@@ -33,15 +33,15 @@ export interface FieldDef {
 }
 export interface GroupDef { id: 'calc' | 'pay' | 'basis'; title: string; fields: FieldDef[] }
 
-export const PCT_TYPES = ['percentage', 'percentageFloor', 'annualReference'];
+export const PCT_TYPES = ['percentage', 'percentageFloor', 'annualReference', 'generationTariff'];
 export const TYPE_LABEL: Record<string, string> = {
-  fixed: '固定租金', areaRate: '面積計租', percentage: '售電收入比例', percentageFloor: '收入比例與保底比較', annualReference: '年租金參考比較',
+  fixed: '固定租金', areaRate: '面積計租', percentage: '售電收入比例', percentageFloor: '收入比例與保底比較', annualReference: '年租金參考比較', generationTariff:'度數 × 躉購費率 × 比例',
 };
-/** 合約租金代號 → 可選類型（與 RentRuleTask 相同；R-D 沒有可確認的類型）。 */
+/** 合約租金代號 → 可選類型（與 RentRuleTask 相同；R-D 使用度數乘費率）。 */
 export const TYPES_BY_CODE: Record<string, string[]> = {
-  'R-A': ['fixed', 'areaRate'], 'R-B': ['percentage', 'percentageFloor'], 'R-C': ['annualReference'], 'R-D': [],
+  'R-A': ['fixed', 'areaRate'], 'R-B': ['percentage', 'percentageFloor'], 'R-C': ['annualReference'], 'R-D': ['generationTariff'],
 };
-export const CODE_LABEL: Record<string, string> = { 'R-0': '不付租金', 'R-A': '固定金額', 'R-B': '售電收入比例', 'R-C': '級距', 'R-D': '度數×差購費率' };
+export const CODE_LABEL: Record<string, string> = { 'R-0': '不付租金', 'R-A': '固定金額', 'R-B': '售電收入比例', 'R-C': '級距', 'R-D': '度數×躉購費率' };
 const UNIT: Array<[string, string]> = [['month', '每月'], ['year', '每年'], ['cycle', '每付款週期']];
 
 const isPct = (a: Answers) => PCT_TYPES.includes(a.calculationType);
@@ -71,8 +71,9 @@ export const GROUPS: GroupDef[] = [
       { key: 'unitRate', label: '每單位面積租金（元）', kind: 'number', required: true, shown: type('areaRate'), check: num(0, null, '單價') },
       { key: 'rateAreaUnit', label: '單價對應面積單位', kind: 'text', required: true, shown: type('areaRate') },
       { key: 'ratePeriod', label: '單價是每', kind: 'select', required: true, shown: type('areaRate'), options: UNIT },
+      { key:'feedInTariff',label:'躉購費率（元／度，依合約或原單）',kind:'number',required:false,shown:type('generationTariff'),check:num(0,null,'躉購費率'),hint:'可保存適用費率；未提供時需從單據取得，不能以售電收入替代' },
       { key: 'percent', label: '租金比例（%）', kind: 'number', required: true, shown: isPct, check: num(0, 100, '租金比例') },
-      { key: 'basis', label: '收入基底', kind: 'select', required: true, shown: isPct, options: [['untaxed', '未稅售電收入'], ['gross', '含稅售電收入']] },
+      { key: 'basis', label: '收入基底', kind: 'select', required: true, shown: (a)=>isPct(a)&&a.calculationType!=='generationTariff', options: [['untaxed', '未稅售電收入'], ['gross', '含稅售電收入']] },
       { key: 'transfer', label: '收入來源', kind: 'bool', required: true, shown: isPct, options: [['false', '只有台電單'], ['true', '台電單＋轉供單']] },
       { key: 'minimumRent', label: '保底租金（元）', kind: 'number', required: true, shown: type('percentageFloor'), check: num(0, null, '保底租金') },
       { key: 'minimumBasis', label: '保底金額稅基', kind: 'select', required: true, shown: type('percentageFloor'), options: [['untaxed', '未稅'], ['gross', '含稅']] },

@@ -994,7 +994,7 @@ const BillDetailBody: React.FC<BillDetailBodyProps> = ({ billId, onBack, queue }
                   （C7 增補 A —— 這是它必須出現的三個地方之一）。 */}
               <Box mt={2} data-testid="review-actions" data-count={openTaskId ? actions.length : 0}>
                 {execution.status === 'completed' ? (
-                  <Alert severity="success" data-testid="review-completed">辨識資料已審核通過。請核對申請預覽，按「確認內容並自動填入 EF」接續辦理；不用下載 CSV。</Alert>
+                  <Alert severity="success" data-testid="review-completed">辨識資料已審核通過。資料齊全時已自動建立 EF 填表任務；可開啟下方表單查看進度與缺項，尚未送出 EasyFlow。</Alert>
                 ) : openTaskId ? (
                   queue ? queueActionBar() : (
                     /**

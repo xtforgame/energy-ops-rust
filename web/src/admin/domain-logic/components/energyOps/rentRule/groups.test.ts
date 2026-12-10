@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { confirmBlockers } from '../StationRentRules';
-import { GROUPS, buildPayload, invalidIn, missingIn, totalMissing, type Answers, type Ctx } from './groups';
+import { TYPES_BY_CODE, visibleFields, GROUPS, buildPayload, invalidIn, missingIn, totalMissing, type Answers, type Ctx } from './groups';
 
 const ctx: Ctx = { allowedTypes: ['percentage', 'percentageFloor'], payeeEditable: false };
 const g = (id: string) => GROUPS.find((x) => x.id === id)!;
@@ -75,4 +75,12 @@ describe('buildPayload', () => {
   it('稅率 0 照實送出，不被當成空值', () => {
     expect(buildPayload(null, { ...pctFull, taxPercent: '0' }, ctx, 'pending').taxPercent).toBe('0');
   });
+});
+
+it('R-D exposes the tariff and retains it in the saved rule',()=>{
+ const a={...pctFull,calculationType:'generationTariff',feedInTariff:'5',basis:''};const c={...ctx,allowedTypes:TYPES_BY_CODE['R-D']};
+ expect(c.allowedTypes).toEqual(['generationTariff']);
+ expect(visibleFields(g('calc'),a,c).some(f=>f.key==='feedInTariff')).toBe(true);
+ expect(visibleFields(g('calc'),a,c).some(f=>f.key==='basis')).toBe(false);
+ expect(buildPayload(null,a,c,'pending').feedInTariff).toBe('5');
 });

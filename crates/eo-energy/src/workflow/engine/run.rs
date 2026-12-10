@@ -125,7 +125,7 @@ async fn mark_subject_approved(tx: &mut Tx<'_>, ctx: &Ctx, exec: &ExecutionRow) 
             .bind(id).bind(exec.organization_id).execute(&mut **tx).await?;
     }
     if exec.subject_type == "energyBill" {
-        crate::ingest::ef_tasks::enqueue_bill(tx,ctx,id).await?;
+        crate::ingest::ef_tasks::approve_and_enqueue_bill(tx,ctx,id).await?;
     }
     Ok(())
 }

@@ -29,7 +29,7 @@ export function dataOperations(type,f){
  radio('廠商','013',1);
  text('申請摘要',P+base+'031_txt',f.summary);
  text('付款對象','[data-energy-payee="true"]',f.counterpartyName||f.payee);
- ops.push({label:'費用說明',semantic:true,value:f.expenseDescription,kind:f.expenseDescription?'text':'missing'});
+ if(f.expenseDescription||f.applicationKind==='rent')ops.push({label:'費用說明',semantic:true,value:f.expenseDescription,kind:f.expenseDescription?'text':'missing'});
  const methods={'現金':0,'匯款':1,'匯款(請附存摺影本)':1,'匯款（請附存摺影本）':1,'支票':2,'自動扣款':3,'預支報銷':4};
  if(Object.hasOwn(methods,f.paymentMethod))radio('付款方式','020',methods[f.paymentMethod]);else ops.push({label:'付款方式',kind:'missing'});
  if(f.paymentDate){radio('指定付款日','022',1);text('付款日期',P+base+'023_txt',date(f.paymentDate));}else if(f.applicationKind!=='rent'&&f.paymentTerms==='依公司正常請款規定')radio('付款條件','022',0);else ops.push({label:'付款日期',kind:'missing'});
