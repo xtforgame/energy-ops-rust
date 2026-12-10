@@ -93,7 +93,7 @@ impl BillRow {
 
     /// 分支條件的屬性快照（金額門檻）。
     pub fn review_group(&self) -> Option<&str> {
-        self.data["reviewGroup"].as_str().or_else(|| (self.effective_doc_type()!=EnergyDocType::RetailerSale).then_some("bill-reviewers"))
+        self.data["reviewGroup"].as_str().or_else(|| default_review_group(self.effective_doc_type(), &self.ocr_raw))
     }
     pub fn attributes(&self) -> Value {
         json!({ "reviewGroup":self.review_group(), "bill": { "totalAmount": self.total_amount.and_then(|d| d.to_f64()).unwrap_or(0.0) } })
@@ -1225,4 +1225,19 @@ mod tests {
         assert!(!same_value(Some(&json!("03-1111-2222")), Some(&json!("99-0000-0000"))));
         assert!(!same_value(Some(&json!(null)), Some(&json!(0))));
     }
+}
+
+// Recognized Tianneng invoices use the already defined Tianneng review group.
+// Other retailers remain unassigned rather than being sent to the wrong team.
+fn default_review_group(kind:EnergyDocType,raw:&Value)->Option<&'static str>{
+ if kind!=EnergyDocType::RetailerSale{return Some("bill-reviewers")}
+ let f=&raw["record"]["fields"]["buyerName"];
+ if matches!(f["status"].as_str(),Some("confirmed"|"extracted"|"ocr_extracted")) && matches!(f["value"].as_str().map(str::trim),Some("天能綠電"|"天能綠電股份有限公司")){Some("tianneng-reviewers")}else{None}
+}
+#[cfg(test)]mod automatic_review_group_tests{use super::*;
+ #[test]fn only_known_tianneng_routes_automatically(){
+ let r=json!({"record":{"fields":{"buyerName":{"value":"天能綠電股份有限公司","status":"extracted"}}}});
+ assert_eq!(default_review_group(EnergyDocType::RetailerSale,&r),Some("tianneng-reviewers"));
+ assert_eq!(default_review_group(EnergyDocType::RetailerSale,&json!({})),None);
+ }
 }

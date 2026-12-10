@@ -29,6 +29,7 @@ pub fn missing_handoff_fields(application: &Value) -> Vec<String> {
         let value=fields.and_then(|f|f.iter().find(|f|f["key"]==key)).and_then(|f|f["value"].as_str()).filter(|s|!s.trim().is_empty());
         if value.is_none() || (["applicationDate","expectedReceiptDate"].contains(&key) && value.is_some_and(|v|chrono::NaiveDate::parse_from_str(v,"%Y-%m-%d").is_err())) {missing.push(key.to_string());}
     }
+    if application["applicationType"]=="payment" && application["lineItemsReconciled"]!=true {missing.push("paymentLineItems".into());}
     if application["attachments"].as_array().is_none_or(|a|a.is_empty()){missing.push("sourceAttachment".into());}
     if application["invoiceSop"]["key"]=="tianneng_invoice" && application["invoiceAttachmentPairing"]["state"]!="matched" {missing.push("tiannengAttachmentPair".into());}
     missing
@@ -76,11 +77,12 @@ fn field(fields: &mut Vec<Value>, key: &str, label: &str, value: Option<String>,
 }
 
 pub fn build_application(bill: &Value, station: &Value, attachments: &Value) -> Value {
-    let kind = match bill["docType"].as_str().unwrap_or("") {
+    let companion = bill["docType"]=="renewableSurplus" && bill["applicationPurpose"]=="payment";
+    let kind = if companion {"payment"} else {match bill["docType"].as_str().unwrap_or("") {
         "renewableSurplus" | "retailerSale" => "invoice",
         "renewableNoSurplus" | "consumptionDevice" | "consumptionDeviceRental" | "consumptionBill" => "payment",
         _ => "unconfirmed",
-    };
+    }};
     let mut detail = bill["detailFields"].clone();
     if !detail.is_object() { detail = json!({}); }
     // Legacy platform detail omitted this canonical field. Use OCR's explicit subtotal only
@@ -127,7 +129,7 @@ pub fn build_application(bill: &Value, station: &Value, attachments: &Value) -> 
         if retailer {"原單發票買受人名稱（缺值不沿用台電對象）"}else if counterparty.is_some() {"station.invoice.counterpartyName"} else {"依台電原單服務區處整理名稱；已設定的對象主檔優先"});
     field(&mut fields,"serviceDepartment","原單服務部門",text(&detail["serviceDepartment"]),"bill.detailFields.serviceDepartment（保留原文）");
     for (key,label) in [("purchaseEnergyFee","購電電費（未稅）"),("businessTax","營業稅"),("electricityFeeTotal","電費合計"),
-        ("meterRentalFee","電表租費（原始正負號）"),("usageEnergyFee","設備發電使用電費"),("payableTotal","應付總金額（明細）"),
+        ("meterRentalFee","電表租費（原始正負號）"),("latePaymentFee","遲付費用"),("usageEnergyFee","設備發電使用電費"),("payableTotal","應付總金額（明細）"),
         ("baseEnergyFee","基本電費（約定）"),("flowEnergyFee","流動電費"),("powerFactorAdjustmentFee","功率因數調整費"),
         ("meterReadingDiscount","電子帳單優惠減收金額"),("electricityAdjustmentAmount","電價調整金額"),("taxBeforeAmount","稅前應繳總金額")] {
         let source = if key == "meterRentalFee" && rental_from_subtotal { "bill.ocrRaw.record.fields.meterRentalSubtotal（原單電表租費小計）".into() }
@@ -136,7 +138,10 @@ pub fn build_application(bill: &Value, station: &Value, attachments: &Value) -> 
         field(&mut fields,key,label,amount(&detail[key]),&source);
     }
     field(&mut fields,"totalAmount","平台計算基準金額",amount(&bill["totalAmount"]),"bill.totalAmount（躉購單可能是未稅收入，非原單應付額）");
-    let payment_total = if detail.get("payableTotal").is_some() { amount(&detail["payableTotal"]) } else {amount(&bill["totalAmount"])};
+    let payment_total = if companion {
+        let values:Vec<Decimal>=["meterRentalFee","usageEnergyFee","latePaymentFee"].iter().filter_map(|k|amount(&detail[*k]).and_then(|v|Decimal::from_str(&v).ok())).collect();
+        (!values.is_empty()).then(||values.iter().map(|v|v.abs()).sum::<Decimal>().normalize().to_string())
+    } else if detail.get("payableTotal").is_some() { amount(&detail["payableTotal"]) } else {amount(&bill["totalAmount"])};
     // No fallback from net total to invoice revenue. Unknown is never zero.
     let application_amount = match kind {
         "invoice" => amount(&detail["purchaseEnergyFee"]),
@@ -144,7 +149,7 @@ pub fn build_application(bill: &Value, station: &Value, attachments: &Value) -> 
         _ => None,
     };
     field(&mut fields,"amount",if kind=="invoice"{"開立金額（未稅）"}else{"付款申請總金額"}, application_amount,
-        if kind=="invoice"{"bill.detailFields.purchaseEnergyFee"}else{"abs(bill.detailFields.payableTotal)，舊資料無此欄才取 bill.totalAmount"});
+        if kind=="invoice"{"bill.detailFields.purchaseEnergyFee"}else if companion {"同張台電有餘電單：電表租費、設備使用電費、遲付費用的絕對值合計；不是售電收入或應收淨額"}else{"abs(bill.detailFields.payableTotal)，舊資料無此欄才取 bill.totalAmount"});
     field(&mut fields,"currency","幣別",Some("TWD".into()),"Taiwan electricity bill scope");
     for (key,label) in [("companyCode","EasyFlow 公司代碼"),("applicant","申請人"),("department","申請部門"),
         ("applicationDate","申請日期"),("summary","申請摘要／項目說明"),("expectedReceiptDate","預計收款日"),
@@ -157,6 +162,13 @@ pub fn build_application(bill: &Value, station: &Value, attachments: &Value) -> 
             else { format!("station.data.easyflowDefaults.{key}（未設定則待確認）") };
         field(&mut fields,key,label,configured.or(generated),&source);
     }
+    // A printed/confirmed receipt date wins over estimates; never substitute a payment due date.
+    let receipt=detail.get("expectedReceiptDate").and_then(text).or_else(||{
+      if detail.get("expectedReceiptDate").is_some(){return None}
+      let f=&bill["ocrRaw"]["record"]["fields"]["expectedReceiptDate"];
+      matches!(f["status"].as_str(),Some("extracted"|"ocr_extracted"|"confirmed")).then(||text(&f["value"])).flatten()
+    }).filter(|d|chrono::NaiveDate::parse_from_str(d,"%Y-%m-%d").is_ok());
+    if let Some(date)=receipt {if let Some(f)=fields.iter_mut().find(|f|f["key"]=="expectedReceiptDate"&&f["value"].is_null()){f["value"]=json!(date);f["status"]=json!("available");f["source"]=json!("原單已確認的預計收款日期；不是繳費期限或範例日期");}}
     let inverter=matches!(bill["docType"].as_str(),Some("consumptionDevice"|"consumptionDeviceRental"));
     let mut line_items = Vec::new();
     if kind=="payment" && high_voltage {
@@ -184,8 +196,8 @@ pub fn build_application(bill: &Value, station: &Value, attachments: &Value) -> 
         let invoice=text(&detail["invoiceNumber"]).or_else(||known("rentalInvoiceNumber"));
         let proxy=known("proxyAccount").is_some();
         let note=known("paymentNote").unwrap_or_default();
-        let method=if note.contains("匯款至")||note.contains("匯款到"){Some("匯款（請附存摺影本）".to_string())}else if proxy{Some("自動扣款".to_string())}else{barcode.map(|yes|if yes{"匯款（請附存摺影本）"}else{"自動扣款"}.to_string())};
-        let voucher=invoice.map(|n|format!("有，電表租費發票{n}")).or_else(||if barcode==Some(false)||(proxy&&bill["ocrRaw"]["record"]["fields"]["rentalInvoiceNumber"]["status"]=="not_applicable"){Some("無，後補".to_string())}else{None});
+        let method=if note.contains("匯款至")||note.contains("匯款到"){Some("匯款（請附存摺影本）".to_string())}else if companion||proxy{Some("自動扣款".to_string())}else{barcode.map(|yes|if yes{"匯款（請附存摺影本）"}else{"自動扣款"}.to_string())};
+        let voucher=invoice.map(|n|format!("有，電表租費發票{n}")).or_else(||if companion||barcode==Some(false)||(proxy&&bill["ocrRaw"]["record"]["fields"]["rentalInvoiceNumber"]["status"]=="not_applicable"){Some("無，後補".to_string())}else{None});
         // 客戶電費單超強表格「電費單付款」F21：購電金額 0，匯款／無，後補。
         // Only a known zero on a renewable payment bill; missing is never zero.
         let zero_purchase = bill["docType"]=="renewableNoSurplus" && amount(&detail["purchaseEnergyFee"])
@@ -196,7 +208,7 @@ pub fn build_application(bill: &Value, station: &Value, attachments: &Value) -> 
         let voucher=voucher.or_else(||zero_purchase.then(||"無，後補".to_string()));
         let summary=line_items.iter().filter_map(|l|l["description"].as_str()).collect::<Vec<_>>().join("、");
         let rules=[
-          ("contractOption",if inverter{Some("無合約".to_string())}else if bill["docType"]=="renewableNoSurplus"{Some("有合約／簽呈".to_string())}else{None}),
+          ("contractOption",if inverter{Some("無合約".to_string())}else if companion||bill["docType"]=="renewableNoSurplus"{Some("有合約／簽呈".to_string())}else{None}),
           ("paymentMethod",method),
           ("paymentTerms",Some("依公司正常請款規定".to_string())),
           ("voucherStatus",voucher),
@@ -276,7 +288,7 @@ pub fn build_application(bill: &Value, station: &Value, attachments: &Value) -> 
     if attachments.as_array().is_none_or(|a| a.is_empty()) { pending.push(json!({"key":"sourceAttachment","message":"尚未取得來源附件，請補上原始單據。"})); }
     json!({"schemaVersion":"easyflow.application.v1","state":"draft","submissionAllowed":false,
         "billId":bill["id"],"reviewStatus":bill["reviewStatus"],"approvalState":bill["approvalState"],
-        "sourceDocType":bill["docType"],"applicationType":kind,"fields":fields,"lineItems":line_items,"paymentLineItems":payment_lines,"lineItemsReconciled":reconciled,"reconciliation":reconciliation,
+        "sourceDocType":bill["docType"],"applicationPurpose":if companion {"payment"}else{"primary"},"applicationType":kind,"fields":fields,"lineItems":line_items,"paymentLineItems":payment_lines,"lineItemsReconciled":reconciled,"reconciliation":reconciliation,
         "attachments":attachments,"pending":pending,"invoiceSop":invoice_sop})
 }
 
@@ -373,5 +385,20 @@ pub fn application_csv(p: &Value) -> String {
  #[test] fn payment_note_and_real_invoice_are_used_without_fabricating_bbr(){
  let b=json!({"docType":"renewableNoSurplus","detailFields":{"meterRentalFee":-132,"payableTotal":-132},"ocrRaw":{"record":{"fields":{"paymentNote":{"status":"extracted","value":"表租132元請臨櫃繳納或匯款至本處"},"rentalInvoiceNumber":{"status":"extracted","value":"UJ28211985"}}}}});
  let r=build_application(&b,&json!({"name":"三爺"}),&json!([]));assert_eq!(value(&r,"paymentMethod"),"匯款（請附存摺影本）");assert_eq!(value(&r,"voucherStatus"),"有，電表租費發票UJ28211985");
+ }
+}
+
+/// A surplus invoice can also need a separate expense application. Never include sale income.
+pub fn has_companion_payment(p:&Value)->bool {
+ p["sourceDocType"]=="renewableSurplus" && p["fields"].as_array().is_some_and(|fs|fs.iter().any(|f|["meterRentalFee","usageEnergyFee","latePaymentFee"].contains(&f["key"].as_str().unwrap_or("")) && amount(&f["value"]).and_then(|v|Decimal::from_str(&v).ok()).is_some_and(|v|v!=Decimal::ZERO)))
+}
+#[cfg(test)]mod companion_tests {use super::*;
+ #[test]fn surplus_expenses_are_separate_from_revenue_and_net_receivable(){
+ let mut b=json!({"docType":"renewableSurplus","detailFields":{"purchaseEnergyFee":10000,"businessTax":500,"payableTotal":9900,"meterRentalFee":-500,"usageEnergyFee":-100}});
+ let invoice=build_application(&b,&json!({"name":"案場"}),&json!([{"id":1}]));assert!(has_companion_payment(&invoice));
+ b["applicationPurpose"]=json!("payment");let p=build_application(&b,&json!({"name":"案場"}),&json!([{"id":1}]));
+ let get=|k:&str|p["fields"].as_array().unwrap().iter().find(|f|f["key"]==k).unwrap()["value"].clone();
+ assert_eq!(get("amount"),"600");assert_eq!(get("paymentMethod"),"自動扣款");assert_eq!(get("applicant"),"JVSS02");assert_eq!(p["lineItemsReconciled"],true);assert_eq!(p["paymentLineItems"].as_array().unwrap().len(),2);
+ b["docType"]=json!("retailerSale");assert!(!has_companion_payment(&build_application(&b,&json!({}),&json!([]))));
  }
 }

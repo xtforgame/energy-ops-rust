@@ -160,7 +160,7 @@ fn finance_summary(item:&mut Value,rule:&Value){
 
 fn decorate(item:&mut Value,row:&Value,sid:i64,station:&Value){
  let rule=&row["rule"];
- for key in ["payee","basis","percent","taxPercent","taxMode","rounding","ruleSource","invoiceTiming","paymentDeadline","calculationType","notes","rentRequired","payeeKind","paymentEvidencePatterns","paymentEvidenceSource","requiredEvidenceKinds"] {
+ for key in ["payee","basis","percent","taxPercent","taxMode","rounding","ruleSource","invoiceTiming","paymentDeadline","paymentDate","calculationType","notes","rentRequired","payeeKind","paymentEvidencePatterns","paymentEvidenceSource","requiredEvidenceKinds"] {
   if item[key].is_null(){item[key]=rule[key].clone();}
  }
  if !item["paymentDeadline"].as_str().is_some_and(|s|!s.trim().is_empty()) {

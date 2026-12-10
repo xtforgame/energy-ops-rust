@@ -147,7 +147,8 @@ pub async fn easyflow_application(core: Core, user: CurrentUser, meta: RequestMe
     let format = q.get("format").and_then(Value::as_str).unwrap_or("json");
     if !["json", "csv", "ledger"].contains(&format) { return Err(err(400, "invalid_export_format")); }
     let mut tx = core.pool.begin().await?;
-    let result=application_snapshot(&mut tx,&ctx,bill_id).await?;
+    let purpose=q.get("purpose").and_then(Value::as_str).unwrap_or("primary");
+    let result=if purpose=="primary" {application_snapshot(&mut tx,&ctx,bill_id).await?}else{application_variant(&mut tx,&ctx,bill_id,purpose).await?};
     if format=="ledger" {
         Ok(HttpResponse::Ok().insert_header(("Cache-Control","no-store"))
           .insert_header(("Content-Disposition",format!("attachment; filename=electricity-ledger-{bill_id}.csv")))
@@ -160,11 +161,19 @@ pub async fn easyflow_application(core: Core, user: CurrentUser, meta: RequestMe
 }
 
 pub(crate) async fn application_snapshot(tx: &mut Tx<'_>,ctx:&Ctx,bill_id:i64)->ApiResult<Value>{
+ let mut p=application_variant(tx,ctx,bill_id,"primary").await?;
+ if eo_domain::easyflow::has_companion_payment(&p){p["relatedApplications"]=json!([application_variant(tx,ctx,bill_id,"payment").await?]);}else{p["relatedApplications"]=json!([]);}
+ Ok(p)
+}
+pub(crate) async fn application_variant(tx: &mut Tx<'_>,ctx:&Ctx,bill_id:i64,purpose:&str)->ApiResult<Value>{
+    if !["primary","payment"].contains(&purpose){return Err(err(400,"invalid_application_purpose"))}
+
     let org=ctx.org_id();
     let bill = bills::bill_in_org(tx, ctx.org_id(), bill_id, false).await?;
     let mut view = bills::to_view(&bill);
     view["docType"] = json!(bill.effective_doc_type().as_str());
     view["ocrRaw"] = bill.ocr_raw.clone();
+    view["applicationPurpose"]=json!(purpose);
     let station_id = match bill.station_id {
         Some(id) => Some(id),
         None => match bill.customer_number_raw.as_deref() {
@@ -193,6 +202,7 @@ pub(crate) async fn application_snapshot(tx: &mut Tx<'_>,ctx:&Ctx,bill_id:i64)->
     // 卡 20261126-0214：天數在 station 被 build_application 吃掉之前先拿出來，給雜湊算完之後的 fill_date_defaults 用。
     let expected_receipt_days = station.as_ref().and_then(|s| s["easyflowDefaults"]["expectedReceiptDays"].as_i64());
     let mut result = eo_domain::easyflow::build_application(&view,&station.unwrap_or(Value::Null),&json!(source));
+    if purpose=="payment" && !eo_domain::easyflow::has_companion_payment(&result){return Err(err(404,"companion_payment_not_applicable"))}
     result["organizationId"] = json!(org);
     if result["invoiceSop"]["key"]=="tianneng_invoice" {
         // Include parent OCR from mixed packets, plus standalone fee-list attachments in this organization.
@@ -220,7 +230,7 @@ pub(crate) async fn application_snapshot(tx: &mut Tx<'_>,ctx:&Ctx,bill_id:i64)->
         obj.remove("approvalState");
     }
     let revision = format!("{:x}", Sha256::digest(serde_json::to_vec(&for_hash).unwrap()));
-    let saved = &bill.data["easyflowApplication"];
+    let saved = &bill.data[if purpose=="payment"{"easyflowPaymentApplication"}else{"easyflowApplication"}];
     result["draftRevision"] = json!(format!("{:x}", Sha256::digest(serde_json::to_vec(saved).unwrap())));
     let stale = saved.is_object() && saved["sourceRevision"] != revision;
     eo_domain::easyflow::apply_saved_values(&mut result,saved);
@@ -233,7 +243,7 @@ pub(crate) async fn application_snapshot(tx: &mut Tx<'_>,ctx:&Ctx,bill_id:i64)->
     result["canReview"] = json!(ctx.has("energy:flow:act").await? && (verdict.can_edit_subject || finished));
     result["applicationReview"] = json!({"state":if stale {"needs_recheck"} else if saved["state"]=="confirmed_for_handoff" && result["missingHandoffFields"].as_array().is_some_and(|a|!a.is_empty()) {"needs_completion"} else {saved["state"].as_str().unwrap_or("draft")},
        "stale":stale,"reviewedAt":saved["reviewedAt"],"reviewedBy":saved["reviewedBy"]});
-    result["efTask"] = sqlx::query_scalar::<_,Value>("SELECT jsonb_build_object('id',id,'state',state,'updatedAt',updated_at,'result',result) FROM tbl_energy_ef_task WHERE organization_id=$1 AND subject_key=$2 ORDER BY id DESC LIMIT 1").bind(org).bind(format!("bill:{bill_id}")).fetch_optional(&mut **tx).await?.unwrap_or(Value::Null);
+    result["efTask"] = sqlx::query_scalar::<_,Value>("SELECT jsonb_build_object('id',id,'state',state,'updatedAt',updated_at,'result',result) FROM tbl_energy_ef_task WHERE organization_id=$1 AND subject_key=$2 ORDER BY id DESC LIMIT 1").bind(org).bind(if purpose=="payment"{format!("bill:{bill_id}:payment")}else{format!("bill:{bill_id}")}).fetch_optional(&mut **tx).await?.unwrap_or(Value::Null);
     result["generatedAt"] = json!(ctx.now());
     Ok(result)
 }
@@ -242,6 +252,8 @@ pub(crate) async fn application_snapshot(tx: &mut Tx<'_>,ctx:&Ctx,bill_id:i64)->
 pub async fn save_easyflow_application(core: Core,user: CurrentUser,meta: RequestMeta,path:web::Path<(i64,i64)>,body:web::Json<Value>)->ApiResult<HttpResponse>{
     let(org,bill_id)=path.into_inner();
     let ctx=gate(&core,&user,org,gates::FLOW_ACT,&meta).await?;
+    let purpose=body["purpose"].as_str().unwrap_or("primary");
+    let saved_key=if purpose=="payment"{"easyflowPaymentApplication"}else{"easyflowApplication"};
     let action=body["action"].as_str().unwrap_or("");
     if !["save","confirm"].contains(&action){return Err(err(400,"invalid_application_action"));}
     let allowed=["companyCode","applicant","department","applicationDate","summary","expectedReceiptDate","paymentMethod","paymentTerms","voucherStatus","contractOption"];
@@ -249,11 +261,11 @@ pub async fn save_easyflow_application(core: Core,user: CurrentUser,meta: Reques
     if values.iter().any(|(k,v)|!allowed.contains(&k.as_str())||!v.is_string()||v.as_str().unwrap().len()>4000){return Err(err(400,"invalid_application_values"));}
     let mut tx=core.pool.begin().await?;
     let bill=bills::bill_in_org(&mut tx,org,bill_id,true).await?;
-    let current=application_snapshot(&mut tx,&ctx,bill_id).await?;
+    let current=application_variant(&mut tx,&ctx,bill_id,purpose).await?;
     if current["canReview"]!=true{return Err(err(403,"subject_not_editable"));}
     if body["sourceRevision"]!=current["sourceRevision"]{return Err(err(409,"application_source_changed"));}
     if body["draftRevision"]!=current["draftRevision"]{return Err(err(409,"application_draft_changed"));}
-    let before=bill.data["easyflowApplication"].clone();
+    let before=bill.data[saved_key].clone();
     // confirm：把「當下畫面上」的 10 個可編輯欄位（含案場預設值、申請日期這類自動帶入的）全部凍結進 saved.values，
     // 不然確認過的日期隔天重開又會被 fill_date_defaults 重算成新的一天（卡 20261126-0214）。
     // save：只累積使用者明確存過的值，不連帶凍結預設值。
@@ -277,12 +289,12 @@ pub async fn save_easyflow_application(core: Core,user: CurrentUser,meta: Reques
     }
     let next=json!({"values":merged,"sourceRevision":current["sourceRevision"],"state":if action=="confirm"{"confirmed_for_handoff"}else{"prepared"},
        "reviewedBy":if action=="confirm"{json!(ctx.user_id())}else{Value::Null},"reviewedAt":if action=="confirm"{json!(ctx.now())}else{Value::Null},"updatedBy":ctx.user_id(),"updatedAt":ctx.now()});
-    sqlx::query("UPDATE tbl_energy_bill SET data=jsonb_set(COALESCE(data,'{}'::jsonb),'{easyflowApplication}',$1,true),updated_at=clock_timestamp() WHERE id=$2 AND organization_id=$3")
-      .bind(&next).bind(bill_id).bind(org).execute(&mut *tx).await?;
+    sqlx::query("UPDATE tbl_energy_bill SET data=jsonb_set(COALESCE(data,'{}'::jsonb),ARRAY[$4]::text[],$1,true),updated_at=clock_timestamp() WHERE id=$2 AND organization_id=$3")
+      .bind(&next).bind(bill_id).bind(org).bind(saved_key).execute(&mut *tx).await?;
     crate::audit::record(&mut tx,&ctx,crate::audit::AuditInput::new("bill.corrected",bill_id,if action=="confirm"{"確認 EasyFlow 申請草稿（未送出）"}else{"儲存 EasyFlow 申請草稿"})
       .payload(json!({"changes":{"easyflowApplication":{"from":before,"to":next}},"markReviewed":false}))).await?;
     super::ef_tasks::enqueue_bill(&mut tx,&ctx,bill_id).await?;
-    let result=application_snapshot(&mut tx,&ctx,bill_id).await?;
+    let result=if purpose=="primary"{application_snapshot(&mut tx,&ctx,bill_id).await?}else{application_variant(&mut tx,&ctx,bill_id,purpose).await?};
     tx.commit().await?;
     Ok(HttpResponse::Ok().insert_header(("Cache-Control","no-store")).json(result))
 }

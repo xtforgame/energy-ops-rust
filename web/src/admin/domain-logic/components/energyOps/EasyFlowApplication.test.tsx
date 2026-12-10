@@ -185,3 +185,14 @@ it('shows unique invoice attachment pages and merged download without a submit b
  render(<EasyFlowApplication base="/api/test" billId={16} autoOpen/>);
  expect(await screen.findByTestId('invoice-attachment-pairing')).toHaveTextContent('第 5、6、7、8、9 頁');expect(screen.getByRole('button',{name:'下載合併開票附件'})).toBeTruthy();expect(screen.queryByRole('button',{name:'送出 EasyFlow'})).toBeNull();
 });
+ it('opens the companion payment and saves it separately from the invoice',async()=>{
+ const invoice={applicationType:'invoice',fields:[],pending:[],attachments:[],relatedApplications:[{applicationType:'payment'}]};
+ const payment={applicationType:'payment',applicationPurpose:'payment',canReview:true,sourceRevision:'sp',draftRevision:'dp',fields:[{key:'summary',label:'申請摘要',value:'案場電表租費'}],pending:[],attachments:[]};
+ vi.mocked(energyHttp.get).mockImplementation(async(url:any)=>({data:String(url).includes('purpose=payment')?payment:invoice}) as any);
+ vi.mocked(energyHttp.post).mockResolvedValue({data:payment} as any);
+ render(<EasyFlowApplication base="/api/test" billId={321} autoOpen/>);
+ fireEvent.click(await screen.findByText('同張單據的費用付款申請'));
+ await waitFor(()=>expect(energyHttp.get).toHaveBeenCalledWith('/api/test/bills/321/easyflow-application?purpose=payment'));
+ fireEvent.click(await screen.findByText('確認申請內容（未送 EF）'));
+ await waitFor(()=>expect(energyHttp.post).toHaveBeenCalledWith('/api/test/bills/321/easyflow-application',expect.objectContaining({purpose:'payment',sourceRevision:'sp'})));
+ });

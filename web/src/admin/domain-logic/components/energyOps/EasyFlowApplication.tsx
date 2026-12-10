@@ -7,7 +7,7 @@ import { changedValues, classifyBillSource, money, valueState } from './fieldTie
 import { EditableFieldGroup, FieldList, PendingList, fieldDomId, focusFieldLater, openField, editingFieldKeys, type FieldEditScope, type PendingItem, type TierRow } from './FieldTierViews';
 import { stationRoute } from './routes';
 type Field={key:string;label:string;value:string|null;source:string;status:string};
-type Application={invoiceAttachmentPairing?:{state:string;message:string;filename:string;parts:Array<{attachmentId:number;pages:number[];role:string}>;candidates:Array<{attachmentId:number;originalFilename:string}>};invoiceSop?:{instructions:string[];receiptDateNote:string}|null;approvalState?:string;efTask?:{state:string;updatedAt?:string;result?:{pending?:string[]}};missingHandoffFields?:string[];sourceRevision?:string;draftRevision?:string;canReview?:boolean;applicationReview?:{state:string;stale?:boolean;reviewedAt?:string};lineItemsReconciled?:boolean;reconciliation?:{lineSum:string;roundedLineSum:string;roundingDifference:string;taxBreakdownReconciled:boolean;message:string}|null;applicationType:string;fields:Field[];pending:Array<{key:string;message:string}>;attachments:Array<{id:number;originalFilename:string;downloadPath?:string}>;paymentLineItems?:Array<{key:string;description:string;amount:string;currency?:string}>;lineItems?:Array<{key:string;description:string;amount:string}>};
+type Application={relatedApplications?:Application[];applicationPurpose?:string;invoiceAttachmentPairing?:{state:string;message:string;filename:string;parts:Array<{attachmentId:number;pages:number[];role:string}>;candidates:Array<{attachmentId:number;originalFilename:string}>};invoiceSop?:{instructions:string[];receiptDateNote:string}|null;approvalState?:string;efTask?:{state:string;updatedAt?:string;result?:{pending?:string[]}};missingHandoffFields?:string[];sourceRevision?:string;draftRevision?:string;canReview?:boolean;applicationReview?:{state:string;stale?:boolean;reviewedAt?:string};lineItemsReconciled?:boolean;reconciliation?:{lineSum:string;roundedLineSum:string;roundingDifference:string;taxBreakdownReconciled:boolean;message:string}|null;applicationType:string;fields:Field[];pending:Array<{key:string;message:string}>;attachments:Array<{id:number;originalFilename:string;downloadPath?:string}>;paymentLineItems?:Array<{key:string;description:string;amount:string;currency?:string}>;lineItems?:Array<{key:string;description:string;amount:string}>};
 const editable=['companyCode','applicant','department','applicationDate','summary','expectedReceiptDate','paymentMethod','paymentTerms','voucherStatus','contractOption'];
 /** ③ 申請資料：每欄只出現一次。付款依 EF 付款單順序，開票依開立發票單順序。 */
 const paymentKeys=['companyName','contractOption','summary','counterpartyName','paymentMethod','paymentTerms','voucherStatus','companyCode','department','applicant','applicationDate'];
@@ -23,6 +23,7 @@ const missingReasons:Record<string,string>={
  siteName:'電號尚未對到案場',
  amount:'原單金額未辨識，請先在電費單校對欄位補正',
  sourceAttachment:'尚未取得原單附件，請在電費單補上傳',
+ paymentLineItems:'費用明細未與付款金額對平，請核對原單辨識結果',
  applicationType:'單據類型待確認',
 };
 function download(data:BlobPart,type:string,filename:string){const u=URL.createObjectURL(new Blob([data],{type}));const a=document.createElement('a');a.href=u;a.download=filename;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),1000);}
@@ -32,7 +33,9 @@ export default function EasyFlowApplication({base,billId,autoOpen=false,stationI
  const theme=useTheme();const phone=useMediaQuery(theme.breakpoints.down('sm'));
  const [values,setValues]=React.useState<Record<string,string>>({}),[saved,setSaved]=React.useState<Record<string,string>>({}),[saving,setSaving]=React.useState(false),[dirty,setDirty]=React.useState(false),[editing,setEditing]=React.useState<FieldEditScope>(null);
  const [open,setOpen]=React.useState(false),[loading,setLoading]=React.useState(false),[data,setData]=React.useState<Application|null>(null),[error,setError]=React.useState(''),[rejected,setRejected]=React.useState<string[]>([]);
- const endpoint=`${base}/bills/${billId}/easyflow-application`;
+ const [purpose,setPurpose]=React.useState("primary");
+ const rawEndpoint=`${base}/bills/${billId}/easyflow-application`;
+ const endpoint=rawEndpoint+(purpose==="primary"?"":`?purpose=${purpose}`);
  const accept=(d:Application)=>{const v=Object.fromEntries(d.fields.filter(f=>editable.includes(f.key)).map(f=>[f.key,f.value??'']));setData(d);setValues(v);setSaved(v);setDirty(false);setEditing(null);setRejected([]);};
  const load=async()=>{setOpen(true);setLoading(true);setData(null);setError('');try{accept((await energyHttp.get(endpoint)).data);}catch{setError('無法取得申請資料，請重試。');}finally{setLoading(false);}};
  React.useEffect(()=>{if(autoOpen)void load();},[autoOpen,billId,base]);
@@ -40,7 +43,7 @@ export default function EasyFlowApplication({base,billId,autoOpen=false,stationI
  const cancelEdit=()=>{setValues(saved);setDirty(false);setEditing(null);setError('');};
  const save=async(action:'save'|'confirm')=>{if(!data?.sourceRevision)return;setSaving(true);setError('');try{
   // 只送本次有改的欄：沒改的案場預設、系統規則值不會被存成「承辦人填寫」。確認時後端會凍結畫面上全部值。
-  accept((await energyHttp.post(endpoint,{sourceRevision:data.sourceRevision,draftRevision:data.draftRevision,action,values:changedValues(saved,values)})).data);}catch(e:any){const status=e?.response?.status,body=e?.response?.data;
+  accept((await energyHttp.post(rawEndpoint,{...(purpose==="primary"?{}:{purpose}),sourceRevision:data.sourceRevision,draftRevision:data.draftRevision,action,values:changedValues(saved,values)})).data);}catch(e:any){const status=e?.response?.status,body=e?.response?.data;
  const missing=body?.details?.missingFields;
  if(status===422&&body?.code==='application_source_incomplete'&&Array.isArray(missing)){
   const labels=missing.map((k:string)=>(data.applicationType==='payment'?efLabels[k]:undefined)??data.fields.find(f=>f.key===k)?.label??({tiannengAttachmentPair:'天能／台電費用清單配對',sourceAttachment:'原單附件'} as Record<string,string>)[k]??k);
@@ -59,7 +62,7 @@ export default function EasyFlowApplication({base,billId,autoOpen=false,stationI
  const formHtml=()=>{if(!data)return "";const rows=applicationFieldRows(data);return `<!doctype html><html lang="zh-Hant"><meta charset="utf-8"><title>${title}</title><style>body{font:16px "Microsoft JhengHei",sans-serif;max-width:900px;margin:40px auto;color:#302440}h1{color:#654389}table{width:100%;border-collapse:collapse}th,td{padding:12px;border:1px solid #ddd;text-align:left}th{width:32%}.pending{background:#fff6dc}li{margin:8px 0}@media print{body{margin:0}}</style><h1>EasyFlow ${title}｜預覽草稿</h1><p>依電費單及案場主檔產生。空白表示尚未取得或未設定；不代表每個空白都必填。申請所需缺項另列於下方；本表尚未送出 EasyFlow。</p>${paymentFormHtml(data)}<table>${rows}</table>${data.reconciliation?`<p>${esc(data.reconciliation.message)} 明細合計 ${esc(data.reconciliation.lineSum)} 元，整元 ${esc(data.reconciliation.roundedLineSum)} 元，顯示精度差額 ${esc(data.reconciliation.roundingDifference)} 元。</p>`:''}<h2>送交 EasyFlow 前待補</h2><p>${esc((data.missingHandoffFields??[]).map(k=>data.fields.find(f=>f.key===k)?.label??labelOf(k)).join("、")||"申請必填欄位已齊；仍須人工確認，尚未送出。")}</p>${data.invoiceSop?`<h2>天能開票作業</h2><ul>${data.invoiceSop.instructions.map(x=>`<li>${esc(x)}</li>`).join('')}</ul><p>${esc(data.invoiceSop.receiptDateNote)}</p>`:''}${data.invoiceAttachmentPairing?`<h2>附件配對</h2><p>${esc(data.invoiceAttachmentPairing.message)}</p><ul>${data.invoiceAttachmentPairing.parts.map(p=>`<li>附件 #${p.attachmentId} 第 ${p.pages.join('、')} 頁</li>`).join('')}</ul>`:''}<h2>來源附件</h2><ul>${data.attachments.map(a=>`<li>${esc(a.originalFilename)}</li>`).join('')}</ul><h2>待確認事項</h2><ul>${data.pending.map(p=>`<li>${esc(p.message)}</li>`).join('')}</ul></html>`;};
  const exportForm=()=>download(formHtml(),'text/html;charset=utf-8',`EasyFlow-${title}-${billId}.html`);
  const exportPackage=async()=>{if(!data)return;setSaving(true);setError('');try{const result=await makeHandoffPackage(formHtml(),data.attachments.map(a=>({id:a.id,filename:a.originalFilename})),async id=>({bytes:(await energyHttp.get(`${base}/attachments/${id}/download`,{responseType:'arraybuffer'})).data}),[...(data.missingHandoffFields??[]).map(k=>`待補：${data.fields.find(f=>f.key===k)?.label??labelOf(k)}`),...data.pending.map(p=>p.message)]);download(result.bytes as BlobPart,'application/zip',`電費EasyFlow申請附件包-${billId}.zip`);if(result.failures.length)setError(result.failures.join('；'));}catch{setError('附件包下載失敗');}finally{setSaving(false);}};
- const csv=async(format="csv")=>{try{const r=await energyHttp.get(`${endpoint}?format=${format}`,{responseType:'blob'});download(r.data,'text/csv;charset=utf-8',`${format==='ledger'?'electricity-ledger':'easyflow-bill'}-${billId}.csv`);}catch{setError('下載失敗，請重試。');}};
+ const csv=async(format="csv")=>{try{const r=await energyHttp.get(`${endpoint}${endpoint.includes("?")?"&":"?"}format=${format}`,{responseType:'blob'});download(r.data,'text/csv;charset=utf-8',`${format==='ledger'?'electricity-ledger':'easyflow-bill'}-${billId}.csv`);}catch{setError('下載失敗，請重試。');}};
  const canEdit=!!data?.canReview;
  const missing=[...new Set([...(data?.missingHandoffFields??[]),...rejected])];
  const missingSet=new Set(missing);
@@ -75,6 +78,12 @@ export default function EasyFlowApplication({base,billId,autoOpen=false,stationI
  const confirmed=data?.applicationReview?.state==='confirmed_for_handoff'&&!data.applicationReview.stale;
  const nextStep=!data?'':missing.length?(canEdit?'先補齊下方缺項，再確認申請內容。':'尚有缺項；你目前只能檢視，請由承辦補齊。'):confirmed?(data.efTask?'已交給自動填表，請看下方填表狀態。':'已確認，等待交接。'):canEdit?'核對下方帶入的資料後，按「確認」。':'你目前只能檢視；由有處理權限的承辦確認。';
  return <><Button variant="contained" onClick={load} data-testid="easyflow-prepare">預覽 EasyFlow 申請表</Button><Dialog open={open} onClose={()=>{if(!saving)setOpen(false);}} fullWidth maxWidth="md" fullScreen={phone}><DialogTitle sx={{bgcolor:'#f5f0fa',py:1.5}}><Stack direction="row" justifyContent="space-between" alignItems="center" spacing={1}><span>EasyFlow {title}</span><Chip label="預覽草稿・尚未送出" size="small"/></Stack></DialogTitle><DialogContent sx={{bgcolor:'#fff',pt:'16px !important'}}>{loading&&<Typography>正在查詢案場並準備表單…</Typography>}{error&&<Alert severity="error" sx={{mb:2}}>{error}</Alert>}{data&&<>
+ <Stack direction="row" spacing={1} sx={{mb:2}}>
+ {(purpose!=="primary"||!!data.relatedApplications?.length)&&<>
+ <Button onClick={async()=>{setPurpose("primary");accept((await energyHttp.get(rawEndpoint)).data);}}>開立發票申請</Button>
+ <Button onClick={async()=>{setPurpose("payment");accept((await energyHttp.get(rawEndpoint+'?purpose=payment')).data);}}>同張單據的費用付款申請</Button>
+ </>}
+ </Stack>
  {/* ① 工作結果：對象、期間、金額與分項、狀態、下一步 */}
  <Box component="section" aria-label="本次申請" data-testid="ef-result" sx={{mb:2}}>
   {site?<Typography fontWeight={700} sx={{fontSize:18}}>{find('siteCode')?.value?`${find('siteCode')?.value} `:''}{site}</Typography>:<Alert severity="warning" sx={{mb:1}}>尚未對到案場，請先匯入案場主檔或確認電號。</Alert>}

@@ -11,6 +11,9 @@ pub fn merge_rental_items(mut items:Vec<Value>)->Result<Value,String>{
  if items.is_empty(){return Err("本期沒有租金資料".into())}
  items.sort_by_key(|i|i["ruleId"].to_string());
  if items.iter().any(|i|i["application"]["state"]!="dataConfirmed"||i["application"]["stale"]==true){return Err("同案場本期仍有租金資料尚未確認，不拆成個別申請".into())}
+ for item in &items {
+  if let Some(missing)=item["application"]["missingFields"].as_array().filter(|a|!a.is_empty()) {return Err(format!("租金已核對；EF 交接仍缺：{}",missing.iter().filter_map(Value::as_str).map(|k| match k {"paymentDate"=>"指定付款日期","voucherStatus"=>"憑證狀態",_=>k}).collect::<Vec<_>>().join("、")))}
+ }
  if items.len()==1{return Ok(items.remove(0))}
  let mut group=items[0].clone();let mut total=Decimal::ZERO;let mut payees=BTreeSet::new();
  for i in &items{
@@ -56,6 +59,10 @@ pub fn merge_rental_items(mut items:Vec<Value>)->Result<Value,String>{
   let mut changed=b.clone();changed["application"]["state"]=json!("draft");assert!(merge_rental_items(vec![a.clone(),changed]).is_err());
   let mut duplicate=b;duplicate["payee"]=json!("地主甲");assert!(merge_rental_items(vec![a,duplicate]).is_err());
  }
+ #[test]fn incomplete_handoff_does_not_queue_even_after_amount_confirmation(){
+  let mut a=item(1,"甲","12982");a["application"]["missingFields"]=json!(["paymentDate"]);
+  assert!(merge_rental_items(vec![a]).unwrap_err().contains("指定付款日期"));
+ }
  #[test]fn different_payment_dates_do_not_pick_the_first_silently(){
   let a=item(1,"甲","100");let mut b=item(2,"乙","200");b["application"]["fields"]["paymentDate"]=json!("2026-12-11");assert!(merge_rental_items(vec![a,b]).is_err());
  }
@@ -85,19 +92,26 @@ fn automatic_confirmation(p:&Value)->Option<Value>{
 /// Called only by final workflow approval, in the same transaction as that approval.
 pub async fn approve_and_enqueue_bill(tx:&mut Tx<'_>,ctx:&Ctx,id:i64)->ApiResult<()>{
  let p=super::handlers::application_snapshot(tx,ctx,id).await?;
- if !bill_ready(&p){if let Some(mut saved)=automatic_confirmation(&p){
+ let mut forms=vec![p.clone()];forms.extend(p["relatedApplications"].as_array().cloned().unwrap_or_default());
+ for p in forms {if !bill_ready(&p){if let Some(mut saved)=automatic_confirmation(&p){
   saved["reviewedBy"]=json!(ctx.user_id());saved["reviewedAt"]=json!(ctx.now());saved["updatedBy"]=json!(ctx.user_id());saved["updatedAt"]=json!(ctx.now());saved["confirmationSource"]=json!("workflowApproval");
-  sqlx::query("UPDATE tbl_energy_bill SET data=jsonb_set(COALESCE(data,'{}'::jsonb),'{easyflowApplication}',$1,true),updated_at=clock_timestamp() WHERE id=$2 AND organization_id=$3").bind(&saved).bind(id).bind(ctx.org_id()).execute(&mut **tx).await?;
-  crate::audit::record(tx,ctx,crate::audit::AuditInput::new("bill.corrected",id,"審核通過，自動準備 EF 填表任務（未送出）").payload(json!({"changes":{"easyflowApplication":{"from":p["applicationReview"],"to":saved}},"markReviewed":false}))).await?;
- }}
+  let key=if p["applicationPurpose"]=="payment"{"easyflowPaymentApplication"}else{"easyflowApplication"};
+  sqlx::query("UPDATE tbl_energy_bill SET data=jsonb_set(COALESCE(data,'{}'::jsonb),ARRAY[$4]::text[],$1,true),updated_at=clock_timestamp() WHERE id=$2 AND organization_id=$3").bind(&saved).bind(id).bind(ctx.org_id()).bind(key).execute(&mut **tx).await?;
+  crate::audit::record(tx,ctx,crate::audit::AuditInput::new("bill.corrected",id,"審核通過，自動準備 EF 填表任務（未送出）").payload(json!({"applicationPurpose":p["applicationPurpose"],"changes":{(key):{"from":p["applicationReview"],"to":saved}},"markReviewed":false}))).await?;
+ }}}
  enqueue_bill(tx,ctx,id).await
 }
 
 pub async fn enqueue_bill(tx:&mut Tx<'_>,ctx:&Ctx,id:i64)->ApiResult<()> {
-    let mut p=super::handlers::application_snapshot(tx,ctx,id).await?;
-    if !bill_ready(&p) {return Ok(())}
-    p["kind"]=json!("bill");
-    enqueue(tx,ctx,&format!("bill:{id}"),p).await
+ let p=super::handlers::application_snapshot(tx,ctx,id).await?;
+ let mut forms=vec![p.clone()];forms.extend(p["relatedApplications"].as_array().cloned().unwrap_or_default());
+ for mut p in forms {
+  if !bill_ready(&p){continue}
+  p.as_object_mut().unwrap().remove("relatedApplications");p["kind"]=json!("bill");
+  let key=if p["applicationPurpose"]=="payment"{format!("bill:{id}:payment")}else{format!("bill:{id}")};
+  enqueue(tx,ctx,&key,p).await?;
+ }
+ Ok(())
 }
 pub async fn enqueue_rent(tx:&mut Tx<'_>,ctx:&Ctx,sid:i64,item:Value)->ApiResult<()> {
     let mut ids=Vec::new();
@@ -135,7 +149,7 @@ async fn current(tx:&mut Tx<'_>,ctx:&Ctx,p:&Value)->ApiResult<bool> {
     if p["kind"]=="bill" {
         let id=p["billId"].as_i64().ok_or_else(||err(409,"invalid_task_source"))?;
         let b=super::bills::bill_in_org(tx,ctx.org_id(),id,false).await?;
-        let v=super::handlers::application_snapshot(tx,ctx,b.id).await?;
+        let v=super::handlers::application_variant(tx,ctx,b.id,p["applicationPurpose"].as_str().unwrap_or("primary")).await?;
         return Ok(bill_ready(&v) && v["sourceRevision"]==p["sourceRevision"] && v["draftRevision"]==p["draftRevision"] && v["applicationReview"]["stale"]!=true)
     }
     let sid=p["stationId"].as_i64().ok_or_else(||err(409,"invalid_task_source"))?;

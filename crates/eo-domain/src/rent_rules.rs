@@ -97,7 +97,7 @@ pub fn assess(v:&Value,input:&Value)->Value{
  let basis_ok=["gross","untaxed"].contains(&v["basis"].as_str().unwrap_or(""));
  let income=number(&input["incomeAmount"]);
  if rate.is_some()&&!basis_ok{missing.push("缺少收入基底 basis".into())}
- if rate.is_some()&&income.is_none(){missing.push("缺少試算收入 incomeAmount".into())}
+ if rate.is_some()&&income.is_none(){missing.push("尚無可計算的售電收入；需同案場、對應期間的台電售電或轉供電費單，用電支出不能當作租金收入".into())}
  let proportional=if basis_ok{income.zip(rate).map(|(i,r)|i*r/Decimal::from(100))}else{None};
  let mut raw=match kind{
  "percentage"=>proportional,
