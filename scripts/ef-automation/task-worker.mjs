@@ -1,4 +1,5 @@
 import fs from 'node:fs/promises';
+import {completeFill,submitApprovedForm} from './submit-form.mjs';
 import {mergeInvoicePdf} from './invoice-merge.generated.mjs';
 import {createHash} from 'node:crypto';
 import {acquireWorkerLock} from './worker-lock.mjs';
@@ -46,6 +47,7 @@ export class Platform {
   if(!r.ok)throw Error('平台任務檢查失敗 HTTP '+r.status);
   const data=await r.json().catch(()=>{throw Error('PLATFORM_UPDATE_REQUIRED: 平台未回傳任務JSON');});
   if(!Array.isArray(data.items))throw Error('PLATFORM_UPDATE_REQUIRED: 任務API格式不符');
+  if(this.config.autoSubmit===true&&data.capabilities?.automaticSubmission!==true)throw Error('PLATFORM_UPDATE_REQUIRED: 後端尚不支援送出結果紀錄，不啟動自動送出。');
  }
  async download(id){
   if(!Number.isSafeInteger(id)||id<1)throw Error('invalid_attachment_id');
@@ -54,29 +56,41 @@ export class Platform {
   if(!r.ok)throw Error('attachment_download_'+r.status);
   const chunks=[];let length=0;for await(const chunk of r.body){length+=chunk.length;if(length>100*1024*1024)throw Error('attachment_too_large');chunks.push(chunk);}return Buffer.concat(chunks);
  }
- update(t,state,result={}){return this.post('/'+t.id,{token:t.token,state,result,saved:false,submitted:false});}
+ update(t,state,result={}){return this.post('/'+t.id,{token:t.token,state,result,saved:false,submitted:result.submitted??(state==='submission_unknown'?null:false)});}
 }
 // Persist before any browser interaction. Interrupted jobs never automatically refill.
-export async function processTask(api,task,dir,fill){
- const attempt=task.attempt??1;
- if(!Number.isSafeInteger(task.id)||task.id<1||!Number.isSafeInteger(attempt)||attempt<1)throw Error('invalid_task_attempt');
- // First attempt preserves compatibility with existing records. Only server-authorized retries get new files.
- const file=path.join(dir,attempt===1?`${task.id}.json`:`${task.id}-attempt-${attempt}.json`);
- await fs.mkdir(dir,{recursive:true});
- try{await fs.writeFile(file,JSON.stringify({id:task.id,state:'started'}),{flag:'wx'});}catch(e){if(e.code==='EEXIST'){await api.update(task,'needs_attention',{status:'local_previous_attempt',pending:['已有執行紀錄，請核對EF畫面；不自動重填']});return;}throw e;}
- let timer;
+export async function processTask(api,task,dir,fill,{submit}={}){
+ const attempt=task.attempt??1;if(!Number.isSafeInteger(task.id)||task.id<1||!Number.isSafeInteger(attempt)||attempt<1)throw Error('invalid_task_attempt');
+ const file=path.join(dir,attempt===1?`${task.id}.json`:`${task.id}-attempt-${attempt}.json`);await fs.mkdir(dir,{recursive:true});
+ const persist=async(state,result)=>{const temp=file+'.tmp';await fs.writeFile(temp,JSON.stringify({id:task.id,state,result,task:{id:task.id,token:task.token,attempt}},null,2));await fs.rename(temp,file);};
+ try{await fs.writeFile(file,JSON.stringify({id:task.id,state:'started'}),{flag:'wx'});}catch(e){if(e.code!=='EEXIST')throw e;const old=JSON.parse(await fs.readFile(file,'utf8'));
+  if(['submitted','submission_unknown','submitting'].includes(old.state)){return {state:old.state==='submitting'?'submission_unknown':old.state,result:old.result};}
+  await api.update(task,'needs_attention',{status:'local_previous_attempt',pending:['已有執行紀錄，請核對EF畫面；不自動重填'],submitted:false});return;
+ }
+ let timer,intent=false,filled;
  try{
-  const fields=taskFields(task.payload);
-  await api.update(task,'claimed'); // recheck approval immediately before login
-  let invalid=false;
+  const fields=taskFields(task.payload);await api.update(task,'claimed');let invalid=false;
   timer=setInterval(()=>api.update(task,'claimed').catch(()=>{invalid=true;}),30000);
-  const result=await fill(fields,async()=>{if(invalid)throw Error('approval_or_connection_changed');await api.update(task,'claimed');});
-  const state=result.status==='ui_filled_business_unverified'&&result.completion?.verified===true?'awaiting_manual_submit':'needs_attention';
-  await fs.writeFile(file,JSON.stringify({id:task.id,state,result},null,2));
-  await api.update(task,state,result);
+  filled=await fill(fields,async()=>{if(invalid)throw Error('approval_or_connection_changed');await api.update(task,'claimed');});clearInterval(timer);
+  let result=filled,state=completeFill(result)?'awaiting_manual_submit':'needs_attention';
+  if(submit&&state==='awaiting_manual_submit'){
+   await api.update(task,'submitting',filled);intent=true;await persist('submitting',filled);
+   let submission;try{submission=await submit(filled);}catch(e){submission={status:'unknown',reason:e.message,observedAt:new Date().toISOString()};}
+   const confirmed=submission?.status==='confirmed'&&!!submission.message&&!!submission.observedAt;
+   state=confirmed?'submitted':'submission_unknown';result={...filled,submission,saved:false,submitted:confirmed?true:null,pending:confirmed?[]:['EF送出結果未確認；請查核EF，不會自動重送。']};
+  }
+  await persist(state,result);
+  try{await api.update(task,state,result);}catch(e){await persist(state,{...result,platformSyncPending:true,platformSyncError:e.message});}
   return {state,result};
- }catch(e){const result={status:'interrupted_or_failed',pending:[e.message],saved:false,submitted:false};await fs.writeFile(file,JSON.stringify({id:task.id,state:'needs_attention',result},null,2));await api.update(task,'needs_attention',result).catch(()=>{});return {state:'needs_attention',result};}
+ }catch(e){const state=intent?'submission_unknown':'needs_attention';const result={...filled,status:'interrupted_or_failed',pending:[e.message],saved:false,submitted:intent?null:false};await persist(state,result);await api.update(task,state,result).catch(()=>{});return {state,result};}
  finally{clearInterval(timer);}
+}
+// Replay result delivery only, never browser actions. Also recover a crash after submission intent.
+export async function syncTaskResults(api,dir){
+ for(const name of await fs.readdir(dir).catch(()=>[])){if(!/^\d+(?:-attempt-\d+)?\.json$/.test(name))continue;const file=path.join(dir,name);const r=JSON.parse(await fs.readFile(file,'utf8'));if(r.platformSynced||!r.task||!['submitted','submission_unknown','submitting'].includes(r.state))continue;
+ const state=r.state==='submitting'?'submission_unknown':r.state;const result=r.state==='submitting'?{...r.result,submitted:null,pending:['工具在送出期間中斷，需查核EF；不自動重送。']}:r.result;
+ try{await api.update(r.task,state,result);const temp=file+'.tmp';await fs.writeFile(temp,JSON.stringify({...r,state,result,platformSynced:true},null,2));await fs.rename(temp,file);}catch(e){console.error('EF結果同步待重試：'+r.id+' '+e.message);}
+ }
 }
 export async function fillApprovedTask({chromium,context,opened,fields,task,api,attemptDir,map,username,recheck,wait=350}){
  const type=fields.applicationType;
@@ -136,48 +150,31 @@ export async function fillApprovedTask({chromium,context,opened,fields,task,api,
      await opened.page.screenshot({path:path.join(attemptDir,'filled.png'),fullPage:true}).catch(()=>{});
      return result;
 }
+export async function runApprovedJob({chromium,api,task,dir,config,credentials=process.env,headless=false}){
+ let browser,context,opened,policy;const attemptDir=path.join(dir,`${task.id}-attempt-${task.attempt??1}`);await fs.mkdir(attemptDir,{recursive:true});
+ try{
+  const outcome=await processTask(api,task,dir,async(fields,recheck)=>{
+   const type=fields.applicationType,key=type==='payment'?'EF_PAYMENT':'EF_INVOICE';
+   browser=await chromium.launch({channel:'msedge',headless});context=await browser.newContext({viewport:headless?{width:1440,height:1000}:null});context.setDefaultTimeout(7000);policy=installDialogPolicy(context);
+   opened=await loginAndOpen(context,{url:config.efUrl||'http://ef.jv-holding.com/efnet/',type,username:credentials[key+'_USER'],password:credentials[key+'_PASSWORD'],timeoutMs:config.loginTimeoutMs||90000});await recheck();
+   return fillApprovedTask({chromium,context,opened,fields,task,api,attemptDir,map:config.formMappings?.[type]||liveMappings[type],username:credentials[key+'_USER'],recheck,wait:config.fieldWaitMs??350});
+  },config.autoSubmit===true?{submit:result=>submitApprovedForm({opened,policy,result,attemptDir,timeoutMs:config.submitTimeoutMs||30000})}:{});
+  if(config.autoSubmit!==true&&browser?.isConnected()){
+   const h=await handoffToOperator({browser,context,page:opened?.page,policy});await fs.writeFile(path.join(attemptDir,'operator-handoff.json'),JSON.stringify(h,null,2));
+   if(['next','stop'].includes(h.action))await api.post(`/${task.id}/resolve`,{action:outcome.state==='awaiting_manual_submit'?'close':'cancel',attempt:task.attempt??1,expectedState:outcome.state,oldFormClosed:true,reason:'使用者結束未自動送出的預覽模式'});
+   return {...outcome,stop:h.action==='stop'};
+  }
+  return outcome;
+ }finally{if(browser)await browser.close();}
+}
 async function main(){
- const root=path.dirname(fileURLToPath(import.meta.url));
- const config=JSON.parse((await fs.readFile(path.join(root,'worker-config.json'),'utf8')).replace(/^\ufeff/,''));
- const api=new Platform(config);await api.preflight();
- const dir=path.resolve(root,config.stateDir||'worker-state');await fs.mkdir(dir,{recursive:true});
- // Exclusive process lock. A crash leaves the lock for explicit recovery, never concurrent EF sessions.
- const releaseLock=await acquireWorkerLock(dir);
- const {chromium}=await import(pathToFileURL(path.join(config.collector,'node_modules/playwright-core/index.mjs')));
- const worker=os.hostname()+':'+process.pid;
- try{while(true){
-  try{
-   const {task}=await api.claim(worker);
-   if(task){let browser,context,opened,policy;
-    const attemptDir=path.join(dir,`${task.id}-attempt-${task.attempt??1}`);
-    await fs.mkdir(attemptDir,{recursive:true});
-    const outcome=await processTask(api,task,dir,async(fields,recheck)=>{
-     const type=fields.applicationType,key=type==='payment'?'EF_PAYMENT':'EF_INVOICE';
-     browser=await chromium.launch({channel:'msedge',headless:false});
-     context=await browser.newContext({viewport:null});context.setDefaultTimeout(7000);
-     policy=installDialogPolicy(context);
-     opened=await loginAndOpen(context,{type,username:process.env[key+'_USER'],password:process.env[key+'_PASSWORD']});
-     await recheck();
-     const map=config.formMappings?.[type]||liveMappings[type];
-     return fillApprovedTask({chromium,context,opened,fields,task,api,attemptDir,map,username:process.env[key+'_USER'],recheck});
-    });
-    console.log(`任務 ${task.id}：${outcome?.state||'needs_attention'}；未儲存、未送出。`);
-    // Hold this browser until the operator closes it; do not overwrite an unsaved form with the next task.
-    if(browser?.isConnected()){
-     try{
-      const handoff=await handoffToOperator({browser,context,page:opened?.page,policy});
-      if(['next','stop'].includes(handoff.action)){
-       try{
-        await api.post(`/${task.id}/resolve`,{action:outcome.state==='awaiting_manual_submit'?'close':'cancel',attempt:task.attempt??1,expectedState:outcome.state,oldFormClosed:true,reason:'使用者於 EF 填表控制確認結束本張；工具未儲存、未送出，不代表 EF 已送件。'});
-        handoff.platformResolved=true;
-       }catch(e){handoff.platformResolved=false;handoff.error=e.message;console.error('視窗已關閉，平台交接狀態未更新：'+e.message);}
-      }
-      await fs.writeFile(path.join(attemptDir,'operator-handoff.json'),JSON.stringify(handoff,null,2));
-      if(handoff.action==='stop')break;
-     }catch(e){console.error(e.message);break;}
-    }
-   }else await new Promise(r=>setTimeout(r,config.pollMs||15000));
-  }catch(e){console.error('取件暫停：'+e.message);await new Promise(r=>setTimeout(r,30000));}
- }}finally{await releaseLock();}
+ const root=path.dirname(fileURLToPath(import.meta.url)),config=JSON.parse((await fs.readFile(path.join(root,'worker-config.json'),'utf8')).replace(/^\ufeff/,''));
+ const api=new Platform(config);await api.preflight();const dir=path.resolve(root,config.stateDir||'worker-state');await fs.mkdir(dir,{recursive:true});const releaseLock=await acquireWorkerLock(dir);
+ const {chromium}=await import(pathToFileURL(path.join(config.collector,'node_modules/playwright-core/index.mjs')));const worker=os.hostname()+':'+process.pid;
+ try{while(true){try{
+  await syncTaskResults(api,dir);const {task}=await api.claim(worker);
+  if(task){const outcome=await runApprovedJob({chromium,api,task,dir,config});console.log(`任務 ${task.id}：${outcome?.state||'needs_attention'}`);if(outcome?.stop)break;}
+  else await new Promise(r=>setTimeout(r,config.pollMs||15000));
+ }catch(e){console.error('取件暫停：'+e.message);await new Promise(r=>setTimeout(r,30000));}}}finally{await releaseLock();}
 }
 if(process.argv[1]&&pathToFileURL(path.resolve(process.argv[1])).href===import.meta.url)await main();

@@ -16,7 +16,7 @@ test('one claim fills once; restart does not repeat; failure does not stop later
  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'ef-task-'));const calls=[];const api={update:async(t,s,r)=>calls.push([t.id,s,r])};let fills=0;
  try{
   const task={id:1,token:'token',payload};
-  const r=await processTask(api,task,dir,async(f,check)=>{fills++;await check();assert.equal(f.amount,'16874');return{status:'ui_filled_business_unverified',completion:{verified:true},saved:false,submitted:false};});
+  const r=await processTask(api,task,dir,async(f,check)=>{fills++;await check();assert.equal(f.amount,'16874');return{status:'ui_filled_business_unverified',fields:[{status:'matched_ui'}],pending:[],completion:{verified:true},saved:false,submitted:false};});
   assert.equal(r.state,'awaiting_manual_submit');
   await processTask(api,task,dir,async()=>{fills++;});assert.equal(fills,1);
   const fail=await processTask(api,{...task,id:2},dir,async()=>{throw Error('timeout');});assert.equal(fail.state,'needs_attention');

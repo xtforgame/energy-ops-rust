@@ -3,6 +3,7 @@ const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 export function installDialogPolicy(context){
  const policy={operator:false};
  const attach=page=>page.on('dialog',dialog=>{
+  if(policy.submission?.page===page){void policy.submission.handle(dialog).catch(()=>{});return;}
   // Only a human's leave-page request may be accepted. Never accept save/submit confirmations.
   if(policy.operator){
    if(dialog.type()==='beforeunload')void dialog.accept().catch(()=>{});

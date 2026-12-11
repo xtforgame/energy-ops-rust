@@ -6,7 +6,7 @@ import { useSelection } from '@/platform/selection/store';
 import { EnergyPageFrame } from './shared';
 
 type Task = { id:number; subject:string; stationName?:string; state:string; attempt:number; updatedAt:string; result?:{pending?:string[];reason?:string;status?:string}; history?:unknown[] };
-const labels:Record<string,string>={queued:'等待工具取件',claimed:'正在填寫',awaiting_manual_submit:'已填寫，待人工檢查',needs_attention:'需協助',superseded:'來源已更新',closed:'已結束本次交接',cancelled:'已取消'};
+const labels:Record<string,string>={submitted:'已送出 EF，待主管審核。',submitting:'正在送出 EF，請勿重複操作。',submission_unknown:'EF 送出結果未確認；請查核 EF，系統不會自動重送。',queued:'等待工具取件',claimed:'正在填寫',awaiting_manual_submit:'已填寫，待人工檢查',needs_attention:'需協助',superseded:'來源已更新',closed:'已結束本次交接',cancelled:'已取消'};
 const actions:Record<string,string>={retry:'重新排程',close:'結束本次交接',cancel:'取消任務'};
 export default function EfTasksPage(){
  const org=useSelection()?.organizationId;const base=energyBase(org);const notify=useNotify();
@@ -19,7 +19,7 @@ export default function EfTasksPage(){
  const resolve=async()=>{if(!selected||!checked||!reason.trim())return;setSaving(true);try{await energyHttp.post(`${base}/ef-tasks/${selected.row.id}/resolve`,{action:selected.action,attempt:selected.row.attempt,expectedState:selected.row.state,reason:reason.trim(),oldFormClosed:checked});setSelected(null);await load();}catch(e:any){notify(e?.response?.data?.error?.code||'任務已變更或來源已更新，請重新整理；舊來源請取消後使用新版',{type:'error'});}finally{setSaving(false);}};
  return <EnergyPageFrame orgId={org} denied={denied} loading={loading}>
   <Stack direction="row" justifyContent="space-between"><Typography variant="h6">EasyFlow 交接任務</Typography><Button onClick={load} disabled={loading}>重新整理</Button></Stack>
-  <Alert severity="info" sx={{my:2}}>這裡只追蹤填寫與人工檢查，不代表已在 EasyFlow 儲存、送出或付款。先關閉舊表單，再重新排程，避免重複填寫。</Alert>
+  <Alert severity="info" sx={{my:2}}>自動模式會填妥後送出 EF，成功後處理下一張；已送出不代表主管核准或付款。送出結果未確認時不會自動重送，請查核 EF。</Alert>
   {!loading&&!rows.length&&<Typography>目前沒有任務。電費單審核通過或租金資料確認後會自動建立。</Typography>}
   {rows.map(row=><Box key={row.id} sx={{border:1,borderColor:'divider',p:2,mb:2}}>
    <Typography fontWeight="bold">#{row.id} {row.stationName||row.subject} · {labels[row.state]||row.state}</Typography>

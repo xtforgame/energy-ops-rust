@@ -29,9 +29,10 @@ export function operations(type){
 export async function installPreviewGuard(frame){
  await frame.evaluate(()=>{
   if(window.__unifiedDemoGuard)return;window.__unifiedDemoGuard=true;
-  document.addEventListener('submit',e=>{if(e.submitter?.id&&e.submitter.id===window.__energyAllowedSubmit)return;e.preventDefault();e.stopImmediatePropagation();},true);
+  document.addEventListener('submit',e=>{if(e.submitter?.id&&(e.submitter.id===window.__energyAllowedSubmit||e.submitter.id===window.__energyAuthorizedSend))return;e.preventDefault();e.stopImmediatePropagation();},true);
   document.addEventListener('click',e=>{
    const el=e.target.closest?.('button,input[type=submit],input[type=image],a');
+   if(el&&el.id===window.__energyAuthorizedSend&&el.id==='MasterPage_btnCreateToolSendForm')return;
    if(el&&el.id===window.__energyAllowedSubmit&&!/SendForm|SaveForm|Refresh/.test(el.id))return;
    if(el&&(/btnCreateTool(SendForm|SaveForm|Refresh)|btnType25Add|Button9|Button7/.test(el.id)||/儲存|送出|傳送|確定新增|確定修改|刪除/.test(el.textContent||el.value||''))){e.preventDefault();e.stopImmediatePropagation();}
   },true);

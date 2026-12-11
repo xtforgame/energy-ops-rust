@@ -40,7 +40,7 @@ export default function RentalApplicationPanel({base,r,onSaved,onDirty}:{base:st
  ];
  const amountText=r.grossRent==null?'待補（本期尚未結算）':`${money(r.grossRent)} 元`;
  const breakdown=r.grossRent!=null&&r.baseRent!=null&&r.tax!=null?`${r.taxMode==='included'?'含稅租金':'租金'} ${money(r.baseRent)} ＋ ${r.taxMode==='included'?'內含稅額':'稅額'} ${money(r.tax)}`:'';
- const next=a.state==='dataConfirmed'&&!a.stale?'已確認，等待 EF 交接。':missing.size?(canEdit?'先補齊下方缺項，可先存草稿。':'尚有缺項；你目前只能檢視。'):a.canReview?'核對後按「確認本期租金」。':canEdit?'資料已齊；請租金審核人員確認。':'你目前只能檢視。';
+ const next=a.state==='dataConfirmed'&&!a.stale?(missing.size?`租金金額已確認；補齊${[...missing].map(rentalFieldName).join('、')}後才能交接 EF。`:'租金金額與申請資料已確認。'):missing.size?(canEdit?'先補齊下方缺項，可先存草稿。':'尚有缺項；你目前只能檢視。'):a.canReview?'核對後按「確認本期租金」。':canEdit?'資料已齊；請租金審核人員確認。':'你目前只能檢視。';
  const stationDefaults=`#${stationRoute(r.stationId)}?focus=easyflow-defaults`;
  return <Box sx={{my:2}} data-testid="rent-application">
  {/* ① 工作結果 */}
@@ -51,12 +51,12 @@ export default function RentalApplicationPanel({base,r,onSaved,onDirty}:{base:st
   <Typography variant="body2" sx={{mt:1}}><b>{stateText(a)}</b>：{next}</Typography>
  </Box>
  {error&&<Alert severity="error" sx={{mb:2}}>{error}</Alert>}{a.stale&&<Alert severity="warning" sx={{mb:2}}>來源或規則已改變，先前確認已失效；請重新核對。</Alert>}
- {a.state==='dataConfirmed'&&<Alert severity="success" sx={{mb:2}}>已由一位租金審核人員確認資料；尚未送出 EasyFlow、未執行付款。</Alert>}
+ {a.state==='dataConfirmed'&&<Alert severity="success" sx={{mb:2}}>已由租金審核人員確認資料；EF 交接結果請看下方狀態，主管核准前不代表已付款。</Alert>}
  {r.handoff?.state==='waiting'&&<Alert severity="warning" sx={{mb:2}}>本期交接尚未建立：{r.handoff.reason}</Alert>}
  {r.handoff?.state==='queued'&&<Alert severity="info" sx={{mb:2}}>本期 {r.handoff.components??1} 筆租金已合成一張 EF 交接任務；確認後系統會自動開啟 EF 並填入，無須下載 CSV。</Alert>}
- {r.efTask&&<Alert severity={r.efTask.state==='needs_attention'?'warning':'info'} sx={{mb:2}}>{({queued:'已排入自動填表，請稍候。',claimed:'正在登入並填寫 EF。',awaiting_manual_submit:'EF 已填好，請查看自動開啟的 EF 視窗；尚未儲存、未送出。',needs_attention:'自動填表需要協助，請通知管理人員。'} as Record<string,string>)[r.efTask.state]??'本次填表已結束；未代為送出。'}</Alert>}
+ {r.efTask&&<Alert severity={r.efTask.state==='needs_attention'?'warning':'info'} sx={{mb:2}}>{({submitted:'已送出 EF，待主管審核。',submitting:'正在送出 EF，請勿重複操作。',submission_unknown:'EF 送出結果未確認；請查核 EF，系統不會自動重送。',queued:'已排入自動填表，請稍候。',claimed:'正在登入並填寫 EF。',awaiting_manual_submit:'EF 已填好，請查看自動開啟的 EF 視窗；尚未儲存、未送出。',needs_attention:'自動填表需要協助，請通知管理人員。'} as Record<string,string>)[r.efTask.state]??'本次填表已結束；未代為送出。'}</Alert>}
  {/* ② 還缺什麼 */}
- <PendingList items={pending} editingKeys={editingFieldKeys(rows,editableKeys,canEdit?editing:null)} doneText="交接必填資料已齊；仍須租金審核人員確認，尚未送出 EasyFlow。"/>
+ <PendingList items={pending} editingKeys={editingFieldKeys(rows,editableKeys,canEdit?editing:null)} doneText="交接必填資料已齊；審核及 EF 處理進度以上方狀態為準。"/>
  {/* ③ 已帶入、可修正（只影響本期） */}
  <EditableFieldGroup title="申請資料" testId="rent-application-fields" idPrefix="rent" rows={rows} editableKeys={editableKeys} canEdit={canEdit} editing={editing} disabled={busy}
   onStartEdit={()=>startEdit()} onCancel={reset} values={values} onChange={(k,v)=>{setValues(x=>({...x,[k]:v}));touch();}} editLabel="修改本期申請"

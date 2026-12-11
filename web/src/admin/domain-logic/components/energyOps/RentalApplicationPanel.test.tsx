@@ -145,3 +145,4 @@ it('待補清單、讀值與編輯欄位用同一個欄名（沒有只在一處�
  fireEvent.click(screen.getByRole('button',{name:'修改本期申請'}));
  expect(screen.getByLabelText('公司代碼')).toBeTruthy();expect(screen.getByLabelText('指定付款日')).toBeTruthy();expect(screen.getByLabelText('發票方式')).toBeTruthy();
 });
+it('confirmed amount with missing payment date does not claim to wait for EF',()=>{const r=rental();r.application.state='dataConfirmed';r.application.missingFields=['paymentDate'];r.application.fields.paymentDate='';render(<RentalApplicationPanel base="/energy" r={r} onSaved={()=>{}} onDirty={()=>{}}/>);expect(screen.queryByText('已確認，等待 EF 交接。')).toBeNull();expect(screen.getByText(/租金金額已確認；補齊指定付款日後才能交接 EF。/)).toBeTruthy();});

@@ -69,6 +69,8 @@ pub fn merge_rental_items(mut items:Vec<Value>)->Result<Value,String>{
 }
 
 pub async fn enqueue(tx:&mut Tx<'_>,ctx:&Ctx,key:&str,payload:Value)->ApiResult<()> {
+    let locked:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM tbl_energy_ef_task WHERE organization_id=$1 AND subject_key=$2 AND state IN ('submitting','submitted','submission_unknown'))").bind(ctx.org_id()).bind(key).fetch_one(&mut **tx).await?;
+    if locked{return Ok(())}
     let revision=format!("{:x}",Sha256::digest(serde_json::to_vec(&json!([payload["sourceRevision"],payload["draftRevision"]])).unwrap()));
     // Serialize producers for one subject without relying on a SELECT-before-INSERT.
     sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))").bind(format!("{}:{key}",ctx.org_id())).execute(&mut **tx).await?;
@@ -169,17 +171,18 @@ pub async fn list(core:web::Data<CoreRef>,u:CurrentUser,m:RequestMeta,org:web::P
     let ctx=context(&core,&u,org.into_inner(),&m).await?;
     let rows:Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_object('id',id,'subject',subject_key,'state',state,'result',result,'updatedAt',updated_at,'attempt',attempt,'history',history,'kind',payload->>'kind','billId',payload->'billId','stationId',COALESCE(payload->'stationId',payload->'rental'->'stationId'),'stationName',COALESCE(payload->'stationName',payload->'rental'->'stationName')) FROM tbl_energy_ef_task WHERE organization_id=$1 ORDER BY CASE WHEN state='needs_attention' THEN 0 WHEN state IN ('queued','claimed','awaiting_manual_submit') THEN 1 ELSE 2 END,id DESC LIMIT 200")
         .bind(ctx.org_id()).fetch_all(&core.pool).await?;
-    Ok(HttpResponse::Ok().json(json!({"items":rows})))
+    Ok(HttpResponse::Ok().json(json!({"items":rows,"capabilities":{"automaticSubmission":true}})))
 }
 pub async fn claim(core:web::Data<CoreRef>,u:CurrentUser,m:RequestMeta,org:web::Path<i64>,body:web::Json<Value>)->ApiResult<HttpResponse>{
     let ctx=context(&core,&u,org.into_inner(),&m).await?;
     let worker=body["worker"].as_str().filter(|s|!s.is_empty()&&s.len()<150).ok_or_else(||err(400,"worker_required"))?;
     let mut tx=core.pool.begin().await?;
+    sqlx::query("UPDATE tbl_energy_ef_task SET state='submission_unknown',result=jsonb_set(COALESCE(result,'{}'::jsonb),'{submitted}','null'::jsonb),updated_at=clock_timestamp() WHERE organization_id=$1 AND state='submitting' AND updated_at < clock_timestamp()-interval '10 minutes'").bind(ctx.org_id()).execute(&mut *tx).await?;
     // Expired claims are NOT requeued: a browser might already contain a partly filled form.
     sqlx::query("UPDATE tbl_energy_ef_task SET state='needs_attention',result='{\"reason\":\"worker_interrupted\",\"submitted\":false}',updated_at=clock_timestamp() WHERE organization_id=$1 AND state='claimed' AND updated_at < clock_timestamp()-interval '10 minutes'")
         .bind(ctx.org_id()).execute(&mut *tx).await?;
     for _ in 0..50 {
-        let row:Option<(i64,Value,i32)>=sqlx::query_as("SELECT id,payload,attempt FROM tbl_energy_ef_task q WHERE organization_id=$1 AND state='queued' AND NOT EXISTS (SELECT 1 FROM tbl_energy_ef_task old WHERE old.organization_id=q.organization_id AND (old.subject_key=q.subject_key OR (old.payload->>'kind'='rent' AND q.payload->>'kind'='rent' AND old.payload->'stationId'=q.payload->'stationId' AND old.payload->'periodStart'=q.payload->'periodStart' AND old.payload->'periodEnd'=q.payload->'periodEnd')) AND old.id<>q.id AND old.state IN ('claimed','awaiting_manual_submit','needs_attention')) ORDER BY id FOR UPDATE SKIP LOCKED LIMIT 1")
+        let row:Option<(i64,Value,i32)>=sqlx::query_as("SELECT id,payload,attempt FROM tbl_energy_ef_task q WHERE organization_id=$1 AND state='queued' AND NOT EXISTS (SELECT 1 FROM tbl_energy_ef_task old WHERE old.organization_id=q.organization_id AND (old.subject_key=q.subject_key OR (old.payload->>'kind'='rent' AND q.payload->>'kind'='rent' AND old.payload->'stationId'=q.payload->'stationId' AND old.payload->'periodStart'=q.payload->'periodStart' AND old.payload->'periodEnd'=q.payload->'periodEnd')) AND old.id<>q.id AND old.state IN ('claimed','submitting','submitted','submission_unknown','awaiting_manual_submit','needs_attention')) ORDER BY id FOR UPDATE SKIP LOCKED LIMIT 1")
             .bind(ctx.org_id()).fetch_optional(&mut *tx).await?;
         let Some((id,p,attempt))=row else{tx.commit().await?;return Ok(HttpResponse::Ok().json(json!({"task":null})))};
         sqlx::query("SAVEPOINT ef_source_check").execute(&mut *tx).await?;
@@ -223,28 +226,30 @@ pub async fn resolve(core:web::Data<CoreRef>,u:CurrentUser,m:RequestMeta,path:we
  sqlx::query("UPDATE tbl_energy_ef_task SET state=$2,attempt=attempt+$3,history=history||$4,claim_token=NULL,worker=NULL,claimed_at=NULL,result=NULL,updated_at=clock_timestamp() WHERE id=$1").bind(id).bind(next).bind(if action=="retry"{1i32}else{0}).bind(history).execute(&mut *tx).await?;
  tx.commit().await?;Ok(HttpResponse::Ok().json(json!({"state":next,"submitted":false})))
 }
+fn complete_evidence(r:&Value)->bool {
+ r["status"]=="ui_filled_business_unverified"&&r["completion"]["verified"]==true&&r["pending"].as_array().is_some_and(|a|a.is_empty())&&r["fields"].as_array().is_some_and(|rows|!rows.is_empty()&&rows.iter().all(|f|matches!(f["status"].as_str(),Some("matched_ui"|"preserved"))))
+}
+fn valid_submission_result(r:&Value)->bool {complete_evidence(r)&&r["submitted"]==true&&r["submission"]["status"]=="confirmed"&&r["submission"]["message"].as_str().is_some_and(|s|!s.trim().is_empty())&&r["submission"]["observedAt"].as_str().is_some_and(|s|chrono::DateTime::parse_from_rfc3339(s).is_ok())}
 pub async fn update(core:web::Data<CoreRef>,u:CurrentUser,m:RequestMeta,path:web::Path<(i64,i64)>,body:web::Json<Value>)->ApiResult<HttpResponse>{
-    let(org,id)=path.into_inner();let ctx=context(&core,&u,org,&m).await?;
-    let state=body["state"].as_str().filter(|s|["claimed","awaiting_manual_submit","needs_attention"].contains(s)).ok_or_else(||err(400,"invalid_task_state"))?;
-    if body["submitted"]!=false || body["saved"]!=false {return Err(err(400,"only_preview_allowed"))}
-    if state=="awaiting_manual_submit" {
-        let r=&body["result"];
-        let checked=r["fields"].as_array().is_some_and(|rows|!rows.is_empty()&&rows.iter().all(|f|matches!(f["status"].as_str(),Some("matched_ui"|"preserved"))));
-        if r["status"]!="ui_filled_business_unverified"||r["completion"]["verified"]!=true||!r["pending"].as_array().is_some_and(|a|a.is_empty())||!checked{return Err(err(422,"task_completion_evidence_required"))}
-    }
-    let token=body["token"].as_str().ok_or_else(||err(400,"claim_token_required"))?;
-    let mut tx=core.pool.begin().await?;
-    let p:Option<Value>=sqlx::query_scalar("SELECT payload FROM tbl_energy_ef_task WHERE id=$1 AND organization_id=$2 AND claim_token=$3 AND state='claimed' FOR UPDATE")
-        .bind(id).bind(org).bind(token).fetch_optional(&mut *tx).await?;
-    let p=p.ok_or_else(||err(409,"claim_not_active"))?;
-    if !current(&mut tx,&ctx,&p).await? {
-        sqlx::query("UPDATE tbl_energy_ef_task SET state='needs_attention',result='{\"reason\":\"source_changed\"}' WHERE id=$1").bind(id).execute(&mut *tx).await?;
-        tx.commit().await?;return Err(err(409,"task_source_changed"))
-    }
-    let result=json!({"status":body["result"]["status"],"fields":body["result"]["fields"],"pending":body["result"]["pending"],"completion":body["result"]["completion"],"saved":false,"submitted":false});
-    sqlx::query("UPDATE tbl_energy_ef_task SET state=$2,result=$3,updated_at=clock_timestamp() WHERE id=$1")
-        .bind(id).bind(state).bind(result).execute(&mut *tx).await?;
-    tx.commit().await?;Ok(HttpResponse::Ok().json(json!({"state":state,"submitted":false})))
+ let(org,id)=path.into_inner();let ctx=context(&core,&u,org,&m).await?;
+ let state=body["state"].as_str().filter(|s|["claimed","submitting","submitted","submission_unknown","awaiting_manual_submit","needs_attention"].contains(s)).ok_or_else(||err(400,"invalid_task_state"))?;
+ if body["saved"]!=false{return Err(err(400,"independent_save_not_supported"))}
+ let r=&body["result"];
+ if state=="submitted" {if body["submitted"]!=true||!valid_submission_result(r){return Err(err(422,"submission_receipt_required"))}}
+ else if state=="submission_unknown" {if !body["submitted"].is_null(){return Err(err(400,"unknown_is_not_unsent"))}}
+ else if body["submitted"]!=false{return Err(err(400,"invalid_submission_flag"))}
+ if ["submitting","awaiting_manual_submit"].contains(&state)&&!complete_evidence(r){return Err(err(422,"task_completion_evidence_required"))}
+ let token=body["token"].as_str().ok_or_else(||err(400,"claim_token_required"))?;let mut tx=core.pool.begin().await?;
+ let row:Option<(String,Value)>=sqlx::query_as("SELECT state,payload FROM tbl_energy_ef_task WHERE id=$1 AND organization_id=$2 AND claim_token=$3 FOR UPDATE").bind(id).bind(org).bind(token).fetch_optional(&mut *tx).await?;
+ let(from,p)=row.ok_or_else(||err(409,"claim_not_active"))?;
+ if from=="submitted"&&state=="submitted"{tx.commit().await?;return Ok(HttpResponse::Ok().json(json!({"state":"submitted","submitted":true})))}
+ let allowed=match from.as_str(){"claimed"=>["claimed","submitting","awaiting_manual_submit","needs_attention"].contains(&state),"submitting"|"submission_unknown"=>["submitted","submission_unknown"].contains(&state),_=>false};
+ if !allowed{return Err(err(409,"invalid_task_transition"))}
+ // Once clicked, preserve the actual outcome even if someone edits source data meanwhile.
+ if from=="claimed"&&!current(&mut tx,&ctx,&p).await?{sqlx::query("UPDATE tbl_energy_ef_task SET state='needs_attention',result='{\"reason\":\"source_changed\"}' WHERE id=$1").bind(id).execute(&mut *tx).await?;tx.commit().await?;return Err(err(409,"task_source_changed"))}
+ let result=json!({"status":r["status"],"fields":r["fields"],"pending":r["pending"],"completion":r["completion"],"submission":r["submission"],"saved":false,"submitted":body["submitted"]});
+ sqlx::query("UPDATE tbl_energy_ef_task SET state=$2,result=$3,updated_at=clock_timestamp() WHERE id=$1").bind(id).bind(state).bind(result).execute(&mut *tx).await?;
+ tx.commit().await?;Ok(HttpResponse::Ok().json(json!({"state":state,"submitted":body["submitted"]})))
 }
 
 #[cfg(test)] mod automatic_handoff_tests {
@@ -254,5 +259,11 @@ pub async fn update(core:web::Data<CoreRef>,u:CurrentUser,m:RequestMeta,path:web
   assert_eq!(automatic_confirmation(&p).unwrap()["values"]["companyCode"],"002");
   let mut blocked=p.clone();blocked["missingHandoffFields"]=json!(["sourceAttachment"]);assert!(automatic_confirmation(&blocked).is_none());
   blocked=p;blocked["approvalState"]=json!("pending");assert!(automatic_confirmation(&blocked).is_none());
+ }
+}
+#[cfg(test)]mod submission_tests{use super::*;
+ #[test]fn sent_requires_positive_receipt_and_complete_field_evidence(){
+ let r=json!({"status":"ui_filled_business_unverified","fields":[{"status":"matched_ui"}],"pending":[],"completion":{"verified":true},"submission":{"status":"confirmed","message":"表單傳送成功","observedAt":"2026-12-11T00:00:00Z"},"submitted":true});
+ assert!(valid_submission_result(&r));let mut missing=r.clone();missing["submission"]=Value::Null;assert!(!valid_submission_result(&missing));let mut incomplete=r;incomplete["completion"]["verified"]=json!(false);assert!(!valid_submission_result(&incomplete));
  }
 }
