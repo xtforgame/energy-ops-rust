@@ -612,10 +612,27 @@ async fn spv_code_of(tx: &mut Tx<'_>, org_id: i64, spv_payee_id: i64) -> ApiResu
     Ok(code)
 }
 
-/// 新增案場：不帶電號、不帶地主都可以——沒帶電號就不寫電號列（之後靠陌生電號繫結或手動補），
-/// 沒帶地主就不寫分配列（之後在案場詳情加）。同一交易建主電號（meter）與主要受款對象 100% 分配（有帶才建）。
+/// 手動建檔須有電號，特殊無電號案場須明確記錄原因；既有匯入資料不追溯阻擋。
+fn validate_station_entry(b: &Value) -> ApiResult<()> {
+    let meter = vstr(b, "customerNumber").and_then(|s| eo_domain::business_key::normalize_customer_number(Some(&s)));
+    let exception = b.get("noMeterException").and_then(Value::as_bool) == Some(true);
+    if exception && meter.is_some() { return Err(err(400, "meter_exception_conflict")); }
+    if meter.is_none() && (!exception || vstr(b, "noMeterReason").is_none()) {
+        return Err(err(400, "station_meter_required"));
+    }
+    Ok(())
+}
+
 pub async fn create_station(tx: &mut Tx<'_>, ctx: &Ctx, b: &Value) -> ApiResult<i64> {
     let name = vstr(b, "name").ok_or_else(|| err(400, "name_required"))?;
+    // Serialize manual station creation and meter edits in this organization.
+    meters::lock_meter_writes(tx, ctx.org_id()).await?;
+    if let Some(key) = vstr(b, "customerNumber").and_then(|v| eo_domain::business_key::normalize_customer_number(Some(&v))) {
+        let duplicate: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM tbl_energy_station WHERE organization_id=$1 AND deleted_at IS NULL AND customer_number_key=$2 UNION ALL SELECT 1 FROM tbl_energy_station_meter WHERE organization_id=$1 AND deleted_at IS NULL AND customer_number_key=$2)")
+            .bind(ctx.org_id()).bind(&key).fetch_one(&mut **tx).await?;
+        if duplicate { return Err(err(409, "station_meter_duplicate")); }
+    }
+
     let customer_number = vstr(b, "customerNumber");
     let landowner_id = vi64(b, "landownerId");
     let status = vstr(b, "status").unwrap_or_else(|| "operating".into());
@@ -668,6 +685,10 @@ pub async fn create_station(tx: &mut Tx<'_>, ctx: &Ctx, b: &Value) -> ApiResult<
     .fetch_one(&mut **tx)
     .await?;
 
+    if b.get("noMeterException").and_then(Value::as_bool) == Some(true) {
+        sqlx::query("UPDATE tbl_energy_station SET data = COALESCE(data, '{}'::jsonb) || $2 WHERE id=$1")
+            .bind(id).bind(json!({"noMeterException":true,"noMeterReason":vstr(b,"noMeterReason")})).execute(&mut **tx).await?;
+    }
     // 主電號（躉購）—— 有帶電號才建，收件比對靠這一列，與主檔的 customer_number 永遠同步建立。
     if let Some(cn) = &customer_number {
         sqlx::query("INSERT INTO tbl_energy_station_meter (organization_id, station_id, customer_number, usage) VALUES ($1, $2, $3, 'wholesale')")
@@ -918,6 +939,7 @@ async fn create_station_handler(core: Core, user: CurrentUser, meta: RequestMeta
     let access = core.rbac.authorize_org(&user, org.into_inner(), gates::MASTER_MANAGE).await?;
     let ctx = Ctx::new(&core, access, &meta);
     let mut tx = core.pool.begin().await?;
+    validate_station_entry(&body)?;
     let id = create_station(&mut tx, &ctx, &body).await?;
     let out = station_overview(&mut tx, &ctx, id).await?;
     tx.commit().await?;
@@ -928,6 +950,7 @@ async fn onboard_handler(core: Core, user: CurrentUser, meta: RequestMeta, org: 
     let access = core.rbac.authorize_org(&user, org.into_inner(), gates::MASTER_MANAGE).await?;
     let ctx = Ctx::new(&core, access, &meta);
     let mut tx = core.pool.begin().await?;
+    validate_station_entry(body.get("station").unwrap_or(&Value::Null))?;
     let out = onboard(&mut tx, &ctx, &body).await?;
     tx.commit().await?;
     Ok(HttpResponse::Ok().json(out))
@@ -1084,4 +1107,17 @@ async fn geocode_apply(core: Core, user: CurrentUser, meta: RequestMeta, path: w
     let out = apply_geocode(&mut tx, &ctx, id).await?;
     tx.commit().await?;
     Ok(HttpResponse::Ok().json(out))
+}
+#[cfg(test)]
+mod station_entry_tests {
+    use super::*;
+    #[test]
+    fn manual_station_requires_meter_or_documented_exception() {
+        assert!(validate_station_entry(&json!({})).is_err());
+        assert!(validate_station_entry(&json!({"customerNumber":" -- "})).is_err());
+        assert!(validate_station_entry(&json!({"noMeterException":true})).is_err());
+        assert!(validate_station_entry(&json!({"noMeterException":true,"noMeterReason":"原始轉供單無電號"})).is_ok());
+        assert!(validate_station_entry(&json!({"customerNumber":"20-72-7017-93-7"})).is_ok());
+        assert!(validate_station_entry(&json!({"customerNumber":"20-72-7017-93-7","noMeterException":true,"noMeterReason":"矛盾"})).is_err());
+    }
 }

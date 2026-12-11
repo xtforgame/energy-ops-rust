@@ -107,7 +107,13 @@ async fn existing_segments(tx: &mut Tx<'_>, org_id: i64, key: &str, exclude_id: 
     .await?)
 }
 
+pub(super) async fn lock_meter_writes(tx: &mut Tx<'_>, org: i64) -> ApiResult<()> {
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended('energy-meter:' || $1::text, 0))").bind(org).execute(&mut **tx).await?;
+    Ok(())
+}
+
 pub async fn create_meter(tx: &mut Tx<'_>, ctx: &Ctx, station_id: i64, b: &Value) -> ApiResult<i64> {
+    lock_meter_writes(tx, ctx.org_id()).await?;
     let st = station_in_org(tx, &ctx.access, station_id).await?;
     let customer_number = vstr(b, "customerNumber").ok_or_else(|| err(400, "customer_number_required"))?;
     let usage = vstr(b, "usage").unwrap_or_else(|| "wholesale".into());
@@ -171,6 +177,7 @@ pub async fn bind_station_contracts(tx: &mut Tx<'_>, ctx: &Ctx, station_id: i64)
 /// 同一正規化電號已有重疊的段就不重寫（照 `create_meter` 的 overlap 判斷）；案場主電號是空的就補上
 /// （執行、工作流綁定都靠它當 key）。寫不進去（例如電號是空字串）就靜靜跳過，不擋繫結本身。
 pub async fn record_match_meter(tx: &mut Tx<'_>, ctx: &Ctx, station_id: i64, customer_number: &str, valid_from: Option<NaiveDate>) -> ApiResult<()> {
+    lock_meter_writes(tx, ctx.org_id()).await?;
     let customer_number = customer_number.trim();
     if customer_number.is_empty() {
         return Ok(());
@@ -201,6 +208,7 @@ pub async fn record_match_meter(tx: &mut Tx<'_>, ctx: &Ctx, station_id: i64, cus
 }
 
 pub async fn update_meter(tx: &mut Tx<'_>, ctx: &Ctx, meter_id: i64, b: &Value) -> ApiResult<()> {
+    lock_meter_writes(tx, ctx.org_id()).await?;
     let row: Option<MeterRow> = sqlx::query_as(&format!("SELECT {METER_COLS} FROM tbl_energy_station_meter WHERE id = $1 AND deleted_at IS NULL"))
         .bind(meter_id)
         .fetch_optional(&mut **tx)
