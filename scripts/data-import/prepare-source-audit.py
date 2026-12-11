@@ -38,6 +38,9 @@ for entry in rows:
   if m in ['19441548062','19441548073']:
    after.update(taxPercent='5',taxMode='added',rounding='total')
    after['verifiedSettlementPeriods']=[{'start':'2026-09-01','end':'2026-09-30','formulaConfirmed':True,'transfer':True,'source':'北港付款原件第1至4頁，兩張台電單及合併轉供單'}]
+   after['paymentGroup']={'key':'jinjichang-beigang','meters':['19441548062','19441548073'],'calculation':'aggregateThenRound','source':'金吉昌北港付款原件第1頁合併試算及租約增補條款、第4頁雙電號'}
+   after['paymentDeadline']='收到對帳單之日起10日內支付；原件增補條款第4條第3項。'
+   after['paymentDeadlineSource']='金吉昌北港付款原件第1頁；資產表每月20–25日為作業提示，未作為固定付款日'
    after['sourceWarnings']=list(dict.fromkeys(after.get('sourceWarnings',[])+['北港1、2合併付款範例為615489元收入、51701元含稅租金；不可把整份合併收入重複算到兩個案場。']))
    after['verifiedWorksheet']={'file':'京承_金吉昌(原金聯北港)付款申請_20261027(發票候補).pdf','pages':[1,2,3,4],'meters':['19-44-1548-06-2','19-44-1548-07-3'],'combinedIncome':615489,'combinedBaseRent':49239,'combinedTax':2462,'combinedGrossRent':51701,'scope':'combinedReferenceOnly'}
   if m=='00601600795':

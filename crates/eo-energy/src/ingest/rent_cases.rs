@@ -26,10 +26,14 @@ const FIELDS: &[&str] = &["companyCode","companyName","applicant","department","
  }
 }
 fn same_cycle(a:&Value,b:&Value)->bool { ["ruleId","periodStart","periodEnd"].iter().all(|k|a[k]==b[k]) }
-fn revision(item:&Value,defaults:&Value)->String {let mut source=item.clone();if let Some(o)=source.as_object_mut(){o.remove("voucherAttachments");o.remove("financeSummary");o.remove("efTask");o.remove("availableVoucherAttachments");}format!("{:x}",Sha256::digest(serde_json::to_vec(&json!(["rental-form.v2",source,defaults])).unwrap()))}
+fn revision(item:&Value,defaults:&Value)->String {let mut source=item.clone();if let Some(o)=source.as_object_mut(){o.remove("voucherAttachments");o.remove("financeSummary");o.remove("efTask");o.remove("availableVoucherAttachments");o.remove("autoVoucherAttachmentIds");}format!("{:x}",Sha256::digest(serde_json::to_vec(&json!(["rental-form.v2",source,defaults])).unwrap()))}
 fn voucher_revision(v:&Value)->String {format!("{:x}",Sha256::digest(serde_json::to_vec(v).unwrap()))}
 async fn attach_vouchers(ctx:&Ctx,item:&mut Value,data:&Value)->ApiResult<()> {
- let ids:Vec<i64>=data["rentApplications"].as_array().and_then(|a|a.iter().find(|d|same_cycle(item,d))).and_then(|d|d["voucherAttachmentIds"].as_array()).map(|a|a.iter().filter_map(Value::as_i64).collect()).unwrap_or_default();
+ let mut ids:Vec<i64>=data["rentApplications"].as_array().and_then(|a|a.iter().find(|d|same_cycle(item,d))).and_then(|d|d["voucherAttachmentIds"].as_array()).map(|a|a.iter().filter_map(Value::as_i64).collect()).unwrap_or_default();
+ if ids.is_empty(){if let Some(filename)=item["verifiedVoucherFilename"].as_str(){
+  let found:Vec<i64>=sqlx::query_scalar("SELECT DISTINCT a.id FROM tbl_energy_attachment a JOIN mn_energy_contract_station cs ON cs.contract_id=a.contract_id WHERE cs.station_id=$1 AND cs.deleted_at IS NULL AND a.organization_id=$2 AND a.deleted_at IS NULL AND a.status='active' AND a.original_filename=$3").bind(item["stationId"].as_i64()).bind(ctx.org_id()).bind(filename).fetch_all(&ctx.core.pool).await?;
+  if found.len()==1{ids=found;item["autoVoucherAttachmentIds"]=json!(ids);}
+ }}
  let rows:Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_object('id',id,'originalFilename',original_filename,'hash',hash,'status',status) FROM tbl_energy_attachment WHERE id=ANY($1) AND organization_id=$2 AND deleted_at IS NULL ORDER BY id").bind(ids).bind(ctx.org_id()).fetch_all(&ctx.core.pool).await?;
  item["voucherAttachments"]=json!(rows);Ok(())
 }
@@ -70,7 +74,7 @@ fn apply(item:&mut Value,data:&Value,can_review:bool){
  let vouchers_available=saved["voucherAttachmentIds"].as_array().into_iter().flatten().all(|id|item["voucherAttachments"].as_array().is_some_and(|rows|rows.iter().any(|r|r["id"]==*id&&r["status"]=="active")));
  let mut confirmation_blockers=Vec::new();if !confirmable(item){confirmation_blockers.push("租金規則、金額或來源尚未確認");}if !vouchers_available{confirmation_blockers.push("憑證附件缺漏或已換版");}
  item["invoiceTiming"]=json!(timing);
- item["application"]=json!({"fields":fields,"fieldSources":sources,"missingFields":missing,"sourceRevision":source,"draftRevision":saved["draftRevision"].as_u64().unwrap_or(0),"state":if stale{"stale"}else{saved["state"].as_str().unwrap_or("draft")},"stale":stale,"canReview":can_review,"canConfirm":can_review&&confirmable(item)&&vouchers_available,"confirmationBlockers":confirmation_blockers,"voucherDueDate":saved["voucherDueDate"],"invoiceTiming":timing,"voucherAttachmentIds":saved["voucherAttachmentIds"].as_array().cloned().unwrap_or_default(),"confirmedBy":if stale{Value::Null}else{saved["confirmedBy"].clone()},"confirmedAt":if stale{Value::Null}else{saved["confirmedAt"].clone()},"paymentAllowed":false});
+ item["application"]=json!({"fields":fields,"fieldSources":sources,"missingFields":missing,"sourceRevision":source,"draftRevision":saved["draftRevision"].as_u64().unwrap_or(0),"state":if stale{"stale"}else{saved["state"].as_str().unwrap_or("draft")},"stale":stale,"canReview":can_review,"canConfirm":can_review&&confirmable(item)&&vouchers_available,"confirmationBlockers":confirmation_blockers,"voucherDueDate":saved["voucherDueDate"],"invoiceTiming":timing,"voucherAttachmentIds":saved["voucherAttachmentIds"].as_array().filter(|a|!a.is_empty()).cloned().or_else(||item["autoVoucherAttachmentIds"].as_array().cloned()).unwrap_or_default(),"confirmedBy":if stale{Value::Null}else{saved["confirmedBy"].clone()},"confirmedAt":if stale{Value::Null}else{saved["confirmedAt"].clone()},"paymentAllowed":false});
  item["paymentAllowed"]=json!(false);
 }
 fn apply_for_today(item:&mut Value,data:&Value,can_review:bool,today:chrono::NaiveDate){
@@ -92,7 +96,7 @@ async fn can_review(ctx:&Ctx)->ApiResult<bool>{
 async fn display_context(ctx:&Ctx,sid:i64,item:&mut Value)->ApiResult<()> {
  let available:Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_object('id',a.id,'originalFilename',a.original_filename) FROM tbl_energy_attachment a WHERE a.organization_id=$1 AND a.deleted_at IS NULL AND a.status='active' AND (a.contract_id IN (SELECT c.id FROM tbl_energy_contract c JOIN mn_energy_contract_station cs ON cs.contract_id=c.id WHERE cs.station_id=$2 AND c.organization_id=$1 AND c.deleted_at IS NULL AND cs.deleted_at IS NULL) OR a.id IN (SELECT source_attachment_id FROM tbl_energy_bill WHERE station_id=$2 AND organization_id=$1 AND deleted_at IS NULL) OR a.execution_id IN (SELECT id FROM tbl_energy_workflow_execution WHERE station_id=$2 AND organization_id=$1)) ORDER BY a.id DESC").bind(ctx.org_id()).bind(sid).fetch_all(&ctx.core.pool).await?;
  item["availableVoucherAttachments"]=json!(available);
- item["efTask"]=sqlx::query_scalar::<_,Value>("SELECT jsonb_build_object('state',state,'updatedAt',updated_at) FROM tbl_energy_ef_task WHERE organization_id=$1 AND payload->>'kind'='rent' AND payload->'stationId'=$2 AND payload->'periodStart'=$3 AND payload->'periodEnd'=$4 ORDER BY id DESC LIMIT 1").bind(ctx.org_id()).bind(json!(sid)).bind(&item["periodStart"]).bind(&item["periodEnd"]).fetch_optional(&ctx.core.pool).await?.unwrap_or(Value::Null);
+ item["efTask"]=sqlx::query_scalar::<_,Value>("SELECT jsonb_build_object('state',state,'updatedAt',updated_at) FROM tbl_energy_ef_task WHERE organization_id=$1 AND payload->>'kind'='rent' AND (payload->'stationId'=$2 OR payload->'rental'->'stationIds' @> jsonb_build_array($2::jsonb)) AND payload->'periodStart'=$3 AND payload->'periodEnd'=$4 ORDER BY id DESC LIMIT 1").bind(ctx.org_id()).bind(json!(sid)).bind(&item["periodStart"]).bind(&item["periodEnd"]).fetch_optional(&ctx.core.pool).await?.unwrap_or(Value::Null);
  Ok(())
 }
 pub async fn decorate_items(ctx:&Ctx,sid:i64,station:&Value,items:&mut [Value])->ApiResult<()> {
@@ -122,6 +126,7 @@ pub async fn save(core:web::Data<CoreRef>,user:CurrentUser,meta:RequestMeta,path
  let review=can_review(&ctx).await?;
  if action=="confirm"&&!review{return Err(err(403,"rent_review_group_required"))}
  let mut tx=core.pool.begin().await?;
+ sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))").bind(format!("rent-approval:{}",org)).execute(&mut *tx).await?;
  let mut station:Value=sqlx::query_scalar("SELECT jsonb_build_object('id',id,'name',name,'customerNumber',customer_number,'data',data) FROM tbl_energy_station WHERE id=$1 AND organization_id=$2 AND deleted_at IS NULL FOR UPDATE").bind(sid).bind(org).fetch_optional(&mut *tx).await?.ok_or_else(||err(404,"station_not_found"))?;
  // Stabilize existing source rows while the snapshot is calculated and saved.
  sqlx::query("SELECT id FROM tbl_energy_bill WHERE station_id=$1 AND organization_id=$2 FOR SHARE").bind(sid).bind(org).fetch_all(&mut *tx).await?;

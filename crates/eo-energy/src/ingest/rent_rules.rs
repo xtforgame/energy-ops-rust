@@ -160,7 +160,7 @@ fn finance_summary(item:&mut Value,rule:&Value){
 
 fn decorate(item:&mut Value,row:&Value,sid:i64,station:&Value){
  let rule=&row["rule"];
- for key in ["payee","basis","percent","taxPercent","taxMode","rounding","ruleSource","invoiceTiming","paymentDeadline","paymentDate","calculationType","notes","rentRequired","payeeKind","paymentEvidencePatterns","paymentEvidenceSource","requiredEvidenceKinds"] {
+ for key in ["paymentGroup","payee","basis","percent","taxPercent","taxMode","rounding","ruleSource","invoiceTiming","paymentDeadline","paymentDate","calculationType","notes","rentRequired","payeeKind","paymentEvidencePatterns","paymentEvidenceSource","requiredEvidenceKinds"] {
   if item[key].is_null(){item[key]=rule[key].clone();}
  }
  if !item["paymentDeadline"].as_str().is_some_and(|s|!s.trim().is_empty()) {
@@ -177,7 +177,14 @@ fn decorate(item:&mut Value,row:&Value,sid:i64,station:&Value){
   }
  }
  if item["periodStart"].is_string()&&item["periodEnd"].is_string()&&rule["verifiedWorksheet"]["periodStart"]==item["periodStart"]&&rule["verifiedWorksheet"]["periodEnd"]==item["periodEnd"] {
+  if rule["verifiedWorksheet"]["voucherSource"].is_string(){item["verifiedVoucherFilename"]=rule["verifiedWorksheet"]["file"].clone();}
   for key in ["voucherStatus","invoiceTiming"] {if rule["verifiedWorksheet"][key].as_str().is_some_and(|s|!s.trim().is_empty()){item[key]=rule["verifiedWorksheet"][key].clone();}}
+ }
+ if let Some(record)=rule["historicalPaymentRecords"].as_array().and_then(|rs|rs.iter().find(|r|r["periodStart"]==item["periodStart"]&&r["periodEnd"]==item["periodEnd"]&&r["recorded"]==true)) {
+  item["historicalPayment"]=record.clone();item["paymentDate"]=record["paymentDate"].clone();
+  if record["receivedDate"].is_string(){item["mailReceivedDate"]=record["receivedDate"].clone();item["mailDateEvidence"]=json!([record["receivedDateSource"]]);}
+  // An actual ledger total is evidence for this historical example, not a future tax rule.
+  if item["grossRent"].is_null()&&item["baseRent"]==record["amount"]{item["grossRent"]=record["amount"].clone();item["historicalAmountFromRecord"]=json!(true);}
  }
  item["assessment"]=eo_domain::rent_rules::assess(rule,&json!({}));item["status"]=rule["status"].clone();item["ruleId"]=row["id"].clone();item["ruleVersion"]=row["version"].clone();item["stationId"]=json!(sid);item["stationName"]=station["name"].clone();item["evidenceStatus"]=rule["leaseEvidence"]["status"].clone();item["leaseEvidence"]=rule["leaseEvidence"].clone();
  if !row["relatedProject"].is_null(){
@@ -200,6 +207,13 @@ fn decorate(item:&mut Value,row:&Value,sid:i64,station:&Value){
    assert_eq!(item["paymentDate"],expected);
    assert_eq!(item["voucherStatus"],if end=="2026-10-18"{json!("有，發票 TEST")}else{Value::Null});
   }
+ }
+ #[test] fn historical_ledger_does_not_supply_dates_or_amounts_to_other_periods(){
+ let row=json!({"id":1,"version":1,"rule":{"historicalPaymentRecords":[{"periodStart":"2026-09-01","periodEnd":"2026-09-30","recorded":true,"amount":"43161","paymentDate":"2026-10-30","receivedDate":"2026-10-27","applicationNumber":"old-1"}]}});
+ for end in ["2026-09-30","2026-10-31"]{
+ let mut item=json!({"periodStart":"2026-09-01","periodEnd":end,"baseRent":"43161"});decorate(&mut item,&row,1,&json!({"name":"test"}));
+ if end=="2026-09-30"{assert_eq!(item["grossRent"],"43161");assert_eq!(item["paymentDate"],"2026-10-30");assert_eq!(item["historicalPayment"]["applicationNumber"],"old-1");}else{assert!(item["grossRent"].is_null());assert!(item["paymentDate"].is_null());assert!(item["historicalPayment"].is_null());}
+ }
  }
  #[test] fn finance_preview_keeps_partial_income_without_claiming_full_payment() {
   let rule=json!({"percent":"15.09","basis":"untaxed","cycleMonths":6,"status":"pending","sourceValues":{"AF":"尚未轉供"},"leaseEvidence":{"status":"missing"}});

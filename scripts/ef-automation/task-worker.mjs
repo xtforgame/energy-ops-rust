@@ -25,6 +25,7 @@ export function rentEvidenceGaps(r){
 
 export function taskFields(p){
  if(p.kind==='rent'){
+  if(p.rental?.historicalPayment)throw Error('historical_payment_record_no_resubmit');
   if(p.rental?.application?.state!=='dataConfirmed'||p.rental.application.stale)throw Error('rent_not_approved');
   return readFields(rentalCsv(p.rental));
  }

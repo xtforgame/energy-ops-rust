@@ -9,6 +9,7 @@ pub mod handlers;
 pub mod recognition;
 pub mod rent_payment;
 pub mod rent_cases;
+pub mod rent_groups;
 pub mod mail_dates;
 pub mod rent_schedule;
 pub mod rent_rules;

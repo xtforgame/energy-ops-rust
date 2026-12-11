@@ -42,3 +42,5 @@ test('explicit new attempt can retry without erasing prior local records',async(
   assert.equal(count,2);assert.ok((await fs.readdir(dir)).length>=2);
  }finally{await fs.rm(dir,{recursive:true,force:true});}
 });
+
+test('historical payment references can never be submitted again by the worker',()=>{assert.throws(()=>taskFields({kind:'rent',rental:{historicalPayment:{applicationNumber:'202610280016'},application:{state:'dataConfirmed'}}}),/historical_payment_record_no_resubmit/);});

@@ -25,6 +25,7 @@ pub async fn get_station(core:Core,user:CurrentUser,path:web::Path<(i64,i64)>,qu
  let access=core.rbac.authorize_org(&user,org,gates::FLOW_VIEW).await?;
  let ctx=Ctx::new(&core,access,&RequestMeta::default());
  super::rent_cases::decorate_items(&ctx,id,&s,&mut items).await?;
+ super::rent_groups::attach_previews(&ctx,&mut items).await?;
  Ok(HttpResponse::Ok().insert_header(("Cache-Control","no-store")).json(json!({"items":items,"stationId":id,"paymentAllowed":false})))
 }
 pub async fn station_items(core:&CoreRef,org:i64,id:i64,s:&Value,filter:Option<(chrono::NaiveDate,chrono::NaiveDate)>)->ApiResult<Vec<Value>>{
@@ -62,7 +63,7 @@ pub async fn get(core:Core,user:CurrentUser,path:web::Path<(i64,i64)>)->ApiResul
  let mut tx=core.pool.begin().await?;let bill=bills::bill_in_org(&mut tx,org,id,false).await?;
  let station=if let Some(sid)=bill.station_id{sqlx::query_scalar::<_,Value>("SELECT jsonb_build_object('id',id,'name',name,'customerNumber',customer_number,'data',data) FROM tbl_energy_station WHERE id=$1 AND organization_id=$2 AND deleted_at IS NULL").bind(sid).bind(org).fetch_optional(&mut *tx).await?}else{None};
  let mut items=if let Some(s)=&station {station_items(&core,org,s["id"].as_i64().unwrap(),s,bill.billing_period_start.zip(bill.billing_period_end)).await?}else{Vec::new()};
- if let Some(s)=&station {let access=core.rbac.authorize_org(&user,org,gates::FLOW_VIEW).await?;let ctx=Ctx::new(&core,access,&RequestMeta::default());super::rent_cases::decorate_items(&ctx,s["id"].as_i64().unwrap(),s,&mut items).await?;}
+ if let Some(s)=&station {let access=core.rbac.authorize_org(&user,org,gates::FLOW_VIEW).await?;let ctx=Ctx::new(&core,access,&RequestMeta::default());super::rent_cases::decorate_items(&ctx,s["id"].as_i64().unwrap(),s,&mut items).await?;super::rent_groups::attach_previews(&ctx,&mut items).await?;}
  if items.is_empty(){items.push(json!({"stationId":bill.station_id,"stationName":station.as_ref().map(|s|s["name"].clone()),"customerNumber":bill.customer_number_raw,"periodStart":bill.billing_period_start,"periodEnd":bill.billing_period_end,"payee":null,"income":null,"baseRent":null,"tax":null,"grossRent":null,"lines":[],"issues":[if station.is_some(){"此案場尚未建租金規則；已保留單據，不影響電費申請"}else{"電號尚未對應案場；租金規則尚無法查詢"}],"notes":[],"inputMethod":"autoBills","note":"單據已保留；已知資料照常顯示，缺少的規則與金額留空。","paymentAllowed":false}));}
  Ok(HttpResponse::Ok().insert_header(("Cache-Control","no-store")).json(json!({"items":items,"billId":id,"paymentAllowed":false})))
 }

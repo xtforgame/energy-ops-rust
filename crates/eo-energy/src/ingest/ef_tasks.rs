@@ -14,12 +14,13 @@ pub fn merge_rental_items(mut items:Vec<Value>)->Result<Value,String>{
  for item in &items {
   if let Some(missing)=item["application"]["missingFields"].as_array().filter(|a|!a.is_empty()) {return Err(format!("租金已核對；EF 交接仍缺：{}",missing.iter().filter_map(Value::as_str).map(|k| match k {"paymentDate"=>"指定付款日期","voucherStatus"=>"憑證狀態",_=>k}).collect::<Vec<_>>().join("、")))}
  }
+ let cross=super::rent_groups::validate(&items)?;
  if items.len()==1{return Ok(items.remove(0))}
  let mut group=items[0].clone();let mut total=Decimal::ZERO;let mut payees=BTreeSet::new();
  for i in &items{
   if i["periodStart"]!=group["periodStart"]||i["periodEnd"]!=group["periodEnd"]{return Err("合併租金期間不一致".into())}
   let payee=i["payee"].as_str().map(str::trim).filter(|s|!s.is_empty()).ok_or("缺少租金收款對象")?;
-  if !payees.insert(payee.to_string()){return Err(format!("同一期有重複收款對象 {payee}，請先核對是否重複來源"))}
+  if !payees.insert(payee.to_string())&&!cross{return Err(format!("同一期有重複收款對象 {payee}，請先核對是否重複來源"))}
   let amount=Decimal::from_str(i["grossRent"].as_str().ok_or("缺少已確認租金金額")?).map_err(|_|"租金金額格式不正確")?;
   if amount<Decimal::ZERO{return Err("租金金額不能小於零".into())}total=total.checked_add(amount).ok_or("租金合計超過範圍")?;
  }
@@ -29,16 +30,17 @@ pub fn merge_rental_items(mut items:Vec<Value>)->Result<Value,String>{
   if values.len()>1{return Err(format!("同案場本期的 {key} 不一致，請先核對後再合併"))}
   fields.insert(key.into(),values.first().map(|v|json!(v)).unwrap_or(Value::Null));
  }
+ if cross{group["stationName"]=json!(items.iter().filter_map(|i|i["stationName"].as_str()).collect::<Vec<_>>().join("、"));}
  let summary=format!("支付{}案場租金（{}～{}）",group["stationName"].as_str().unwrap_or(""),group["periodStart"].as_str().unwrap_or(""),group["periodEnd"].as_str().unwrap_or(""));
  fields.insert("summary".into(),json!(summary));
- let digest=format!("{:x}",Sha256::digest(serde_json::to_vec(&items.iter().map(|i|json!([i["ruleId"],i["application"]["sourceRevision"],i["application"]["draftRevision"]])).collect::<Vec<_>>()).unwrap()));
+ let digest=format!("{:x}",Sha256::digest(serde_json::to_vec(&items.iter().map(|i|json!([i["stationId"],i["ruleId"],i["application"]["sourceRevision"],i["application"]["draftRevision"]])).collect::<Vec<_>>()).unwrap()));
  let mut lease_ids=BTreeSet::new();let mut vouchers=BTreeSet::new();let mut missing_lease=Vec::new();
  for i in &items{
   let ids:Vec<i64>=i["leaseEvidence"]["attachmentIds"].as_array().into_iter().flatten().filter_map(Value::as_i64).collect();
   if ids.is_empty(){missing_lease.push(i["payee"].clone())}lease_ids.extend(ids);
   vouchers.extend(i["application"]["voucherAttachmentIds"].as_array().into_iter().flatten().filter_map(Value::as_i64));
  }
- group["grossRent"]=json!(total.to_string());group["payee"]=json!(items.iter().filter_map(|i|i["payee"].as_str()).map(str::trim).collect::<Vec<_>>().join("、"));group["ruleId"]=Value::Null;
+ group["grossRent"]=json!(total.to_string());group["payee"]=json!(if cross{items[0]["payee"].as_str().unwrap_or("").to_string()}else{items.iter().filter_map(|i|i["payee"].as_str()).map(str::trim).collect::<Vec<_>>().join("、")});group["ruleId"]=Value::Null;
  group["lines"]=json!(items.iter().flat_map(|i|i["lines"].as_array().cloned().unwrap_or_default()).collect::<Vec<_>>());
  group["sourceAttachments"]=json!(items.iter().flat_map(|i|i["sourceAttachments"].as_array().cloned().unwrap_or_default()).collect::<Vec<_>>());
  group["leaseEvidence"]=json!({"attachmentIds":lease_ids});group["missingLeasePayees"]=json!(missing_lease);
@@ -47,6 +49,21 @@ pub fn merge_rental_items(mut items:Vec<Value>)->Result<Value,String>{
  group["ruleSource"]=json!(items.iter().map(|i|format!("{}：{}",i["payee"].as_str().unwrap_or(""),i["ruleSource"].as_str().unwrap_or("來源待補"))).collect::<Vec<_>>().join("；"));
  for key in ["issues","requirements","sourceBlockers"]{group[key]=json!(items.iter().flat_map(|i|i[key].as_array().cloned().unwrap_or_default()).collect::<Vec<_>>());}
  group["application"]=json!({"state":"dataConfirmed","stale":false,"fields":fields,"sourceRevision":digest,"draftRevision":0,"voucherAttachmentIds":vouchers});
+ if cross {
+  if group["paymentGroup"]["calculation"]!="aggregateThenRound"||group["rounding"]!="total"||group["taxMode"]!="added"{return Err("合併付款的計算與取整方式尚未支援".into())}
+  let raw=items.iter().try_fold(Decimal::ZERO,|n,i|Decimal::from_str(i["baseRentRaw"].as_str().ok_or("合併付款缺未進位租金")?).map(|v|n+v).map_err(|_|"合併付款租金格式不正確"))?;
+  let rate=Decimal::from_str(items[0]["taxPercent"].as_str().ok_or("合併付款缺稅率")?).map_err(|_|"合併付款稅率不正確")?;
+  let base=raw.round_dp_with_strategy(0,rust_decimal::RoundingStrategy::MidpointAwayFromZero);let tax=(base*rate/Decimal::from(100)).round_dp_with_strategy(0,rust_decimal::RoundingStrategy::MidpointAwayFromZero);
+  group["baseRentRaw"]=json!(raw.normalize().to_string());group["baseRent"]=json!(base.to_string());group["tax"]=json!(tax.to_string());group["grossRent"]=json!((base+tax).to_string());group["combinedPaymentLine"]=json!(true);
+  group["income"]=json!(items.iter().try_fold(Decimal::ZERO,|n,i|Decimal::from_str(i["income"].as_str().ok_or("缺少合併收入")?).map(|v|n+v).map_err(|_|"合併收入格式錯誤"))?.to_string());
+  group["percent"]=items[0]["percent"].clone();group["taxPercent"]=items[0]["taxPercent"].clone();
+  group["formulaSummary"]=json!(format!("兩電號收入合併後乘 {}%，租金取整後外加 {}% 營業稅",group["percent"].as_str().unwrap_or(""),rate));
+  group["customerNumber"]=json!(items.iter().filter_map(|i|i["customerNumber"].as_str()).collect::<Vec<_>>().join("、"));
+  group["leaseEvidence"]["status"]=json!(if items.iter().all(|i|i["leaseEvidence"]["status"]=="complete"){"complete"}else{"excerpt"});
+  for k in ["taxRaw","grossRentRaw","periodTrialBase","periodTrialGross","periodTrialTax"]{group.as_object_mut().unwrap().remove(k);}
+  group["sourceContributions"]=json!(items.iter().flat_map(|i|i["sourceContributions"].as_array().cloned().unwrap_or_default()).collect::<Vec<_>>());
+  group["stationIds"]=json!(items.iter().filter_map(|i|i["stationId"].as_i64()).collect::<BTreeSet<_>>());
+ }
  group["components"]=json!(items);Ok(group)
 }
 
@@ -59,6 +76,19 @@ pub fn merge_rental_items(mut items:Vec<Value>)->Result<Value,String>{
   let mut changed=b.clone();changed["application"]["state"]=json!("draft");assert!(merge_rental_items(vec![a.clone(),changed]).is_err());
   let mut duplicate=b;duplicate["payee"]=json!("地主甲");assert!(merge_rental_items(vec![a,duplicate]).is_err());
  }
+ #[test]fn explicit_cross_station_group_merges_same_payee_but_not_unrelated_rules(){
+  let mut a=item(62,"金吉昌","29646");let mut b=item(63,"金吉昌","22055");
+  let group=json!({"key":"beigang","meters":["19441548062","19441548073"],"calculation":"aggregateThenRound","source":"原件第1頁"});
+  for (i,sid,meter,raw) in [(&mut a,159,"19441548062","28234.08"),(&mut b,160,"19441548073","21005.04")] {
+   i["income"]=json!("100");i["stationId"]=json!(sid);i["customerNumber"]=json!(meter);i["paymentGroup"]=group.clone();i["baseRentRaw"]=json!(raw);i["taxPercent"]=json!("5");i["taxMode"]=json!("added");i["rounding"]=json!("total");i["percent"]=json!("8");i["basis"]=json!("gross");i["calculationType"]=json!("percentage");
+  }
+  let merged=merge_rental_items(vec![a.clone(),b.clone()]).unwrap();assert_eq!(merged["grossRent"],"51701");assert_eq!(merged["payee"],"金吉昌");assert_eq!(merged["stationIds"],json!([159,160]));
+  let mut incomplete=b.clone();incomplete["application"]["state"]=json!("draft");assert!(merge_rental_items(vec![a.clone(),incomplete]).is_err());
+  assert!(merge_rental_items(vec![a.clone()]).is_err());
+  let mut ar=a.clone();let mut br=b.clone();ar["baseRentRaw"]=json!("100.49");br["baseRentRaw"]=json!("100.49");assert_eq!(merge_rental_items(vec![ar,br]).unwrap()["grossRent"],"211");
+  b["paymentGroup"]["key"]=json!("unrelated");assert!(merge_rental_items(vec![a.clone(),b.clone()]).is_err());
+  b["paymentGroup"]=group;b["customerNumber"]=a["customerNumber"].clone();assert!(merge_rental_items(vec![a,b]).is_err());
+ }
  #[test]fn incomplete_handoff_does_not_queue_even_after_amount_confirmation(){
   let mut a=item(1,"甲","12982");a["application"]["missingFields"]=json!(["paymentDate"]);
   assert!(merge_rental_items(vec![a]).unwrap_err().contains("指定付款日期"));
@@ -69,12 +99,13 @@ pub fn merge_rental_items(mut items:Vec<Value>)->Result<Value,String>{
 }
 
 pub async fn enqueue(tx:&mut Tx<'_>,ctx:&Ctx,key:&str,payload:Value)->ApiResult<()> {
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))").bind(format!("{}:{key}",ctx.org_id())).execute(&mut **tx).await?;
     let locked:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM tbl_energy_ef_task WHERE organization_id=$1 AND subject_key=$2 AND state IN ('submitting','submitted','submission_unknown'))").bind(ctx.org_id()).bind(key).fetch_one(&mut **tx).await?;
     if locked{return Ok(())}
     let revision=format!("{:x}",Sha256::digest(serde_json::to_vec(&json!([payload["sourceRevision"],payload["draftRevision"]])).unwrap()));
     // Serialize producers for one subject without relying on a SELECT-before-INSERT.
     sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))").bind(format!("{}:{key}",ctx.org_id())).execute(&mut **tx).await?;
-    sqlx::query("UPDATE tbl_energy_ef_task SET state='superseded',updated_at=clock_timestamp() WHERE organization_id=$1 AND subject_key=$2 AND revision<>$3 AND state='queued'")
+    sqlx::query("UPDATE tbl_energy_ef_task SET state='superseded',updated_at=clock_timestamp() WHERE organization_id=$1 AND subject_key=$2 AND revision<>$3 AND (state='queued' OR (state='needs_attention' AND result->>'status' IN ('historical_payment_record','rent_evidence_missing')))")
         .bind(ctx.org_id()).bind(key).bind(&revision).execute(&mut **tx).await?;
     sqlx::query("INSERT INTO tbl_energy_ef_task(organization_id,subject_key,revision,payload) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING")
         .bind(ctx.org_id()).bind(key).bind(revision).bind(payload).execute(&mut **tx).await?;
@@ -131,20 +162,29 @@ pub async fn enqueue_rent(tx:&mut Tx<'_>,ctx:&Ctx,sid:i64,item:Value)->ApiResult
     let key=if p["rental"]["components"].is_array(){format!("rent-group:{sid}:{}:{}",p["periodStart"],p["periodEnd"])}else{format!("rent:{sid}:{}:{}:{}",p["ruleId"],p["periodStart"],p["periodEnd"])};
     // Retire queued individual versions when this period is now one combined application.
     if p["rental"]["components"].is_array(){
-     sqlx::query("UPDATE tbl_energy_ef_task SET state='superseded',updated_at=clock_timestamp() WHERE organization_id=$1 AND payload->>'kind'='rent' AND payload->'stationId'=$2 AND payload->'periodStart'=$3 AND payload->'periodEnd'=$4 AND subject_key<>$5 AND state='queued'").bind(ctx.org_id()).bind(json!(sid)).bind(&p["periodStart"]).bind(&p["periodEnd"]).bind(&key).execute(&mut **tx).await?;
+     sqlx::query("UPDATE tbl_energy_ef_task SET state='superseded',updated_at=clock_timestamp() WHERE organization_id=$1 AND payload->>'kind'='rent' AND (payload->'stationId'=$2 OR payload->'stationId' IN (SELECT value FROM jsonb_array_elements($6))) AND payload->'periodStart'=$3 AND payload->'periodEnd'=$4 AND subject_key<>$5 AND state='queued'").bind(ctx.org_id()).bind(json!(sid)).bind(&p["periodStart"]).bind(&p["periodEnd"]).bind(&key).bind(p["rental"]["stationIds"].as_array().map(|a|json!(a)).unwrap_or(json!([]))).execute(&mut **tx).await?;
     }
-    enqueue(tx,ctx,&key,p).await
+    let historical=p["rental"]["historicalPayment"].is_object();
+    let components=p["rental"]["components"].as_array().cloned().unwrap_or_else(||vec![p["rental"].clone()]);
+    let gaps:Vec<String>=components.iter().flat_map(|c|{let mut g=Vec::new();let who=c["payee"].as_str().unwrap_or("案場");if !c["leaseEvidence"]["attachmentIds"].as_array().is_some_and(|a|!a.is_empty()){g.push(format!("{who}：尚未關聯合約租金頁面附件"));}if c["application"]["invoiceTiming"]=="before"&&!c["application"]["voucherAttachmentIds"].as_array().is_some_and(|a|!a.is_empty()){g.push(format!("{who}：先附憑證尚未關聯附件"));}g}).collect();
+    enqueue(tx,ctx,&key,p).await?;
+    if historical {sqlx::query("UPDATE tbl_energy_ef_task SET state='needs_attention',result=jsonb_build_object('status','historical_payment_record','pending',jsonb_build_array('已有付款單號／付款紀錄，僅供歷史核對，不自動重送EF')),updated_at=clock_timestamp() WHERE organization_id=$1 AND subject_key=$2 AND state='queued'").bind(ctx.org_id()).bind(&key).execute(&mut **tx).await?;}
+    if !historical&&!gaps.is_empty(){sqlx::query("UPDATE tbl_energy_ef_task SET state='needs_attention',result=$3,updated_at=clock_timestamp() WHERE organization_id=$1 AND subject_key=$2 AND state='queued'").bind(ctx.org_id()).bind(&key).bind(json!({"status":"rent_evidence_missing","pending":gaps})).execute(&mut **tx).await?;}
+    Ok(())
 }
 pub async fn enqueue_rent_period(tx:&mut Tx<'_>,ctx:&Ctx,sid:i64,station:&Value,item:&Value)->ApiResult<Value>{
+ let mut items=if item["paymentGroup"].is_object(){super::rent_groups::collect(ctx,item,Some(item)).await?}else{
  let from=item["periodStart"].as_str().and_then(crate::common::parse_day);let to=item["periodEnd"].as_str().and_then(crate::common::parse_day);
  let mut items=super::rent_payment::station_items(&ctx.core,ctx.org_id(),sid,station,from.zip(to)).await?;
  items.retain(|i|i["periodStart"]==item["periodStart"]&&i["periodEnd"]==item["periodEnd"]&&i["rentRequired"]!=false);
  super::rent_cases::decorate_items(ctx,sid,station,&mut items).await?;
- // The incoming confirmation is still in this transaction, so use its authoritative snapshot.
- if let Some(i)=items.iter_mut().find(|i|i["ruleId"]==item["ruleId"]){*i=item.clone();}
+ if let Some(i)=items.iter_mut().find(|i|i["ruleId"]==item["ruleId"]){*i=item.clone();}items};
+ items.sort_by_key(|i|i["stationId"].as_i64());let sid=items.first().and_then(|i|i["stationId"].as_i64()).unwrap_or(sid);
  let count=items.len();
  match merge_rental_items(items){
-  Ok(group)=>{enqueue_rent(tx,ctx,sid,group).await?;Ok(json!({"state":"queued","components":count}))},
+  Ok(group)=>{enqueue_rent(tx,ctx,sid,group).await?;
+   let state:Option<String>=sqlx::query_scalar("SELECT state FROM tbl_energy_ef_task WHERE organization_id=$1 AND payload->'stationId'=$2 AND payload->'periodStart'=$3 AND payload->'periodEnd'=$4 AND state<>'superseded' ORDER BY id DESC LIMIT 1").bind(ctx.org_id()).bind(json!(sid)).bind(&item["periodStart"]).bind(&item["periodEnd"]).fetch_optional(&mut **tx).await?;
+   Ok(json!({"state":if item["historicalPayment"].is_object(){"historicalRecorded".to_string()}else{state.unwrap_or("waiting".into())},"components":count}))},
   Err(reason)=>{
    sqlx::query("UPDATE tbl_energy_ef_task SET state='superseded',updated_at=clock_timestamp() WHERE organization_id=$1 AND payload->>'kind'='rent' AND payload->'stationId'=$2 AND payload->'periodStart'=$3 AND payload->'periodEnd'=$4 AND state='queued'").bind(ctx.org_id()).bind(json!(sid)).bind(&item["periodStart"]).bind(&item["periodEnd"]).execute(&mut **tx).await?;
    Ok(json!({"state":"waiting","reason":reason,"components":count}))
@@ -152,6 +192,7 @@ pub async fn enqueue_rent_period(tx:&mut Tx<'_>,ctx:&Ctx,sid:i64,station:&Value,
  }
 }
 async fn current(tx:&mut Tx<'_>,ctx:&Ctx,p:&Value)->ApiResult<bool> {
+    if p["rental"]["historicalPayment"].is_object(){return Ok(false)}
     if p["kind"]=="bill" {
         let id=p["billId"].as_i64().ok_or_else(||err(409,"invalid_task_source"))?;
         let b=super::bills::bill_in_org(tx,ctx.org_id(),id,false).await?;
@@ -166,6 +207,10 @@ async fn current(tx:&mut Tx<'_>,ctx:&Ctx,p:&Value)->ApiResult<bool> {
     let mut items=super::rent_payment::station_items(&ctx.core,ctx.org_id(),sid,&s,period).await?;
     items.retain(|i|i["periodStart"]==p["periodStart"]&&i["periodEnd"]==p["periodEnd"]&&i["rentRequired"]!=false);
     super::rent_cases::decorate_items(ctx,sid,&s,&mut items).await?;
+    if p["rental"]["paymentGroup"].is_object(){
+     let Some(origin)=items.iter().find(|i|i["paymentGroup"]==p["rental"]["paymentGroup"])else{return Ok(false)};
+     items=match super::rent_groups::collect(ctx,origin,None).await{Ok(v)=>v,Err(_)=>return Ok(false)};
+    }
     Ok(merge_rental_items(items).is_ok_and(|i|i["application"]["sourceRevision"]==p["sourceRevision"]&&i["application"]["draftRevision"]==p["draftRevision"]))
 }
 async fn context(core:&web::Data<CoreRef>,u:&CurrentUser,org:i64,m:&RequestMeta)->ApiResult<Ctx>{
