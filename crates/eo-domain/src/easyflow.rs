@@ -23,6 +23,7 @@ pub fn missing_handoff_fields(application: &Value) -> Vec<String> {
         Some("invoice")=>required.push("expectedReceiptDate"),
         _=>required.push("applicationType"),
     }
+    if application["invoiceGroup"].is_object()&&application["invoiceGroup"]["complete"]!=true{return vec!["invoiceGroup".into()]}
     let fields=application["fields"].as_array();
     let mut missing=Vec::new();
     for key in required {

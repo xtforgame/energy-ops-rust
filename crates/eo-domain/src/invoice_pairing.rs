@@ -10,14 +10,15 @@ pub fn months(text:&str)->BTreeSet<String>{
  re.captures_iter(text).filter_map(|c|{let y=c[1].parse::<u32>().ok()?;let m=c[2].parse::<u32>().ok()?;if !(1..=12).contains(&m){return None}Some(format!("{:04}-{:02}",if y<1911{y+1911}else{y},m))}).collect()
 }
 fn generators(text:&str)->BTreeSet<String>{
- // Each row: consumer meter, consumer register, GENERATOR meter, generator register.
- let re=Regex::new(r"\b\d{11}\s+[A-Za-z]{2}\d{8}\s+(\d{11})\s+[A-Za-z]{2}\d{8}\b").unwrap();
+ // Consumer meter may be blank on continuation rows. The consumer register,
+ // GENERATOR meter and generator register still identify the column precisely.
+ let re=Regex::new(r"\b[A-Za-z]{2}\d{8}\s+(\d{11})\s+[A-Za-z]{2}\d{8}\b").unwrap();
  re.captures_iter(text).map(|c|c[1].to_string()).collect()
 }
 fn main_meter(text:&str,meter:&str)->bool{
  let re=Regex::new(r"\b\d{2}-\d{2}-\d{4}-\d{2}-\d\b").unwrap();
  let numbers:BTreeSet<String>=re.find_iter(text).map(|m|m.as_str().replace('-',"")).collect();
- numbers.len()==1&&numbers.contains(meter)
+ (numbers.len()==1&&numbers.contains(meter)) || crate::retailer_bills::greenet_allocations(text).is_some_and(|rows|rows.iter().any(|r|r["meter"].as_str().is_some_and(|m|m.replace('-',"")==meter)))
 }
 pub fn pair(meter:&str,month:&str,source_id:i64,sources:&[Value])->Value{
  let mut main=Vec::new();let mut fees=Vec::new();let mut seen=BTreeSet::new();
@@ -42,7 +43,7 @@ pub fn pair(meter:&str,month:&str,source_id:i64,sources:&[Value])->Value{
    else {notice_open=false;}
   }
   let gens=generators(&fee_text);let periods=months(&fee_text);
-  if has_fee && gens.len()==1 && gens.contains(meter) && periods.len()==1 && periods.contains(month){
+  if has_fee && gens.contains(meter) && periods.len()==1 && periods.contains(month){
    let identity=format!("{}:{fee_pages:?}",source["hash"].as_str().unwrap_or(""));
    if seen.insert(identity){fees.push(json!({"attachmentId":id,"pages":fee_pages,"role":"taipowerFeeList","originalFilename":source["originalFilename"]}));}
   }

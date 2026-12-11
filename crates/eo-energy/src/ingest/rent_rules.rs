@@ -147,9 +147,9 @@ fn finance_summary(item:&mut Value,rule:&Value){
    missing.push(match rule["cycleMonths"].as_u64(){Some(n)=>format!("每 {n} 個月結算一次；請確認本次結算的起訖日期，才能列出還缺哪些期間的電費單。"),None=>"請確認租金結算週期與起訖日期，才能列出還缺哪些期間的電費單。".into()});
    if amounts.iter().any(|c|parse(&c["start"]).zip(parse(&c["end"])).is_some_and(|(a,b)|a.format("%Y-%m").to_string()!=b.format("%Y-%m").to_string())){missing.push("已收到跨月帳單；若跨越結算日，請確認收入歸屬，不自行按天分攤。".into());}
   }
-  if rule["validFrom"].is_null(){missing.push("請確認這份租金規則從哪一期開始適用。".into());}
+  if item["historicalRuleConfirmed"]!=true&&rule["validFrom"].is_null(){missing.push("請確認這份租金規則從哪一期開始適用。".into());}
   let documented_no_transfer=rule["sourceValues"]["AF"].as_str().is_some_and(|s|["尚未轉供","未轉供"].contains(&s.trim()));
-  if rule["transfer"].is_null()&&!documented_no_transfer&&!["fixed","areaRate"].contains(&rule["calculationType"].as_str().unwrap_or("")){missing.push("請確認本期是否還有轉供電費收入需一起計算。".into());}
+  if item["historicalRuleConfirmed"]!=true&&rule["transfer"].is_null()&&!documented_no_transfer&&!["fixed","areaRate"].contains(&rule["calculationType"].as_str().unwrap_or("")){missing.push("請確認本期是否還有轉供電費收入需一起計算。".into());}
   if rule["rounding"].is_null(){missing.push("請確認租金小數如何取整；已算出的未進位金額會保留。".into());}
   if rule["taxPercent"].is_null(){missing.push("請確認租金稅額如何處理；未自行加稅或當作免稅。".into());}
   for v in item["sourceBlockers"].as_array().into_iter().flatten(){if let Some(s)=v.as_str(){if !s.contains("週期錨點")&&!(s.contains("incomeAmount")||s.contains("尚無可計算的售電收入"))&&!missing.iter().any(|x|x==s){missing.push(s.into());}}}
@@ -176,6 +176,9 @@ fn decorate(item:&mut Value,row:&Value,sid:i64,station:&Value){
    item["paymentDate"]=json!(day);
   }
  }
+ if item["periodStart"].is_string()&&item["periodEnd"].is_string()&&rule["verifiedWorksheet"]["periodStart"]==item["periodStart"]&&rule["verifiedWorksheet"]["periodEnd"]==item["periodEnd"] {
+  for key in ["voucherStatus","invoiceTiming"] {if rule["verifiedWorksheet"][key].as_str().is_some_and(|s|!s.trim().is_empty()){item[key]=rule["verifiedWorksheet"][key].clone();}}
+ }
  item["assessment"]=eo_domain::rent_rules::assess(rule,&json!({}));item["status"]=rule["status"].clone();item["ruleId"]=row["id"].clone();item["ruleVersion"]=row["version"].clone();item["stationId"]=json!(sid);item["stationName"]=station["name"].clone();item["evidenceStatus"]=rule["leaseEvidence"]["status"].clone();item["leaseEvidence"]=rule["leaseEvidence"].clone();
  if !row["relatedProject"].is_null(){
   item["relatedProjectCode"]=row["relatedProject"].clone();item["relatedStationId"]=row["relatedStationId"].clone();
@@ -190,11 +193,12 @@ fn decorate(item:&mut Value,row:&Value,sid:i64,station:&Value){
 #[cfg(test)] mod preview_metadata_tests {
  use super::*;
  #[test] fn original_deadline_only_applies_to_exact_documented_period(){
-  let row=json!({"id":1,"version":1,"rule":{"verifiedWorksheet":{"periodStart":"2026-07-16","periodEnd":"2026-10-18","paymentDeadline":"2026-11-30"}}});
+  let row=json!({"id":1,"version":1,"rule":{"verifiedWorksheet":{"periodStart":"2026-07-16","periodEnd":"2026-10-18","paymentDeadline":"2026-11-30","voucherStatus":"有，發票 TEST","invoiceTiming":"before"}}});
   for (end,expected) in [("2026-10-18",json!("2026-11-30")),("2026-10-19",Value::Null)] {
    let mut item=json!({"periodStart":"2026-07-16","periodEnd":end});
    decorate(&mut item,&row,1,&json!({"name":"原件案場"}));
    assert_eq!(item["paymentDate"],expected);
+   assert_eq!(item["voucherStatus"],if end=="2026-10-18"{json!("有，發票 TEST")}else{Value::Null});
   }
  }
  #[test] fn finance_preview_keeps_partial_income_without_claiming_full_payment() {

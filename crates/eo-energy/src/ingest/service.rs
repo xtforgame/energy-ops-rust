@@ -462,7 +462,7 @@ pub async fn apply_recognition_to_item(tx: &mut Tx<'_>, ctx: &Ctx, item_id: i64,
             let number=page_numbers[0].as_u64().unwrap_or(1);
             let original=item.original_filename.as_deref().unwrap_or("原始文件.pdf");
             let stem=std::path::Path::new(original).file_stem().and_then(|s|s.to_str()).unwrap_or("原始文件");
-            let name=format!("{stem}-第{number}頁.pdf");
+            let name=if let Some(meter)=part["meterGroup"]["meter"].as_str(){format!("{stem}-第{number}頁-{meter}.pdf")}else{format!("{stem}-第{number}頁.pdf")};
             let child=insert_item(tx,ctx,item.batch_id,item.attachment_id,&name,"recognizing").await?;
             let provenance=json!({"sourceParentItemId":item.id,"sourceAttachmentId":item.attachment_id,"sourcePageNumbers":page_numbers,"sourceOriginalFilename":item.original_filename});
             sqlx::query("UPDATE tbl_energy_ingest_item SET data=$2 WHERE id=$1").bind(child.id).bind(provenance).execute(&mut **tx).await?;

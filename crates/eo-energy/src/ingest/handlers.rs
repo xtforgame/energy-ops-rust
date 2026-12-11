@@ -165,11 +165,35 @@ pub(crate) async fn application_snapshot(tx: &mut Tx<'_>,ctx:&Ctx,bill_id:i64)->
  if eo_domain::easyflow::has_companion_payment(&p){p["relatedApplications"]=json!([application_variant(tx,ctx,bill_id,"payment").await?]);}else{p["relatedApplications"]=json!([]);}
  Ok(p)
 }
+/// One original multi-meter retailer notice is one invoice. Meter-specific bills
+/// remain separate rental inputs; both screens refer to the first bill's form.
+pub(crate) async fn invoice_group(tx:&mut Tx<'_>,ctx:&Ctx,bill:&bills::BillRow)->ApiResult<Option<Value>> {
+ let group=&bill.ocr_raw["meterGroup"];
+ let Some(meters)=group["meters"].as_array().filter(|m|m.len()>1) else{return Ok(None)};
+ let members:Vec<bills::BillRow>=sqlx::query_as(&format!("SELECT {} FROM tbl_energy_bill WHERE organization_id=$1 AND source_attachment_id=$2 AND deleted_at IS NULL AND ocr_raw->'meterGroup'->'meters'=$3 AND NOT (COALESCE(data,'{{}}'::jsonb) ? 'supersededByRecognitionBillId') ORDER BY id",bills::BILL_COLS)).bind(ctx.org_id()).bind(bill.source_attachment_id).bind(json!(meters)).fetch_all(&mut **tx).await?;
+ let mut valid=members.len()==meters.len();let mut seen=std::collections::BTreeSet::new();let mut net=rust_decimal::Decimal::ZERO;
+ let mut rows=Vec::new();let mut companies=std::collections::BTreeSet::new();
+ for m in &members {
+  let meter=m.customer_number_raw.as_deref().unwrap_or("").chars().filter(char::is_ascii_digit).collect::<String>();
+  valid &= meters.iter().any(|x|x.as_str().is_some_and(|x|x.replace('-',"")==meter))&&seen.insert(meter.clone());
+  let v=m.field_value("purchaseEnergyFee");let amount=v.as_str().map(str::to_owned).unwrap_or_else(||v.to_string()).parse::<rust_decimal::Decimal>().ok();
+  if let Some(n)=amount{net+=n}else{valid=false;}
+  let station:Option<(String,Option<i64>)>=sqlx::query_as("SELECT name,spv_payee_id FROM tbl_energy_station WHERE id=$1 AND organization_id=$2 AND deleted_at IS NULL").bind(m.station_id).bind(ctx.org_id()).fetch_optional(&mut **tx).await?;
+  if let Some((_,Some(company)))=&station{companies.insert(*company);}else{valid=false;}
+  rows.push(json!({"billId":m.id,"meter":meter,"stationName":station.map(|x|x.0),"net":amount.map(|x|x.normalize().to_string()),"approvalState":m.approval_state}));
+ }
+ let expected=group["netTotal"].as_f64().and_then(rust_decimal::Decimal::from_f64_retain).map(|n|n.round_dp(0));
+ valid &= companies.len()==1 && expected==Some(net);
+ Ok(Some(json!({"leaderBillId":members.first().map(|m|m.id),"members":rows,"complete":valid,"allApproved":valid&&members.iter().all(|m|m.approval_state=="approved"),"netTotal":net.normalize().to_string(),"source":"同一原始轉供單的電號明細；合併開立一張發票"})))
+}
+
 pub(crate) async fn application_variant(tx: &mut Tx<'_>,ctx:&Ctx,bill_id:i64,purpose:&str)->ApiResult<Value>{
     if !["primary","payment"].contains(&purpose){return Err(err(400,"invalid_application_purpose"))}
 
     let org=ctx.org_id();
     let bill = bills::bill_in_org(tx, ctx.org_id(), bill_id, false).await?;
+    let group=if purpose=="primary"{invoice_group(tx,ctx,&bill).await?}else{None};
+    if let Some(leader)=group.as_ref().and_then(|g|g["leaderBillId"].as_i64()).filter(|id|*id!=bill_id){return Box::pin(application_variant(tx,ctx,leader,purpose)).await;}
     let mut view = bills::to_view(&bill);
     view["docType"] = json!(bill.effective_doc_type().as_str());
     view["ocrRaw"] = bill.ocr_raw.clone();
@@ -204,6 +228,14 @@ pub(crate) async fn application_variant(tx: &mut Tx<'_>,ctx:&Ctx,bill_id:i64,pur
     let mut result = eo_domain::easyflow::build_application(&view,&station.unwrap_or(Value::Null),&json!(source));
     if purpose=="payment" && !eo_domain::easyflow::has_companion_payment(&result){return Err(err(404,"companion_payment_not_applicable"))}
     result["organizationId"] = json!(org);
+    if let Some(group)=group {
+        if let Some(fields)=result["fields"].as_array_mut(){for field in fields{match field["key"].as_str(){
+         Some("amount")=>{field["value"]=group["netTotal"].clone();field["source"]=group["source"].clone();},
+         Some("siteName")|Some("summary")=>{let names=group["members"].as_array().unwrap().iter().filter_map(|m|m["stationName"].as_str()).collect::<Vec<_>>().join("、");field["value"]=json!(if field["key"]=="summary"{format!("{names}合併售電收入")}else{names});},_=>{}}}}
+        if group["allApproved"]!=true{result["approvalState"]=json!("pending");}
+        result["invoiceGroup"]=group;
+    }
+
     if result["invoiceSop"]["key"]=="tianneng_invoice" {
         // Include parent OCR from mixed packets, plus standalone fee-list attachments in this organization.
         let candidates:Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_object('id',a.id,'hash',a.hash,'hashAlgorithm',a.hash_algo,'mimeType',a.mime_type,'originalFilename',a.original_filename,'pages',r.pages) FROM tbl_energy_attachment a JOIN LATERAL (SELECT i.data->'ocrRaw'->'record'->'sourcePages' AS pages FROM tbl_energy_ingest_item i WHERE i.attachment_id=a.id AND i.organization_id=a.organization_id AND i.deleted_at IS NULL AND jsonb_typeof(i.data->'ocrRaw'->'record'->'sourcePages')='array' ORDER BY jsonb_array_length(i.data->'ocrRaw'->'record'->'sourcePages') DESC,i.id LIMIT 1) r ON true WHERE a.organization_id=$1 AND a.deleted_at IS NULL AND a.status='active' AND a.mime_type='application/pdf' ORDER BY a.id")
@@ -212,6 +244,15 @@ pub(crate) async fn application_variant(tx: &mut Tx<'_>,ctx:&Ctx,bill_id:i64,pur
         let meter=bill.customer_number_raw.as_deref().unwrap_or("").chars().filter(char::is_ascii_digit).collect::<String>();
         let start=field("billingPeriodStart");let month=start.get(..7).unwrap_or("");
         let mut pairing=eo_domain::invoice_pairing::pair(&meter,month,bill.source_attachment_id.unwrap_or(0),&candidates);
+        if let Some(members)=result["invoiceGroup"]["members"].as_array(){
+            let mut merged=Vec::new();let mut failure=None;
+            for member in members {
+                let part=eo_domain::invoice_pairing::pair(member["meter"].as_str().unwrap_or(""),month,bill.source_attachment_id.unwrap_or(0),&candidates);
+                if part["state"]!="matched"{failure=Some(part);break;}
+                for p in part["parts"].as_array().into_iter().flatten(){if !merged.iter().any(|x:&Value|x["attachmentId"]==p["attachmentId"]&&x["pages"]==p["pages"]){merged.push(p.clone());}}
+            }
+            if let Some(failed)=failure{pairing=failed;}else{pairing["parts"]=json!(merged);pairing["message"]=json!("已逐一核對合併主單內所有發電電號及同期台電費用清單；合併開立一張發票");}
+        }
         pairing["filename"]=json!(format!("{}_{}_天能開立發票附件.pdf",month,field("siteName")));
         if pairing["state"]=="matched" {
             let ids:std::collections::BTreeSet<i64>=pairing["parts"].as_array().unwrap().iter().filter_map(|p|p["attachmentId"].as_i64()).collect();
@@ -260,6 +301,8 @@ pub async fn save_easyflow_application(core: Core,user: CurrentUser,meta: Reques
     let values=body["values"].as_object().ok_or_else(||err(400,"invalid_application_values"))?;
     if values.iter().any(|(k,v)|!allowed.contains(&k.as_str())||!v.is_string()||v.as_str().unwrap().len()>4000){return Err(err(400,"invalid_application_values"));}
     let mut tx=core.pool.begin().await?;
+    let initial=bills::bill_in_org(&mut tx,org,bill_id,false).await?;
+    let bill_id=if purpose=="primary"{invoice_group(&mut tx,&ctx,&initial).await?.and_then(|g|g["leaderBillId"].as_i64()).unwrap_or(bill_id)}else{bill_id};
     let bill=bills::bill_in_org(&mut tx,org,bill_id,true).await?;
     let current=application_variant(&mut tx,&ctx,bill_id,purpose).await?;
     if current["canReview"]!=true{return Err(err(403,"subject_not_editable"));}

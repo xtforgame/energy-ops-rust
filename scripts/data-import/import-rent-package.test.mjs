@@ -73,3 +73,8 @@ test('missing meter uses a unique project code, never a shared site name',()=>{
  assert.throws(()=>planEntry({...e,projectCode:null},sites,[]));
  assert.throws(()=>planEntry(e,[...sites,{...sites[0],id:9}],[]));
 });
+test('known previous package values may upgrade, arbitrary edits still conflict',()=>{
+ const e={...entry,after:{...after,basis:'untaxed'},previousVersions:[after]};
+ assert.equal(planEntry(e,stations,[{id:1,version:1,rule:after}]).after.basis,'untaxed');
+ assert.throws(()=>planEntry(e,stations,[{id:1,version:1,rule:{...after,basis:'manual'}}]),/目標已有不同修改/);
+});

@@ -8,6 +8,13 @@ const FIELDS: &[&str] = &["companyCode","companyName","applicant","department","
 
 #[cfg(test)] mod actor_default_tests {
  use super::*;
+ #[test] fn old_unknown_invoice_timing_does_not_hide_known_original_voucher(){
+  let mut item=json!({"ruleId":1,"periodStart":"2026-08-01","periodEnd":"2026-08-31","invoiceTiming":"before","voucherStatus":"有，發票 FD79767774"});
+  let data=json!({"rentApplications":[{"ruleId":1,"periodStart":"2026-08-01","periodEnd":"2026-08-31","invoiceTiming":"unknown","fields":{}}]});
+  apply(&mut item,&data,true);
+  assert_eq!(item["application"]["fields"]["voucherStatus"],"有，發票 FD79767774");
+  assert_eq!(item["invoiceTiming"],"before");
+ }
  #[test] fn rental_uses_confirmed_operator_and_preserves_saved_override(){
   let mut item=json!({"ruleId":1,"periodStart":"2026-01-01","periodEnd":"2026-06-30"});
   apply(&mut item,&json!({}),true);
@@ -29,12 +36,12 @@ async fn attach_vouchers(ctx:&Ctx,item:&mut Value,data:&Value)->ApiResult<()> {
 fn apply(item:&mut Value,data:&Value,can_review:bool){
  let source=revision(item,&data["easyflowDefaults"]);
  let saved=data["rentApplications"].as_array().and_then(|a|a.iter().find(|d|same_cycle(item,d))).cloned().unwrap_or(Value::Null);
- let timing=saved["invoiceTiming"].as_str().filter(|s|!s.trim().is_empty()).or(item["invoiceTiming"].as_str()).unwrap_or("unknown").to_string();
+ let timing=saved["invoiceTiming"].as_str().filter(|s|["before","later"].contains(s)).or(item["invoiceTiming"].as_str()).unwrap_or("unknown").to_string();
  // A declared invoice arrangement is evidence in its own right; a missing tax ID
  // must not hide a known "invoice later" instruction.
  let voucher=if item["payeeKind"]=="individual" {json!("有，租金計算表")}
   else if timing=="later" {json!("無，發票後補")}
-  else if saved["invoiceTiming"].as_str().is_some_and(|s|Some(s)!=item["invoiceTiming"].as_str()) {Value::Null}
+  else if saved["invoiceTiming"].as_str().filter(|s|["before","later"].contains(s)).is_some_and(|s|Some(s)!=item["invoiceTiming"].as_str()) {Value::Null}
   else {item["voucherStatus"].clone()};
  let mail_date=item["mailReceivedDate"].as_str().and_then(super::mail_dates::day).and_then(|d|d.checked_add_signed(chrono::Duration::days(10))).map(|d|json!(d.to_string())).unwrap_or(Value::Null);
  let mut fields=serde_json::Map::new();
@@ -103,7 +110,7 @@ fn merge_fields(action:&str,resolved:&Value,previous:&Value,body:&serde_json::Ma
  merged
 }
 fn confirmable(item:&Value)->bool {
- (item["inputMethod"]!="autoBills"||item["status"]=="confirmed") && item["grossRent"].as_str().is_some_and(|v| v.parse::<rust_decimal::Decimal>().is_ok()) && ["issues","sourceBlockers"].iter().all(|k|item[*k].as_array().is_none_or(|a|a.is_empty()))
+ (item["inputMethod"]!="autoBills"||item["status"]=="confirmed"||item["historicalRuleConfirmed"]==true) && item["grossRent"].as_str().is_some_and(|v| v.parse::<rust_decimal::Decimal>().is_ok()) && ["issues","sourceBlockers"].iter().all(|k|item[*k].as_array().is_none_or(|a|a.is_empty()))
 }
 pub async fn save(core:web::Data<CoreRef>,user:CurrentUser,meta:RequestMeta,path:web::Path<(i64,i64)>,body:web::Json<Value>)->ApiResult<HttpResponse>{
  let(org,sid)=path.into_inner();let access=core.rbac.authorize_org(&user,org,gates::FLOW_ACT).await?;let ctx=Ctx::new(&core,access,&meta);

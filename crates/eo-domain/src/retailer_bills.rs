@@ -62,12 +62,27 @@ pub fn reconcile_taipower_source(raw: &Value) -> Option<Value> {
 /// Only self-contained bill pages qualify; a mixed packet must never inherit its aggregate fields.
 pub fn split_bill_pages(raw: &Value) -> Vec<Value> {
     let Some(pages)=raw.pointer("/record/sourcePages").and_then(Value::as_array) else { return Vec::new(); };
-    if pages.len()<2 { return Vec::new(); }
     let mut parts=Vec::new();
     for page in pages {
         let Some(number)=page["pageNumber"].as_u64().filter(|n|*n>0) else { continue; };
         let text:String=page["text"].as_str().unwrap_or("").nfkc().filter(|c|!c.is_whitespace()).map(|c|match c {'费'=>'費','数'=>'數','单'=>'單','湾'=>'灣',_=>c}).collect();
         let greenet=all_hit(&text,&["天能綠電股份有限公司","售電電費單","未稅電能費","轉供度數"]);
+        if greenet {
+            if let Some(allocations)=greenet_allocations(page["text"].as_str().unwrap_or("")) {
+                for allocation in allocations {
+                    let mut part=raw.clone();
+                    part["record"]["sourcePages"]=serde_json::json!([page]);
+                    part["record"]["fields"]=serde_json::json!({});
+                    part["record"]["templateId"]=serde_json::json!("unknown");
+                    part["issues"]=serde_json::json!([]);
+                    part["sourcePageNumbers"]=serde_json::json!([number]);
+                    part["meterGroup"]=allocation;
+                    parts.push(part);
+                }
+                continue;
+            }
+        }
+        if pages.len()<2 {continue;}
         let taipower=all_hit(&text,&["台灣電力公司","購電度數","購電電費"])
             && Regex::new(r"\d{2}-\d{2}-\d{4}-\d{2}-\d").is_ok_and(|re|re.is_match(&text))
             && (text.contains("再生能源電能躉購電費通知單") || text.contains("再生能源購售電通知單") || text.contains("再生能源電能購電費通知單"));
@@ -85,6 +100,31 @@ pub fn split_bill_pages(raw: &Value) -> Vec<Value> {
     // a packet of several Taipower periods likewise needs independent extraction.
     // The original PDF remains the attachment; selected pages are recognition input only.
     parts
+}
+
+/// Split only an arithmetically closed, zero-deduction invoice. Original page
+/// and whole-invoice totals remain evidence; never copy whole income per meter.
+pub(crate) fn greenet_allocations(text:&str)->Option<Vec<Value>> {
+    let text:String=text.nfkc().collect();
+    let re=Regex::new(r"(?m)^\s*(\d{2}-\d{2}-\d{4}-\d{2}-\d)\s+([\d,]+(?:\.\d+)?)\s+([\d,.]+)\s+([\d,.]+)\s*$").ok()?;
+    let rows:Vec<_>=re.captures_iter(&text).collect();
+    if !(2..=20).contains(&rows.len()){return None;}
+    let tokens:PageTokens=text.lines().enumerate().map(|(i,s)|PageRow{page:1,y:i as f64,text:s.into()}).collect();
+    let read=|label|value_after(&tokens,1..=1,label).and_then(first_number);
+    let net=read("未稅電能費")?;let tax=read("營業稅")?;let gross=read("總計電費(含稅)")?;let payable=read("應付總金額(含稅)")?;
+    if (net+tax-gross).abs()>0.01||(gross-payable).abs()>0.01||(net*0.05-tax).abs()>0.51{return None;}
+    let mut seen=std::collections::HashSet::new();let mut result=Vec::new();let mut net_sum=0.;let mut tax_sum=0.;
+    for row in rows {
+        if !seen.insert(row[1].to_string()){return None;}
+        let kwh=first_number(&row[2])?;let rate=first_number(&row[3])?;let amount=first_number(&row[4])?;
+        if amount<0.||kwh<0.||rate<0.||(kwh*rate-amount).abs()>0.51{return None;}
+        let row_tax=(amount*0.05).round();net_sum+=amount;tax_sum+=row_tax;
+        result.push(serde_json::json!({"meter":row[1].to_string(),"kwh":kwh,"rate":rate,"net":amount,"tax":row_tax,"gross":amount+row_tax,"netTotal":net,"taxTotal":tax,"grossTotal":gross,"allocationMethod":"meter_row_amount_and_5_percent_reconciled_to_document"}));
+    }
+    if (net_sum-net).abs()>0.01||(tax_sum-tax).abs()>0.01{return None;}
+    let meters:Vec<_>=result.iter().map(|r|r["meter"].clone()).collect();
+    for r in &mut result {r["meters"]=serde_json::json!(meters);}
+    Some(result)
 }
 
 /// Produce recognition input only; the persisted attachment remains the complete original.
@@ -108,8 +148,11 @@ pub fn recognize_greenet_source(raw: &Value) -> Option<Value> {
     if !all_hit(&text, &["天能綠電股份有限公司", "售電電費單", "未稅電能費", "轉供度數"]) { return None; }
     let meter_re = Regex::new(r"(?m)^\s*(\d{2}-\d{2}-\d{4}-\d{2}-\d)\s+([\d,]+(?:\.\d+)?)\s+([\d,.]+)\s+([\d,.]+)\s*$").ok()?;
     let rows: Vec<_> = meter_re.captures_iter(&text).collect();
-    if rows.len() != 1 { return None; }
-    let row = &rows[0];
+    let allocation=if rows.len()>1 {
+        let allocations=greenet_allocations(&text)?;
+        Some(allocations.into_iter().find(|r|r["meter"]==raw["meterGroup"]["meter"] && *r==raw["meterGroup"])? )
+    }else{None};
+    let row=if let Some(a)=&allocation {rows.iter().find(|r|&r[1]==a["meter"].as_str().unwrap_or(""))?}else{if rows.len()!=1{return None;} &rows[0]};
     let tokens: PageTokens = text.lines().enumerate().map(|(i,s)| PageRow { page:1, y:i as f64, text:s.to_string() }).collect();
     let period = value_after(&tokens, 1..=1, "計費期間").map(parse_date_range).unwrap_or_default();
     let mut out = raw.clone();
@@ -131,6 +174,14 @@ pub fn recognize_greenet_source(raw: &Value) -> Option<Value> {
         fields.insert(key.to_string(),value);
     }
     out["record"]["templateId"] = serde_json::json!(TEMPLATE_RETAILER_GREENET);
+    if let Some(a)=allocation {
+        for (key,value) in [("purchaseEnergyFee",a["net"].as_f64()),("businessTax",a["tax"].as_f64()),("electricityFeeTotal",a["gross"].as_f64()),("payableTotal",a["gross"].as_f64()),("purchaseRate",a["rate"].as_f64())] {
+            let mut field=serde_json::to_value(field_number(value)).ok()?;
+            field["evidence"]=serde_json::json!({"pageNumber":pages[0]["pageNumber"],"rawText":text,"source":"greenet_reconciled_meter_allocation"});
+            out["record"]["fields"][key]=field;
+        }
+        out["meterGroup"]=a;
+    }
     Some(out)
 }
 

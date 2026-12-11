@@ -31,7 +31,7 @@ export function planEntry(entry,stations,rules){
  for(const key of new Set([...Object.keys(entry.before),...Object.keys(entry.after)])){
   if(key==='leaseEvidence'||sourceEqual(entry.before[key],entry.after[key]))continue;
   if(sourceEqual(current.rule[key],entry.after[key]))continue;
-  if(!sourceEqual(current.rule[key],entry.before[key])){conflicts.push(key);continue;}
+  if(!sourceEqual(current.rule[key],entry.before[key]) && !(entry.previousVersions??[]).some(v=>v.sourceKey===entry.after.sourceKey&&v.sourceSha256===entry.after.sourceSha256&&sourceEqual(current.rule[key],v[key]))){conflicts.push(key);continue;}
   if(Object.hasOwn(entry.after,key))after[key]=entry.after[key];else delete after[key];
  }
  if(conflicts.length)throw Error('目標已有不同修改，未覆蓋：'+entry.customerNumber+' '+conflicts.join(','));

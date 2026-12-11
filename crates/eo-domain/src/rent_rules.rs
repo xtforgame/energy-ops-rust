@@ -156,6 +156,26 @@ pub fn assess(v:&Value,input:&Value)->Value{
 }
 
 pub fn preview(v:&Value,day:&str,bills:&[Value])->Value {
+ // A verified original can establish one historical formula without inventing
+ // the complete lease validity or the next settlement anchor. Never persist the
+ // scoped validation values, and never extend them to another period.
+ if v["status"]!="confirmed" {
+  if let Ok((a,b))=cycle(v,day) {
+   let periods:Vec<_>=v["verifiedSettlementPeriods"].as_array().into_iter().flatten().filter(|p|p["start"]==a.to_string()&&p["end"]==b.to_string()&&p["formulaConfirmed"]==true&&p["transfer"].is_boolean()&&p["source"].as_str().is_some_and(|s|!s.trim().is_empty())).collect();
+   if periods.len()==1 && v["sourceConflicts"].as_array().is_none_or(|x|x.is_empty()) {
+    let mut scoped=v.clone();scoped["status"]=json!("confirmed");scoped["validFrom"]=json!(a.to_string());scoped["validTo"]=json!(b.to_string());scoped["cycleAnchor"]=json!(a.with_day(1).unwrap().to_string());scoped["transfer"]=periods[0]["transfer"].clone();
+    // Preserve partial calculations when an unrelated term (e.g. tax) is unknown.
+    {
+     if validate(&scoped).is_err(){scoped["status"]=json!("pending");}
+     let mut result=preview_inner(&scoped,day,bills);result["knownInputs"]=v.clone();result["status"]=v["status"].clone();result["historicalRuleConfirmed"]=json!(true);result["historicalRuleEvidence"]=periods[0].clone();
+     if let Some(w)=result["warnings"].as_array_mut(){w.push(json!("本期公式已由歷史原件核對；不代表完整租約或下一期結算規則已確認"));}return result;
+    }
+   }
+  }
+ }
+ preview_inner(v,day,bills)
+}
+fn preview_inner(v:&Value,day:&str,bills:&[Value])->Value {
  if v["calculationType"]=="generationTariff" {
   let mut mapped=v.clone();mapped["calculationType"]=json!("percentage");mapped["basis"]=json!("untaxed");
   let sources:Vec<Value>=bills.iter().map(|b|{let mut x=b.clone();let tariff=number(&v["feedInTariff"]).or_else(||number(&b["unitPrice"]));let value=amount(number(&b["kwh"]).zip(tariff).and_then(|(a,r)|a.checked_mul(r)));x["purchaseEnergyFee"]=value.clone();x["electricityFeeTotal"]=value;x}).collect();

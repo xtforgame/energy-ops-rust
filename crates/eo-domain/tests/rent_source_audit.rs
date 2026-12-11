@@ -1,6 +1,25 @@
 use eo_domain::rent_rules::{assess,source_contributions};
 use serde_json::json;
 #[test]
+fn beigang_two_meter_page_is_allocated_once_and_preserves_original_totals(){
+ let text="天能綠電股份有限公司\n2026 年 9 月 售電電費單\n未稅電能費 586,180\n營業稅 29,309\n總計電費(含稅) 615,489\n應付總金額(含稅) 615,489\n計費期間 2026/09/01~2026/09/30\n電號 轉供度數 購售電費率 未稅電能費\n19-44-1548-06-2 67,224 5.0000 336,120\n19-44-1548-07-3 50,012 5.0000 250,060";
+ let raw=json!({"record":{"fields":{},"sourcePages":[{"pageNumber":4,"text":text}]}});
+ let parts=eo_domain::retailer_bills::split_bill_pages(&raw);assert_eq!(parts.len(),2);
+ let mapped:Vec<_>=parts.iter().map(|p|eo_domain::retailer_bills::recognize_greenet_source(p).unwrap()).collect();
+ assert_eq!(mapped[0]["record"]["fields"]["purchaseEnergyFee"]["value"],336120.0);
+ assert_eq!(mapped[1]["record"]["fields"]["purchaseEnergyFee"]["value"],250060.0);
+ assert_eq!(mapped[0]["record"]["fields"]["electricityFeeTotal"]["value"],352926.0);
+ assert_eq!(mapped[1]["record"]["fields"]["electricityFeeTotal"]["value"],262563.0);
+ assert_eq!(mapped[0]["record"]["sourcePages"],raw["record"]["sourcePages"]);
+ assert_eq!(mapped[0]["meterGroup"]["grossTotal"],615489.0);
+ let pairing=eo_domain::invoice_pairing::pair("19441548062","2026-09",1,&[json!({"id":1,"hash":"original","pages":[{"pageNumber":4,"text":text},{"pageNumber":5,"text":"2026年9月 發電電號 發電表號 費用清單 12345678901 AA12345678 19441548062 BB12345678"}]})]);
+ assert_eq!(pairing["state"],"matched","{pairing}");
+ assert_eq!(pairing["parts"][0]["pages"],json!([4]));
+
+ let mut bad=raw.clone();bad["record"]["sourcePages"][0]["text"]=json!(text.replace("29,309","29,310"));
+ assert!(eo_domain::retailer_bills::split_bill_pages(&bad).is_empty());
+}
+#[test]
 fn legislature_receipt_half_year_uses_documented_cross_year_sources(){
  let rule=json!({"status":"pending","leaseEvidence":{"status":"missing","attachmentIds":[]},"calculationType":"generationTariff","basis":"untaxed","percent":"15.09","rounding":"perReceipt","cycleMonths":6,"payee":"立法院","ruleSource":"會計師原件","verifiedSettlementPeriods":[{"start":"2025-12-10","end":"2026-06-08"}]});
  let bills=[("2025-12-10","2026-02-04",11156),("2026-02-05","2026-04-08",16234),("2026-04-09","2026-06-08",19752)].into_iter().enumerate().map(|(i,(a,b,n))|json!({"id":i+1,"docType":"renewableSurplus","start":a,"end":b,"kwh":n,"unitPrice":"6.0672","attachmentId":i+1})).collect::<Vec<_>>();
@@ -100,4 +119,17 @@ fn suao_income_tax_is_not_taken_from_rental_invoice_footer() {
  assert_eq!(eo_domain::retailer_bills::reconcile_taipower_source(&truncated).unwrap()["record"]["fields"]["electricityFeeTotal"]["value"],71070.0);
  truncated["record"]["sourcePages"][0]["text"]=json!("台灣電力公司\n本期電費合計 103,420 元\n購電電費 98,495元\n營業稅 4,925元\n本期電表租費 -496元\n意付總金额 102,924元\n發票資訊");
  assert_eq!(eo_domain::retailer_bills::reconcile_taipower_source(&truncated).unwrap()["record"]["fields"]["payableTotal"]["value"],102924.0);
+}
+
+#[test]
+fn explicitly_verified_historical_formula_is_reviewable_only_in_its_source_period(){
+ let rule=json!({"status":"pending","leaseEvidence":{"status":"missing","attachmentIds":[]},"calculationType":"percentage","basis":"untaxed","percent":"8","taxPercent":"5","taxMode":"added","rounding":"total","cycleMonths":3,"payee":"原件收款人","ruleSource":"歷史原件","verifiedSettlementPeriods":[{"start":"2026-07-16","end":"2026-10-18","formulaConfirmed":true,"transfer":false,"source":"已核對原件第1、4、5頁"}]});
+ let bills=[("2026-07-16","2026-08-16",393631),("2026-08-17","2026-09-15",241015),("2026-09-16","2026-10-18",290220)].into_iter().enumerate().map(|(i,(a,b,n))|json!({"id":i+1,"docType":"renewableSurplus","start":a,"end":b,"purchaseEnergyFee":n,"electricityFeeTotal":n,"kwh":1,"attachmentId":i+1})).collect::<Vec<_>>();
+ let r=eo_domain::rent_rules::preview(&rule,"2026-07-16",&bills);
+ assert_eq!(r["grossRent"],"77688","{r}");assert_eq!(r["historicalRuleConfirmed"],true);
+ assert!(r["issues"].as_array().unwrap().is_empty());assert!(rule["validFrom"].is_null());
+ assert!(eo_domain::rent_rules::preview(&rule,"2026-10-19",&bills)["historicalRuleConfirmed"].is_null());
+ assert!(eo_domain::rent_rules::preview(&rule,"2026-07-16",&bills[..2])["grossRent"].is_null());
+ let mut conflicting=rule.clone();conflicting["sourceConflicts"]=json!(["原件比例衝突"]);
+ assert!(eo_domain::rent_rules::preview(&conflicting,"2026-07-16",&bills)["grossRent"].is_null());
 }

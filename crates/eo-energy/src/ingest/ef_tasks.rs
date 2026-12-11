@@ -93,6 +93,9 @@ fn automatic_confirmation(p:&Value)->Option<Value>{
 }
 /// Called only by final workflow approval, in the same transaction as that approval.
 pub async fn approve_and_enqueue_bill(tx:&mut Tx<'_>,ctx:&Ctx,id:i64)->ApiResult<()>{
+ let bill=super::bills::bill_in_org(tx,ctx.org_id(),id,false).await?;
+ let id=super::handlers::invoice_group(tx,ctx,&bill).await?.and_then(|g|g["leaderBillId"].as_i64()).unwrap_or(id);
+
  let p=super::handlers::application_snapshot(tx,ctx,id).await?;
  let mut forms=vec![p.clone()];forms.extend(p["relatedApplications"].as_array().cloned().unwrap_or_default());
  for p in forms {if !bill_ready(&p){if let Some(mut saved)=automatic_confirmation(&p){
@@ -110,6 +113,7 @@ pub async fn enqueue_bill(tx:&mut Tx<'_>,ctx:&Ctx,id:i64)->ApiResult<()> {
  for mut p in forms {
   if !bill_ready(&p){continue}
   p.as_object_mut().unwrap().remove("relatedApplications");p["kind"]=json!("bill");
+  let id=p["billId"].as_i64().unwrap_or(id);
   let key=if p["applicationPurpose"]=="payment"{format!("bill:{id}:payment")}else{format!("bill:{id}")};
   enqueue(tx,ctx,&key,p).await?;
  }

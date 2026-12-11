@@ -120,10 +120,11 @@ describe('首次建檔分步存與續作', () => {
     const changed = vi.fn();
     render(<SiteTaskPanel base="/api/test" task={null} newSite onClose={() => {}} onChanged={changed} />);
     fireEvent.change(screen.getByTestId('newsite-name'), { target: { value: '新案場' } });
+    fireEvent.change(screen.getByTestId('newsite-customerNumber'), { target: { value: '20-72-7017-93-7' } });
     fireEvent.click(screen.getByTestId('newsite-save'));
     expect(await screen.findByTestId('task-landowner')).toBeTruthy();
     expect(changed).toHaveBeenCalled();
-    expect(energyHttp.post).toHaveBeenCalledWith('/api/test/stations', { name: '新案場' });
+    expect(energyHttp.post).toHaveBeenCalledWith('/api/test/stations', { name: '新案場', customerNumber: '20-72-7017-93-7', noMeterException: false });
   });
 });
 

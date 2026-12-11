@@ -28,23 +28,27 @@ for entry in rows:
   if m=='05793862929':
    after['verifiedSettlementPeriods']=[{'start':'2026-08-01','end':'2026-08-31','source':'永大付款原件第1–2頁；僅此歷史期別'}]
    after.update(taxPercent='5',taxMode='added',rounding='total',paymentDeadline='收到地主發票或收據次日起十五個工作日內匯付。')
-   after['verifiedWorksheet']={'file':'京承_永大特殊鋼支付租金_20260910.pdf','pages':[1,2],'periodStart':'2026-08-01','periodEnd':'2026-08-31','generationKwh':175196,'feedInTariff':'5.2148','baseRent':164450,'tax':8223,'grossRent':172673}
+   after['verifiedSettlementPeriods'][0].update(formulaConfirmed=True,transfer=False)
+   after['verifiedWorksheet']={'file':'京承_永大特殊鋼支付租金_20260910.pdf','pages':[1,2],'periodStart':'2026-08-01','periodEnd':'2026-08-31','generationKwh':175196,'feedInTariff':'5.2148','baseRent':164450,'tax':8223,'grossRent':172673,'voucherStatus':'有，發票 FD79767774','invoiceTiming':'before','voucherSource':'永大原件第3頁電子發票，2026-09-09，未稅164450、稅8223'}
    after['ruleSource']+='；永大付款原件第1頁公式及稅額、第2頁電號；費率仍逐張取值，不固定為歷史費率'
   if station['name']=='桃園楊梅滿庭芳':
    after['sourceConflicts']=['滿庭芳付款原件第1頁：條文及費率欄10.5%，但74860元收入列租金7486元（按10%），含稅7860元；適用比例需確認。','資產表出租人張修源，付款原件收款人滿庭芳床業有限公司；請確認代收關係與EF付款對象。']
    after['paymentDeadline']='收到台電電費給付後25日內；原件另有年度保證發電量及次年3月20日前年度結算條款。'
    after['verifiedWorksheet']={'file':'京承_滿庭芳付款申請_20260401.pdf','page':1,'income':74860,'contractPercent':'10.5','worksheetBase':7486,'worksheetGross':7860,'conflict':True}
   if m in ['19441548062','19441548073']:
-   after.update(taxPercent='5',taxMode='added')
+   after.update(taxPercent='5',taxMode='added',rounding='total')
+   after['verifiedSettlementPeriods']=[{'start':'2026-09-01','end':'2026-09-30','formulaConfirmed':True,'transfer':True,'source':'北港付款原件第1至4頁，兩張台電單及合併轉供單'}]
    after['sourceWarnings']=list(dict.fromkeys(after.get('sourceWarnings',[])+['北港1、2合併付款範例為615489元收入、51701元含稅租金；不可把整份合併收入重複算到兩個案場。']))
    after['verifiedWorksheet']={'file':'京承_金吉昌(原金聯北港)付款申請_20261027(發票候補).pdf','pages':[1,2,3,4],'meters':['19-44-1548-06-2','19-44-1548-07-3'],'combinedIncome':615489,'combinedBaseRent':49239,'combinedTax':2462,'combinedGrossRent':51701,'scope':'combinedReferenceOnly'}
   if m=='00601600795':
    after.update(calculationType='generationTariff',rounding='perReceipt')
    after['verifiedSettlementPeriods']=[{'start':'2025-12-10','end':'2026-06-08','label':'115年第1期（1–6月收到的三張電費單）','source':'立法院115年第1期會計師計算表第3頁；原件明列三張計費起訖，不外推下一期'}]
+   after['verifiedSettlementPeriods'][0].update(formulaConfirmed=True,transfer=False)
    after['verifiedWorksheet']={'file':'立法院115年第1期付款公文及會計師計算表','page':3,'periodStart':'2025-12-10','periodEnd':'2026-06-08','baseRent':43161,'scope':'historicalPeriodOnly','receiptAmounts':[10214,14863,18084]}
    after['ruleSource']+='；立法院會計師計算表第3頁：度數×躉購費率×15.09%，三張逐筆取整加總43161；半年依收單月份歸期，年度最低額於第二期結算。'
   if m=='03432888886':
    after['verifiedSettlementPeriods']=[{'start':'2026-07-16','end':'2026-10-18','source':'蘇澳付款原件第1、4頁與試算表；僅此歷史期別，不推算下一季'}]
+   after['verifiedSettlementPeriods'][0].update(formulaConfirmed=True,transfer=False)
    after.update(minimumBasis='untaxed',taxPercent='5',taxMode='added',rounding='total')
    after['sourceMissing']=[x for x in after.get('sourceMissing',[]) if x!='minimumBasis']
    after['sourceWarnings']=[x for x in after.get('sourceWarnings',[]) if '最低額含稅' not in x and '最低額比較尚未完成' not in x]
