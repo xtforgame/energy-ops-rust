@@ -240,3 +240,11 @@ pub async fn save(core:web::Data<CoreRef>,user:CurrentUser,meta:RequestMeta,path
  }
  #[test] fn missing_or_invalid_mail_date_never_uses_today(){for date in [Value::Null,json!("2026-02-30"),json!("today")] {let mut r=json!({"mailReceivedDate":date});apply_for_today(&mut r,&json!({}),true,chrono::NaiveDate::from_ymd_opt(2026,12,11).unwrap());assert!(r["application"]["fields"]["paymentDate"].is_null());}}
 }
+#[cfg(test)] mod company_master_tests {
+ use super::*;
+ #[test] fn rental_uses_master_code_but_preserves_finance_override(){
+  let mut item=json!({"ruleId":3,"periodStart":"2026-01-01","periodEnd":"2026-01-31","companyName":"富迪能源","companyCode":"004"});
+  apply(&mut item,&json!({}),true);assert_eq!(item["application"]["fields"]["companyCode"],"004");
+  apply(&mut item,&json!({"easyflowDefaults":{"companyCode":"CUSTOM"}}),true);assert_eq!(item["application"]["fields"]["companyCode"],"CUSTOM");
+ }
+}

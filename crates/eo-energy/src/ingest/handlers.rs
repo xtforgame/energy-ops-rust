@@ -184,7 +184,7 @@ pub(crate) async fn application_variant(tx: &mut Tx<'_>,ctx:&Ctx,bill_id:i64,pur
     let station: Option<Value> = if let Some(id) = station_id {
         sqlx::query_scalar("SELECT jsonb_build_object('id',s.id,'name',s.name,
           'projectCode',COALESCE(NULLIF(s.data->>'plantNo',''),s.project_code),
-          'companyName',p.name,'counterpartyName',s.data->'invoice'->>'counterpartyName',
+          'companyName',p.name,'companyCode',p.data->>'easyflowCompanyCode','counterpartyName',s.data->'invoice'->>'counterpartyName',
           'counterpartyTaxId',s.data->'invoice'->>'counterpartyTaxId','easyflowDefaults',s.data->'easyflowDefaults')
           FROM tbl_energy_station s LEFT JOIN tbl_energy_landowner p
           ON p.id=s.spv_payee_id AND p.organization_id=s.organization_id AND p.deleted_at IS NULL

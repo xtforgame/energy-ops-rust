@@ -368,14 +368,24 @@ enum SpvMatch {
 
 /// 「公司／SPV」欄（S5）：只對既有子公司，不新建（跟 station_import.rs:98-119 的
 /// find_or_create_subsidiary 不同）。先比名字，比不到再比代碼（子公司簡稱），兩邊都要唯一。
+fn company_alias(name: &str) -> &str {
+ match name.trim() {
+  "京承" | "京承能源股份有限公司" => "京承能源",
+  "辰宇" | "辰宇能源股份有限公司" => "辰宇能源",
+  "富迪" | "富迪能源股份有限公司" => "富迪能源",
+  "橡光" | "橡光能源股份有限公司" => "橡光能源",
+  "旭孝" | "旭孝電力股份有限公司" => "旭孝電力",
+  "台灣電能" | "台灣電能發展股份有限公司" => "台灣電能發展",
+  "京杰" | "京杰能源股份有限公司" => "京杰能源",
+  _ => name.trim(),
+ }
+}
+
 async fn match_subsidiary(tx: &mut Tx<'_>, org: i64, name: &str) -> ApiResult<SpvMatch> {
-    let by_name: Vec<i64> = sqlx::query_scalar(
-        "SELECT id FROM tbl_energy_landowner WHERE organization_id = $1 AND party_type = 'subsidiary' AND btrim(name) = $2 AND deleted_at IS NULL",
-    )
-    .bind(org)
-    .bind(name)
-    .fetch_all(&mut **tx)
-    .await?;
+    let candidates: Vec<(i64, String)> = sqlx::query_as(
+        "SELECT id,name FROM tbl_energy_landowner WHERE organization_id=$1 AND party_type='subsidiary' AND deleted_at IS NULL"
+    ).bind(org).fetch_all(&mut **tx).await?;
+    let by_name: Vec<i64> = candidates.iter().filter(|(_, n)| company_alias(n) == company_alias(name)).map(|(id,_)|*id).collect();
     if !by_name.is_empty() {
         return Ok(match by_name.len() {
             1 => SpvMatch::One(by_name[0]),
@@ -892,4 +902,12 @@ pub async fn import_handler(
         tx.commit().await?;
     }
     Ok(HttpResponse::Ok().json(json!({ "dryRun": dry_run, "planHash": plan_hash, "summary": summary, "rows": rows_out })))
+}
+#[cfg(test)] mod company_alias_tests {
+    #[test] fn explicit_aliases_only() {
+        assert_eq!(super::company_alias("橡光"), "橡光能源");
+        assert_eq!(super::company_alias("京承能源股份有限公司"), "京承能源");
+        assert_eq!(super::company_alias("自建案"), "自建案");
+        assert_eq!(super::company_alias("橡光其他公司"), "橡光其他公司");
+    }
 }

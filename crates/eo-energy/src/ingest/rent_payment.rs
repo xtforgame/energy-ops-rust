@@ -24,9 +24,10 @@ pub async fn station_items(core:&CoreRef,org:i64,id:i64,s:&Value,filter:Option<(
   result["stationName"]=s["name"].clone();result["customerNumber"]=d["customerNumber"].clone();add_voucher(&mut result,d,id);items.push(result);
  }}
  super::rent_rules::append(core,org,id,s,&mut items,filter).await?;
- let company:Option<String>=sqlx::query_scalar("SELECT p.name FROM tbl_energy_station s JOIN tbl_energy_landowner p ON p.id=s.spv_payee_id AND p.organization_id=s.organization_id AND p.deleted_at IS NULL WHERE s.id=$1 AND s.organization_id=$2").bind(id).bind(org).fetch_optional(&core.pool).await?;
+ let company:Option<Value>=sqlx::query_scalar("SELECT jsonb_build_object('name',p.name,'code',p.data->>'easyflowCompanyCode') FROM tbl_energy_station s JOIN tbl_energy_landowner p ON p.id=s.spv_payee_id AND p.organization_id=s.organization_id AND p.deleted_at IS NULL WHERE s.id=$1 AND s.organization_id=$2").bind(id).bind(org).fetch_optional(&core.pool).await?;
  for item in &mut items {
-  item["companyName"]=json!(company);
+  item["companyName"]=company.as_ref().map(|p|p["name"].clone()).unwrap_or(Value::Null);
+  item["companyCode"]=company.as_ref().map(|p|p["code"].clone()).unwrap_or(Value::Null);
   let tax_ids:Vec<Option<String>>=sqlx::query_scalar("SELECT tax_id FROM tbl_energy_landowner WHERE organization_id=$1 AND name=$2 AND deleted_at IS NULL").bind(org).bind(item["payee"].as_str().unwrap_or("")).fetch_all(&core.pool).await?;
   let payee_kind=if tax_ids.len()==1 {tax_ids[0].as_deref().map(str::trim).filter(|s|!s.is_empty()).map(|t|if t.len()==8&&t.chars().all(|c|c.is_ascii_digit()){"company"}else if t.len()==10&&t.chars().next().is_some_and(|c|c.is_ascii_alphabetic()){"individual"}else{"unknown"}).unwrap_or("unknown")}else{"unknown"};
   item["payeeKind"]=json!(payee_kind);

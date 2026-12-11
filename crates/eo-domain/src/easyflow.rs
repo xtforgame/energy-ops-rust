@@ -155,10 +155,10 @@ pub fn build_application(bill: &Value, station: &Value, attachments: &Value) -> 
         ("applicationDate","申請日期"),("summary","申請摘要／項目說明"),("expectedReceiptDate","預計收款日"),
         ("paymentMethod","付款方式"),("paymentTerms","付款條件"),("voucherStatus","憑證狀態"),("contractOption","有合約／簽呈選項")] {
         let configured = text(&station["easyflowDefaults"][key]);
-        let generated = if key == "summary" && kind != "unconfirmed" {
+        let generated = if key == "companyCode" { text(&station["companyCode"]) } else if key == "summary" && kind != "unconfirmed" {
             text(&station["name"]).map(|name| format!("{name}{}", if kind == "invoice" { "發電收入" } else { "電費付款" }))
         } else { confirmed_actor_default(kind,key).map(str::to_owned) };
-        let source = if configured.is_none() && generated.is_some() { if key=="summary" {"依案場名稱與申請類型產生摘要".into()} else {"已確認的 EF 表單承辦帳號與部門；案場設定優先".into()} }
+        let source = if configured.is_none() && generated.is_some() { if key=="companyCode" {"已確認的公司主檔 EF 代碼".into()} else if key=="summary" {"依案場名稱與申請類型產生摘要".into()} else {"已確認的 EF 表單承辦帳號與部門；案場設定優先".into()} }
             else { format!("station.data.easyflowDefaults.{key}（未設定則待確認）") };
         field(&mut fields,key,label,configured.or(generated),&source);
     }
@@ -400,5 +400,19 @@ pub fn has_companion_payment(p:&Value)->bool {
  let get=|k:&str|p["fields"].as_array().unwrap().iter().find(|f|f["key"]==k).unwrap()["value"].clone();
  assert_eq!(get("amount"),"600");assert_eq!(get("paymentMethod"),"自動扣款");assert_eq!(get("applicant"),"JVSS02");assert_eq!(p["lineItemsReconciled"],true);assert_eq!(p["paymentLineItems"].as_array().unwrap().len(),2);
  b["docType"]=json!("retailerSale");assert!(!has_companion_payment(&build_application(&b,&json!({}),&json!([]))));
+ }
+}
+#[cfg(test)] mod company_code_master_tests {
+ use super::*;
+ #[test] fn company_code_from_master_fills_both_bill_forms_but_not_overrides(){
+  let bill=json!({"docType":"renewableSurplus","detailFields":{"purchaseEnergyFee":100,"meterRentalFee":-5}});
+  let station=json!({"name":"案場","companyName":"富迪能源","companyCode":"004"});
+  for companion in [false,true] {
+   let mut b=bill.clone();b["applicationPurpose"]=json!(if companion {"payment"} else {"invoice"});
+   let p=build_application(&b,&station,&json!([]));
+   assert_eq!(p["fields"].as_array().unwrap().iter().find(|f|f["key"]=="companyCode").unwrap()["value"],"004");
+  }
+  let mut s=station;s["easyflowDefaults"]=json!({"companyCode":"CUSTOM"});
+  let p=build_application(&bill,&s,&json!([]));assert_eq!(p["fields"].as_array().unwrap().iter().find(|f|f["key"]=="companyCode").unwrap()["value"],"CUSTOM");
  }
 }
