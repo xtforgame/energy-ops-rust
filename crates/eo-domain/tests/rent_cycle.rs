@@ -243,13 +243,21 @@ fn shijia_116_percent_uses_120_not_115() {
 }
 
 #[test]
-fn shijia_literal_gaps_and_typo_ranges_do_not_guess_amounts() {
+fn shijia_literal_boundary_gaps_do_not_guess_amounts() {
  let p=tier_plan("100000","10");
- for ratio in [5,10,90,95,105,110,115,165,170,171,175,179,180,195] {
+ for ratio in [5,10,90,95,105,110,115,165,170,175,180,195] {
   let amount=(ratio*10000).to_string();
   let v=run(&p,vec![receipt(1,"taipower","2026-07-01","2027-06-30",&amount)]);
   assert_eq!(v["baseRent"],Value::Null,"ratio={ratio}");
   assert!(!v["issues"].as_array().unwrap().is_empty());
+ }
+}
+#[test]
+fn shijia_original_page_six_has_clear_171_and_179_percent_tiers() {
+ let p=tier_plan("100000","10");
+ for (income,tier,rent) in [("1710000","175","175000"),("1790000","180","180000")] {
+  let v=run(&p,vec![receipt(1,"taipower","2026-07-01","2027-06-30",income)]);
+  assert_eq!(v["tierPercent"],tier);assert_eq!(v["baseRent"],rent);
  }
 }
 #[test]

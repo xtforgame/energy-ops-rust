@@ -271,6 +271,7 @@ async fn find_installment(tx: &mut Tx<'_>, org_id: i64, ex: &ExtractedDepositReq
 
 /// 分類 → 抽取 → 寫回某一筆 item（新建或既有）。抽取失敗時那一份標 `failed`，不讓整批倒。
 async fn classify_into_item(tx: &mut Tx<'_>, ctx: &Ctx, item: &ItemRow, ocr_raw: &Value) -> ApiResult<ItemRow> {
+    if item.execution_id.is_some() { return Err(err(409,"submitted_item_cannot_be_rerecognized")); }
     if item.bill_id.is_none() && eo_domain::invoice_pairing::is_supporting_fee_list(ocr_raw) {
         let data=merge(&item.data,json!({"ocrRaw":ocr_raw,"invoiceSupportingDocument":true,"classifyReason":"台電轉供費用清單，保留為開票佐證附件；自動供同電號、同期天能開票配對，不另建付款單或租金收入。"}));
         let row=sqlx::query_as(&format!("UPDATE tbl_energy_ingest_item SET status='supporting',doc_type='unclassified',workflow_key=NULL,error_message=NULL,data=$2 WHERE id=$1 RETURNING {ITEM_COLS}"))
@@ -279,6 +280,8 @@ async fn classify_into_item(tx: &mut Tx<'_>, ctx: &Ctx, item: &ItemRow, ocr_raw:
         return Ok(row);
     }
     if let Some(row) = try_rent_worksheet(tx, ctx, item, ocr_raw).await? { return Ok(row); }
+    let reconciled = eo_domain::retailer_bills::reconcile_taipower_source(ocr_raw);
+    let ocr_raw = reconciled.as_ref().unwrap_or(ocr_raw);
     let mapped = eo_domain::retailer_bills::recognize_greenet_source(ocr_raw);
     let ocr_raw = mapped.as_ref().unwrap_or(ocr_raw);
     let cls = energy_document_classifier(ocr_raw);
@@ -304,6 +307,12 @@ async fn classify_into_item(tx: &mut Tx<'_>, ctx: &Ctx, item: &ItemRow, ocr_raw:
             }
         }
     };
+    if let (Some(previous),Some(current))=(item.bill_id,bill_id) {
+        if previous!=current {
+            sqlx::query("UPDATE tbl_energy_bill SET data=COALESCE(data,'{}'::jsonb)||jsonb_build_object('supersededByRecognitionBillId',$3::bigint),updated_at=clock_timestamp() WHERE organization_id=$1 AND id=$2")
+              .bind(ctx.org_id()).bind(previous).bind(current).execute(&mut **tx).await?;
+        }
+    }
     let row: ItemRow = sqlx::query_as(&format!(
         "UPDATE tbl_energy_ingest_item
             SET doc_type = $2, workflow_key = $3, classify_confidence = $4, status = $5, error_message = COALESCE($6, error_message),

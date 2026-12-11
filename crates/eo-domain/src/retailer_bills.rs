@@ -28,6 +28,37 @@ pub const TEMPLATE_RETAILER_INVENTEC: &str = "retailer_inventec";
 pub const TEMPLATE_RETAILER_FOXWELL: &str = "retailer_foxwell";
 pub const TEMPLATE_RETAILER_GREENET: &str = "retailer_greenet";
 
+/// Recover explicitly printed totals from the main bill section only. Never use the
+/// rental-invoice footer's tax as the generation-income tax. Keep the prior field.
+pub fn reconcile_taipower_source(raw: &Value) -> Option<Value> {
+ let pages=raw.pointer("/record/sourcePages")?.as_array()?;
+ if pages.len()!=1 {return None;}
+ let text:String=pages[0]["text"].as_str()?.nfkc().map(|c|match c{'费'=>'費','税'=>'稅','计'=>'計','单'=>'單','湾'=>'灣',_=>c}).collect();
+ if !text.contains("台灣電力公司")||!text.contains("購電電費"){return None;}
+ let main=text.split("發票資訊").next()?;
+ let read=|pattern:&str|->Option<f64>{let re=Regex::new(pattern).ok()?;let values:Vec<f64>=re.captures_iter(main).filter_map(|c|c[1].replace([',','.'],"").parse().ok()).collect();if values.len()==1 {Some(values[0])}else{None}};
+ let total=read(r"本期電費合計\s*(\d{1,3}(?:[,.]\d{3})+|\d+)\s*元")?;
+ let fee=read(r"購電電費\s*([\d,]+)\s*元")?;
+ let tax=read(r"(?m)(?:營業稅|^營)\s*([\d,]+)\s*元")?;
+ if (fee+tax-total).abs()>0.01{return None;}
+ let mut out=raw.clone();let mut corrected=Vec::new();
+ let mut values=vec![("electricityFeeTotal",total),("businessTax",tax)];
+ if let (Some(rent),Some(payable))=(read(r"本期電表租費\s*(-[\d,]+)\s*元"),read(r"(?:應|愿|意)付總金[額额]\s*([\d,]+)\s*元")) {
+  if (total+rent-payable).abs()<0.01 {values.push(("payableTotal",payable));}
+ }
+ for(key,value)in values{
+  let old=out["record"]["fields"][key].clone();
+  if old["value"].as_f64()==Some(value){continue;}
+  let mut field=serde_json::to_value(field_number(Some(value))).ok()?;
+  field["evidence"]=serde_json::json!({"pageNumber":pages[0]["pageNumber"],"rawText":main,"source":"main_section_sum_verified"});
+  out["record"]["fields"][key]=field;
+  corrected.push(serde_json::json!({"field":key,"previous":old,"value":value}));
+  if let Some(issues)=out["issues"].as_array_mut(){issues.retain(|i|i["code"]!=format!("missing_{key}")&&i["code"]!=format!("ambiguous_{key}"));}
+ }
+ if corrected.is_empty(){return None;}
+ out["sourceReconciliation"]=serde_json::json!(corrected);Some(out)
+}
+
 /// Only self-contained bill pages qualify; a mixed packet must never inherit its aggregate fields.
 pub fn split_bill_pages(raw: &Value) -> Vec<Value> {
     let Some(pages)=raw.pointer("/record/sourcePages").and_then(Value::as_array) else { return Vec::new(); };
@@ -35,10 +66,11 @@ pub fn split_bill_pages(raw: &Value) -> Vec<Value> {
     let mut parts=Vec::new();
     for page in pages {
         let Some(number)=page["pageNumber"].as_u64().filter(|n|*n>0) else { continue; };
-        let text:String=page["text"].as_str().unwrap_or("").nfkc().filter(|c|!c.is_whitespace()).collect();
+        let text:String=page["text"].as_str().unwrap_or("").nfkc().filter(|c|!c.is_whitespace()).map(|c|match c {'费'=>'費','数'=>'數','单'=>'單','湾'=>'灣',_=>c}).collect();
         let greenet=all_hit(&text,&["天能綠電股份有限公司","售電電費單","未稅電能費","轉供度數"]);
-        let taipower=all_hit(&text,&["台灣電力公司","電號","購電度數","購電電費"])
-            && (text.contains("再生能源電能躉購電費通知單") || text.contains("再生能源購售電通知單"));
+        let taipower=all_hit(&text,&["台灣電力公司","購電度數","購電電費"])
+            && Regex::new(r"\d{2}-\d{2}-\d{4}-\d{2}-\d").is_ok_and(|re|re.is_match(&text))
+            && (text.contains("再生能源電能躉購電費通知單") || text.contains("再生能源購售電通知單") || text.contains("再生能源電能購電費通知單"));
         if !greenet && !taipower { continue; }
         let mut part=raw.clone();
         part["record"]["sourcePages"]=serde_json::json!([page]);
@@ -48,9 +80,10 @@ pub fn split_bill_pages(raw: &Value) -> Vec<Value> {
         part["sourcePageNumbers"]=serde_json::json!([number]);
         parts.push(part);
     }
-    // Do not split a conventional multipage single bill. Require distinct bill types.
-    let greenet_count=parts.iter().filter(|p|p.pointer("/record/sourcePages/0/text").and_then(Value::as_str).is_some_and(|s|s.contains("售電電費單"))).count();
-    if greenet_count==0 || greenet_count==parts.len() { return Vec::new(); }
+    // Each selected page has the complete bill heading, meter and energy table.
+    // A cover/calculation sheet must not contaminate even a single Taipower bill;
+    // a packet of several Taipower periods likewise needs independent extraction.
+    // The original PDF remains the attachment; selected pages are recognition input only.
     parts
 }
 
@@ -708,7 +741,7 @@ mod tests {
     fn mixed_packet_selects_bill_pages_without_cover_or_calculation_and_keeps_provenance() {
         let raw=serde_json::json!({"status":"succeeded","sourceFileId":"9","sourceFileName":"mixed.pdf","record":{"fields":{"payableTotal":{"value":999999}},"sourcePages":[
             {"pageNumber":1,"text":"租金計算表 台灣電力公司 天能綠電股份有限公司"},
-            {"pageNumber":2,"text":"台灣電力公司 再生能源電能躉購電費通知單 電號 契約編號 購電度數 購電電費"},
+            {"pageNumber":2,"text":"台灣電力公司 再生能源電能躉購電費通知單 電號 00-60-1600-79-5 契約編號 購電度數 購電電費"},
             {"pageNumber":3,"text":""},
             {"pageNumber":4,"text":"天能綠電股份有限公司 售電電費單 未稅電能費 轉供度數"},
             {"pageNumber":5,"text":"天能綠電股份有限公司 計算明細 轉供度數 未稅電能費"}

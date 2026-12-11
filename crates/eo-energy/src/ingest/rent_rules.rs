@@ -82,14 +82,14 @@ pub async fn append(core:&CoreRef,org:i64,sid:i64,station:&Value,items:&mut Vec<
  let mut groups=std::collections::BTreeSet::new();
  for row in related {let group=row["rule"]["sharedGroupKey"].as_str().map(str::to_owned);if group.is_none_or(|g|groups.insert(g)){rules.push(row);}}
 
- let bills:Vec<BillRow>=sqlx::query_as(&format!("SELECT {BILL_COLS} FROM tbl_energy_bill b WHERE organization_id=$1 AND station_id=$2 AND deleted_at IS NULL AND (NOT EXISTS(SELECT 1 FROM tbl_energy_ingest_item i WHERE i.organization_id=b.organization_id AND i.bill_id=b.id) OR EXISTS(SELECT 1 FROM tbl_energy_ingest_item i WHERE i.organization_id=b.organization_id AND i.bill_id=b.id AND i.deleted_at IS NULL AND i.status<>'discarded')) ORDER BY billing_period_start,id")).bind(org).bind(sid).fetch_all(&core.pool).await?;
+ let bills:Vec<BillRow>=sqlx::query_as(&format!("SELECT {BILL_COLS} FROM tbl_energy_bill b WHERE organization_id=$1 AND station_id=$2 AND deleted_at IS NULL AND NOT (COALESCE(b.data,'{{}}'::jsonb) ? 'supersededByRecognitionBillId') AND (NOT EXISTS(SELECT 1 FROM tbl_energy_ingest_item i WHERE i.organization_id=b.organization_id AND i.bill_id=b.id) OR EXISTS(SELECT 1 FROM tbl_energy_ingest_item i WHERE i.organization_id=b.organization_id AND i.bill_id=b.id AND i.deleted_at IS NULL AND i.status<>'discarded')) ORDER BY billing_period_start,id")).bind(org).bind(sid).fetch_all(&core.pool).await?;
  let mut sources=Vec::new();
  let attachment_ids:Vec<i64>=bills.iter().filter_map(|b|b.source_attachment_id).collect();
  let hashes:std::collections::HashMap<i64,String>=sqlx::query_as::<_,(i64,String)>("SELECT id,hash FROM tbl_energy_attachment WHERE organization_id=$1 AND id=ANY($2) AND deleted_at IS NULL AND status='active'").bind(org).bind(&attachment_ids).fetch_all(&core.pool).await?.into_iter().collect();
  for b in &bills{
   let attached=if let Some(id)=b.source_attachment_id{let mut tx=core.pool.begin().await?;crate::attachments::service::attachment_in_org(&mut tx,org,id).await.is_ok()}else{false};
   let page=eo_domain::taipower_extractor::as_canonical_record(&b.ocr_raw).and_then(|record|record.fields.get("electricityFeeTotal").or_else(||record.fields.get("purchaseEnergyFee")).and_then(|f|f.evidence.as_ref()).and_then(|ev|ev.page_number)).filter(|p|*p>0);
-  sources.push(json!({"id":b.id,"page":page,"docType":b.effective_doc_type().as_str(),"start":b.billing_period_start,"end":b.billing_period_end,"electricityFeeTotal":b.field_value("electricityFeeTotal"),"purchaseEnergyFee":b.field_value("purchaseEnergyFee"),"unitPrice":b.field_value("purchaseUnitPrice"),"kwh":if b.generation_kwh.is_some(){b.field_value("generationKwh")}else{b.field_value("purchaseKwh")},"attachmentId":if attached{b.source_attachment_id}else{None}}));
+  sources.push(json!({"id":b.id,"page":page,"docType":b.effective_doc_type().as_str(),"start":b.billing_period_start,"end":b.billing_period_end,"electricityFeeTotal":b.field_value("electricityFeeTotal"),"purchaseEnergyFee":b.field_value("purchaseEnergyFee"),"unitPrice":b.ocr_raw.pointer("/record/fields/purchaseRate").filter(|f|matches!(f["status"].as_str(),Some("extracted"|"ocr_extracted"|"edited"))).map(|f|f["value"].clone()).unwrap_or(Value::Null),"kwh":if b.generation_kwh.is_some(){b.field_value("generationKwh")}else{b.field_value("purchaseKwh")},"attachmentId":if attached{b.source_attachment_id}else{None}}));
  }
  for source in &mut sources{source["sourceHash"]=source["attachmentId"].as_i64().and_then(|id|hashes.get(&id)).map(|h|json!(h)).unwrap_or(Value::Null);}
  let sources=unique_document_sources(sources);
@@ -123,8 +123,8 @@ fn finance_summary(item:&mut Value,rule:&Value){
  }).cloned().collect();
  if !amounts.is_empty(){
   for target in ["issues","requirements","missingInputs"] {
-   if let Some(a)=item[target].as_array_mut(){a.retain(|v|!v.as_str().is_some_and(|s|s.contains("incomeAmount")));}
-   if let Some(a)=item["assessment"][target].as_array_mut(){a.retain(|v|!v.as_str().is_some_and(|s|s.contains("incomeAmount")));}
+   if let Some(a)=item[target].as_array_mut(){a.retain(|v|!v.as_str().is_some_and(|s|s.contains("incomeAmount")||s.contains("尚無可計算的售電收入")));}
+   if let Some(a)=item["assessment"][target].as_array_mut(){a.retain(|v|!v.as_str().is_some_and(|s|s.contains("incomeAmount")||s.contains("尚無可計算的售電收入")));}
   }
  }
  let mut missing:Vec<String>=Vec::new();
@@ -152,7 +152,7 @@ fn finance_summary(item:&mut Value,rule:&Value){
   if rule["transfer"].is_null()&&!documented_no_transfer&&!["fixed","areaRate"].contains(&rule["calculationType"].as_str().unwrap_or("")){missing.push("請確認本期是否還有轉供電費收入需一起計算。".into());}
   if rule["rounding"].is_null(){missing.push("請確認租金小數如何取整；已算出的未進位金額會保留。".into());}
   if rule["taxPercent"].is_null(){missing.push("請確認租金稅額如何處理；未自行加稅或當作免稅。".into());}
-  for v in item["sourceBlockers"].as_array().into_iter().flatten(){if let Some(s)=v.as_str(){if !s.contains("週期錨點")&&!s.contains("incomeAmount")&&!missing.iter().any(|x|x==s){missing.push(s.into());}}}
+  for v in item["sourceBlockers"].as_array().into_iter().flatten(){if let Some(s)=v.as_str(){if !s.contains("週期錨點")&&!(s.contains("incomeAmount")||s.contains("尚無可計算的售電收入"))&&!missing.iter().any(|x|x==s){missing.push(s.into());}}}
  }
  if rule["rentRequired"]!=false&&!rule["leaseEvidence"]["attachmentIds"].as_array().is_some_and(|a|!a.is_empty()){missing.push("付款申請附件尚未連結合約租金頁；不影響上述金額試算。".into());}
  item["financeSummary"]=json!({"amounts":amounts,"missing":missing,"complete":!item["grossRent"].is_null()});
@@ -169,6 +169,13 @@ fn decorate(item:&mut Value,row:&Value,sid:i64,station:&Value){
  if item["lines"].is_null(){item["lines"]=json!([]);}
  if item["issues"].is_null(){item["issues"]=json!([]);}
  item["customerNumber"]=station["customerNumber"].clone();
+ // A deadline printed for a historical payment applies only to that exact
+ // documented period. Do not turn it into a recurring date or today's default.
+ if item["paymentDate"].is_null() && item["periodStart"].is_string() && item["periodEnd"].is_string() && rule["verifiedWorksheet"]["periodStart"]==item["periodStart"] && rule["verifiedWorksheet"]["periodEnd"]==item["periodEnd"] {
+  if let Some(day)=rule["verifiedWorksheet"]["paymentDeadline"].as_str().filter(|s|chrono::NaiveDate::parse_from_str(s,"%Y-%m-%d").is_ok()) {
+   item["paymentDate"]=json!(day);
+  }
+ }
  item["assessment"]=eo_domain::rent_rules::assess(rule,&json!({}));item["status"]=rule["status"].clone();item["ruleId"]=row["id"].clone();item["ruleVersion"]=row["version"].clone();item["stationId"]=json!(sid);item["stationName"]=station["name"].clone();item["evidenceStatus"]=rule["leaseEvidence"]["status"].clone();item["leaseEvidence"]=rule["leaseEvidence"].clone();
  if !row["relatedProject"].is_null(){
   item["relatedProjectCode"]=row["relatedProject"].clone();item["relatedStationId"]=row["relatedStationId"].clone();
@@ -182,6 +189,14 @@ fn decorate(item:&mut Value,row:&Value,sid:i64,station:&Value){
 
 #[cfg(test)] mod preview_metadata_tests {
  use super::*;
+ #[test] fn original_deadline_only_applies_to_exact_documented_period(){
+  let row=json!({"id":1,"version":1,"rule":{"verifiedWorksheet":{"periodStart":"2026-07-16","periodEnd":"2026-10-18","paymentDeadline":"2026-11-30"}}});
+  for (end,expected) in [("2026-10-18",json!("2026-11-30")),("2026-10-19",Value::Null)] {
+   let mut item=json!({"periodStart":"2026-07-16","periodEnd":end});
+   decorate(&mut item,&row,1,&json!({"name":"原件案場"}));
+   assert_eq!(item["paymentDate"],expected);
+  }
+ }
  #[test] fn finance_preview_keeps_partial_income_without_claiming_full_payment() {
   let rule=json!({"percent":"15.09","basis":"untaxed","cycleMonths":6,"status":"pending","sourceValues":{"AF":"尚未轉供"},"leaseEvidence":{"status":"missing"}});
   for income in ["127848","0"] {

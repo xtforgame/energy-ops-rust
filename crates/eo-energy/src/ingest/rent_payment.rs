@@ -4,6 +4,16 @@ use eo_platform::{auth::CurrentUser,core::CoreRef,error::ApiResult};
 use crate::{gates,common::{err,err_d,Ctx,RequestMeta},audit::{self,AuditInput}};
 use serde_json::{Value,json};
 type Core=web::Data<CoreRef>;
+fn resolved_payee_kind(explicit:Option<&str>,tax_ids:&[Option<String>])-> &'static str {
+ match explicit {Some("individual")=>return "individual",Some("company")=>return "company",_=>{}}
+ if tax_ids.len()!=1{return "unknown"}
+ tax_ids[0].as_deref().map(str::trim).filter(|s|!s.is_empty()).map(|t|if t.len()==8&&t.chars().all(|c|c.is_ascii_digit()){"company"}else if t.len()==10&&t.chars().next().is_some_and(|c|c.is_ascii_alphabetic()){"individual"}else{"unknown"}).unwrap_or("unknown")
+}
+#[cfg(test)] mod payee_kind_tests {
+ use super::*;
+ #[test] fn verified_rule_kind_survives_missing_master_tax_id(){assert_eq!(resolved_payee_kind(Some("individual"),&[]),"individual");assert_eq!(resolved_payee_kind(Some("company"),&[None]),"company");}
+ #[test] fn unknown_kind_only_uses_a_unique_master(){assert_eq!(resolved_payee_kind(None,&[Some("42617111".into())]),"company");assert_eq!(resolved_payee_kind(None,&[Some("42617111".into()),None]),"unknown");}
+}
 fn voucher_revision(d:&Value)->String {use sha2::{Digest,Sha256};format!("{:x}",Sha256::digest(serde_json::to_vec(d).unwrap()))}
 fn add_voucher(result:&mut Value,d:&Value,sid:i64){result["stationId"]=json!(sid);result["invoiceTiming"]=json!(d["invoiceTiming"].as_str().unwrap_or("unknown"));result["voucherRevision"]=json!(voucher_revision(d));}
 /// Rental cycles are independent of bill approval; inspect evidence without inventing a bill.
@@ -29,7 +39,7 @@ pub async fn station_items(core:&CoreRef,org:i64,id:i64,s:&Value,filter:Option<(
   item["companyName"]=company.as_ref().map(|p|p["name"].clone()).unwrap_or(Value::Null);
   item["companyCode"]=company.as_ref().map(|p|p["code"].clone()).unwrap_or(Value::Null);
   let tax_ids:Vec<Option<String>>=sqlx::query_scalar("SELECT tax_id FROM tbl_energy_landowner WHERE organization_id=$1 AND name=$2 AND deleted_at IS NULL").bind(org).bind(item["payee"].as_str().unwrap_or("")).fetch_all(&core.pool).await?;
-  let payee_kind=if tax_ids.len()==1 {tax_ids[0].as_deref().map(str::trim).filter(|s|!s.is_empty()).map(|t|if t.len()==8&&t.chars().all(|c|c.is_ascii_digit()){"company"}else if t.len()==10&&t.chars().next().is_some_and(|c|c.is_ascii_alphabetic()){"individual"}else{"unknown"}).unwrap_or("unknown")}else{"unknown"};
+  let payee_kind=resolved_payee_kind(item["payeeKind"].as_str(),&tax_ids);
   item["payeeKind"]=json!(payee_kind);
   item["contractOption"]=json!("一般付款 > 有合約／簽呈");
   item["paymentMethod"]=json!("匯款（請附存摺影本）");

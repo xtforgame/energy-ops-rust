@@ -1,4 +1,4 @@
-export type RentPaymentComponent={payee?:string|null;cycleMonths?:number|null;annualAmountReference?:number|string|null;observedAmounts?:(number|string)[];fixedAmount?:number|string|null;sourceSheet?:string;sourceRow?:number;evidenceKind?:string};
+export type RentPaymentComponent={payee?:string|null;cycleMonths?:number|null;annualAmountReference?:number|string|null;observedAmounts?:(number|string)[];fixedAmount?:number|string|null;incomeTax?:number;supplementaryPremium?:number;netPayment?:number;deductionFormula?:string;sourceSheet?:string;sourceRow?:number;evidenceKind?:string};
 export type RentReferenceData={rentRequired?:boolean;readiness?:string;paymentComponents?:RentPaymentComponent[];sourceMissing?:string[];knownInputs?:{paymentComponents?:RentPaymentComponent[];sourceMissing?:string[]};groupReferenceRent?:string|null;annualRentReference?:string|null;groupAllocationMissing?:boolean;periodAllocationUnknown?:boolean;sharedGroupKey?:string|null;sharedGroupLabel?:string|null;sharedGroupMembers?:string[]|null};
 export function rentReferenceFields(r:RentReferenceData):[string,string][] {
  const fields:[string,string][]=[];
@@ -11,6 +11,11 @@ export function rentReferenceFields(r:RentReferenceData):[string,string][] {
    const title=`付款組成 ${i+1}｜${c.payee??'收款人待確認'}`;
    const detail=[c.cycleMonths!=null?`每 ${c.cycleMonths} 個月一期`:'週期待確認'];
    if(c.annualAmountReference!=null)detail.push(`年付來源參考金額 ${c.annualAmountReference} 元`);
+   if(c.fixedAmount!=null)detail.push(`每期租金 ${c.fixedAmount} 元`);
+   if(c.incomeTax!=null)detail.push(`來源所得稅扣項 ${c.incomeTax} 元`);
+   if(c.supplementaryPremium!=null)detail.push(`來源補充保費 ${c.supplementaryPremium} 元`);
+   if(c.netPayment!=null)detail.push(`來源淨匯款 ${c.netPayment} 元`);
+   if(c.deductionFormula)detail.push(c.deductionFormula);
    if(c.observedAmounts?.length)detail.push(`歷史付款觀察值 ${c.observedAmounts.join('、')} 元（不是固定月租）`);
    if(c.cycleMonths===1&&c.fixedAmount==null){if(missing.includes('monthlyComponentFormula'))detail.push('每月款計算公式待確認');if(missing.includes('monthlyComponentBasis'))detail.push('每月款計算基底待確認');}
    if(missing.includes('paymentDeductions'))detail.push('付款扣項待確認');

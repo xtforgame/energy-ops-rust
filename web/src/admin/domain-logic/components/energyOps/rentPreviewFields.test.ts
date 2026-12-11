@@ -1,5 +1,9 @@
 import {expect,it} from 'vitest';
 import {rentPreviewFields,rentCalculationDescription} from './rentPreviewFields';
+it('includes the supplied per-owner amounts and deductions without treating them as an approved payment',()=>{
+ const result=rentPreviewFields({stationName:'柯進丁',knownInputs:{paymentComponents:[{payee:'柯進來',cycleMonths:6,fixedAmount:60819,incomeTax:6081,supplementaryPremium:1283,netPayment:53455,deductionFormula:'依115年度計算表'}]}} as any);
+ const text=JSON.stringify(result);for(const n of ['60819','6081','1283','53455','依115年度計算表','未合計為正式付款'])expect(text).toContain(n);
+});
 it('preserves a known summary without inventing a missing rental period',()=>{
  const fields=Object.fromEntries(rentPreviewFields({stationName:'春源鋼鐵',annualRentReference:'700000',periodAllocationUnknown:true,application:{fields:{summary:'支付春源鋼鐵租金（計算期間待確認）'}}} as any));
  expect(fields['申請摘要']).toBe('支付春源鋼鐵租金（計算期間待確認）');

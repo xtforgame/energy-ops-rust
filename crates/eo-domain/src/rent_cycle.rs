@@ -91,7 +91,7 @@ pub fn validate(p:&Plan)->Result<(),String> {
     Ok(())
 }
 /// 獅甲 PDF 第4～6頁：開區間往上檔；原文整5%界線有缺口，不猜測。
-/// 第(33)(34)款的170～180%區間印文有疑點，暫待核定；200%以上明文要求變更契約。
+/// 第(33)(34)款原件已逐頁核對：170～175取175、175～180取180；200%以上須變更契約。
 const SCHOOL_ROOF_TIERS:&[(i64,i64)]=&[
     (5,5),(10,10),(15,15),(20,20),(25,25),(30,30),(35,35),(40,40),(45,45),(50,50),
     (55,55),(60,60),(65,65),(70,70),(75,75),(80,80),(85,85),(90,90),(95,95),
@@ -99,11 +99,10 @@ const SCHOOL_ROOF_TIERS:&[(i64,i64)]=&[
     (110,110),(115,115),(120,120),(125,125),(130,130),(135,135),(140,140),(145,145),(150,150),
     (155,155),(160,160),(165,165),(170,170),(175,175),(180,180),(185,185),(190,190),(195,195),(200,200),
 ];
-fn tier_percent(ratio:Decimal)->Result<Decimal,&'static str> {
+pub(crate) fn tier_percent(ratio:Decimal)->Result<Decimal,&'static str> {
     if ratio==Decimal::ZERO {return Err("零收入不能證明已開始售電；請確認是否適用尚未售電不調整條款");}
     if ratio>=Decimal::from(200) {return Err("依契約應變更經營年租金，不自動計算");}
     if ratio<Decimal::ZERO {return Err("參考年租金為負，請核對收入與調整單");}
-    if ratio>=Decimal::from(170)&&ratio<Decimal::from(180) {return Err("獅甲合約第（三十三）、（三十四）款170～180%區間印文有疑點，待確認，不自動選檔");}
     if ratio>Decimal::ZERO && ratio!=Decimal::from(100) && ratio%Decimal::from(5)==Decimal::ZERO {
         return Err("合約使用逾／未滿，恰等於5%級距界線的歸屬待確認，不自動選檔");
     }

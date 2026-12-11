@@ -1,6 +1,19 @@
 import {describe,it,expect} from 'vitest';
 import {financeRentSummary,financeRentNotices,financeRentHtml} from './financeRentSummary';
 describe('finance rental summary',()=>{
+it('keeps an evidenced period trial visible without claiming it is payable',()=>{
+ const html=financeRentHtml({grossRent:null,periodTrialGross:'77688',periodTrialTax:'3699',periodStart:'2026-07-16',periodEnd:'2026-10-18'});
+ expect(html).toContain('77,688');expect(html).toContain('3,699');expect(html).toContain('2026-07-16');expect(html).toContain('尚未結算');
+});
+it('shows known per-receipt base without inventing unknown tax',()=>{
+ const html=financeRentHtml({grossRent:null,periodTrialBase:'43161',periodStart:'2025-12-10',periodEnd:'2026-06-08'});
+ expect(html).toContain('43,161');expect(html).toContain('逐筆取整加總');expect(html).not.toContain('稅額 0');
+});
+it('shows known tax and rounded trial without claiming a settled payment',()=>{
+ const html=financeRentHtml({grossRent:null,sourceContributions:[{income:913612,sourceContributionRaw:'164450.178144',sourceContributionGross:'172673',sourceContributionTax:'8223'}]});
+ expect(html).toContain('172,673');expect(html).toContain('8,223');expect(html).toContain('非整期應付款');
+ expect(financeRentNotices({sourceContributions:[{income:100}],issues:['尚無可計算的售電收入；需同案場資料']})).toEqual([]);
+});
 it('shows formula and single bill trial even with a complete cycle; missing cycle is independent',()=>{
  const r={grossRent:'5400',sourceContributions:[{income:10000,sourceContributionRaw:'1800',formulaSummary:'未稅收入 × 18%',start:'2026-11-01',end:'2026-11-30'}]};
  expect(financeRentHtml(r)).toContain('1,800');expect(financeRentHtml(r)).toContain('未稅收入 × 18%');expect(financeRentHtml(r)).toContain('5,400');
