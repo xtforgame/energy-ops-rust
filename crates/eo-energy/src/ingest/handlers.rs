@@ -622,3 +622,12 @@ pub async fn recognition_status(core: Core, user: CurrentUser, meta: RequestMeta
     gate(&core, &user, org.into_inner(), gates::FLOW_VIEW, &meta).await?;
     Ok(HttpResponse::Ok().json(recognition::status(&core).await))
 }
+
+/// Preserve explicit original-message dates, never substitute upload time.
+pub async fn set_mail_source(core:Core,user:CurrentUser,meta:RequestMeta,path:web::Path<(i64,i64)>,body:web::Json<Value>)->ApiResult<HttpResponse>{
+ let(org,id)=path.into_inner();let _ctx=gate(&core,&user,org,gates::FLOW_ACT,&meta).await?;
+ let sources=super::mail_dates::normalize(&body["mailSources"])?;
+ let mut tx=core.pool.begin().await?;service::batch_in_org(&mut tx,org,id).await?;
+ sqlx::query("UPDATE tbl_energy_ingest_batch SET data=jsonb_set(data,'{mailSources}',(SELECT COALESCE(jsonb_agg(DISTINCT x),'[]'::jsonb) FROM jsonb_array_elements(COALESCE(data->'mailSources','[]'::jsonb) || $2::jsonb) x)) WHERE id=$1").bind(id).bind(sources).execute(&mut *tx).await?;
+ tx.commit().await?;Ok(HttpResponse::Ok().json(json!({"updated":true})))
+}

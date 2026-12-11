@@ -86,8 +86,11 @@ export async function ingestFolder(config, fetcher = fetch) {
       }
       let entry=state.files[hash];
       if(entry){entry.archiveSource=name;await persist();}
-      const provenance=sources.map(({messageId,sourceUrl,subject,name,key})=>({messageId,sourceUrl,subject,name,key}));
+      const provenance=sources.map(({messageId,sourceUrl,subject,name,key,receivedDate,receivedAt})=>({messageId,sourceUrl,subject,name,key,receivedDate,receivedAt}));
       if(entry&&provenance.length){entry.sources=[...new Map([...(entry.sources??[]),...provenance].map(r=>[r.key||r.messageId,r])).values()];await persist();}
+      const mailSources=provenance.filter(r=>r.receivedDate||r.receivedAt).map(({messageId,receivedDate,receivedAt})=>({messageId,receivedDate,receivedAt}));
+      const syncMail=async()=>{const signature=JSON.stringify(mailSources);if(entry?.batchId&&mailSources.length&&entry.mailDateSignature!==signature){await request('POST',`/ingest-batches/${entry.batchId}/mail-source`,{mailSources});entry.mailDateSignature=signature;await persist();}};
+      await syncMail();
       if(entry?.status==='ready'&&entry.formsVersion===2&&!config.refreshForms){report.push({name,status:'already_prepared',billId:entry.billId,reviewUrl:entry.reviewUrl,bills:entry.bills,rentForms:entry.rentForms});continue;}
       if(entry?.status==='creating'){report.push({name,status:'needs_reconciliation',reason:'上次建立批次的回應不明，請核對平台後處理，避免重複上傳'});continue;}
       try {
@@ -96,6 +99,7 @@ export async function ingestFolder(config, fetcher = fetch) {
           const batch=await request('POST','/ingest-batches',{fileCount:1,note:'收信資料夾自動匯入（待人工審核）'});
           entry.batchId=batch.id;entry.status='created';await persist();
         }
+        await syncMail();
         let batch=await request('GET',`/ingest-batches/${entry.batchId}`);
         if(!batch.items?.length){
           if(entry.status==='uploading')throw Error('上次上傳回應不明，請核對平台批次後再重試');

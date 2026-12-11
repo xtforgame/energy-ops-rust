@@ -104,3 +104,11 @@ test('invoice preview highlights actual handoff gaps, not absent payment or inve
  const html=readableForm({applicationType:'invoice',missingHandoffFields:['expectedReceiptDate'],fields:[{key:'amount',label:'開票金額',value:'0'},{key:'paymentMethod',label:'付款方式',value:null},{key:'baseEnergyFee',label:'基本電費',value:null},{key:'expectedReceiptDate',label:'預計收款日',value:null}],attachments:[],pending:[]});
  assert.ok(!html.includes('付款方式'));assert.ok(!html.includes('基本電費'));assert.match(html,/<tr class="pending"><th>預計收款日/);assert.match(html,/<th>開票金額<\/th><td>0<\/td>/);
 });
+
+test('original mail date is passed to platform once and never replaced by download date',async t=>{
+ const c=await setup(t),s=server(),sent=[];c.metadataDirectory=path.join(c.folder,'..','metadata');await fs.mkdir(c.metadataDirectory);
+ const savedPath=path.join(c.folder,'bill.pdf'),{createHash}=await import('node:crypto');const sha256=createHash('sha256').update(await fs.readFile(savedPath)).digest('hex');
+ const file=path.join(c.metadataDirectory,'one.json');await fs.writeFile(file,JSON.stringify({savedPath,sha256,messageId:'mail1',receivedDate:'2026-12-25',downloadedAt:'2027-01-10'}));
+ const fetcher=(url,o)=>{if(url.endsWith('/mail-source')){sent.push(JSON.parse(o.body));return Promise.resolve(new Response('{}'));}return s.fetch(url,o);};
+ assert.equal((await ingestFolder(c,fetcher))[0].status,'prepared');await ingestFolder(c,fetcher);assert.deepEqual(sent,[{mailSources:[{messageId:'mail1',receivedDate:'2026-12-25'}]}]);assert.equal(s.calls.filter(([m,p])=>m==='POST'&&p.endsWith('/attachments')).length,1);
+});

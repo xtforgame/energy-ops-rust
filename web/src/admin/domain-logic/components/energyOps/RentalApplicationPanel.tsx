@@ -56,6 +56,7 @@ export default function RentalApplicationPanel({base,r,onSaved,onDirty}:{base:st
  {r.handoff?.state==='queued'&&<Alert severity="info" sx={{mb:2}}>本期 {r.handoff.components??1} 筆租金已合成一張 EF 交接任務；確認後系統會自動開啟 EF 並填入，無須下載 CSV。</Alert>}
  {r.efTask&&<Alert severity={r.efTask.state==='needs_attention'?'warning':'info'} sx={{mb:2}}>{({submitted:'已送出 EF，待主管審核。',submitting:'正在送出 EF，請勿重複操作。',submission_unknown:'EF 送出結果未確認；請查核 EF，系統不會自動重送。',queued:'已排入自動填表，請稍候。',claimed:'正在登入並填寫 EF。',awaiting_manual_submit:'EF 已填好，請查看自動開啟的 EF 視窗；尚未儲存、未送出。',needs_attention:'自動填表需要協助，請通知管理人員。'} as Record<string,string>)[r.efTask.state]??'本次填表已結束；未代為送出。'}</Alert>}
  {/* ② 還缺什麼 */}
+ <Typography variant="body2" sx={{mb:1}}>指定付款日可由財務修改；系統預設為原信收件日加10個日曆天，沒有原信收件日期則留待補。</Typography>
  <PendingList items={pending} editingKeys={editingFieldKeys(rows,editableKeys,canEdit?editing:null)} doneText="交接必填資料已齊；審核及 EF 處理進度以上方狀態為準。"/>
  {/* ③ 已帶入、可修正（只影響本期） */}
  <EditableFieldGroup title="申請資料" testId="rent-application-fields" idPrefix="rent" rows={rows} editableKeys={editableKeys} canEdit={canEdit} editing={editing} disabled={busy}

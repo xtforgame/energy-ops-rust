@@ -9,6 +9,7 @@ pub mod handlers;
 pub mod recognition;
 pub mod rent_payment;
 pub mod rent_cases;
+pub mod mail_dates;
 pub mod rent_schedule;
 pub mod rent_rules;
 pub mod route;
@@ -83,6 +84,7 @@ impl AppPlugin for IngestPlugin {
         cfg.post(&path("/bills/{billId}/rematch"), web::post().to(h::rematch_bill));
         cfg.post(&path("/ingest-batches"), web::post().to(h::create_batch));
         cfg.get(&path("/ingest-batches"), web::get().to(h::list_batches));
+        cfg.post(&path("/ingest-batches/{batchId}/mail-source"), web::post().to(h::set_mail_source));
         cfg.get(&path("/ingest-batches/{batchId}"), web::get().to(h::get_batch));
         cfg.post(&path("/ingest-batches/{batchId}/attachments"), web::post().to(h::upload_batch_attachment));
         cfg.post(&path("/ingest-batches/{batchId}/recognize"), web::post().to(h::recognize));

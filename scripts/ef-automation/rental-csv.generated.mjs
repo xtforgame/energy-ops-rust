@@ -9,7 +9,7 @@ function rentCalculationDescription(r) {
   const unit = r.minimumUnit === "month" ? "\u6BCF\u6708" : r.minimumUnit === "year" ? "\u6BCF\u5E74" : r.minimumUnit === "cycle" ? "\u6BCF\u671F" : "\u671F\u9593\u5F85\u78BA\u8A8D";
   const floor = r.calculationType === "percentageFloor" ? `\uFF1B\u6700\u4F4E\u984D ${r.minimumRent ?? "\u5F85\u78BA\u8A8D"} \u5143\uFF0F${unit}\uFF08${r.minimumBasis === "gross" ? "\u542B\u7A05" : r.minimumBasis === "untaxed" ? "\u672A\u7A05" : "\u7A05\u57FA\u5F85\u78BA\u8A8D"}\uFF09` : "";
   const rounding = r.rounding === "perReceipt" ? "\u5404\u7B46\u79DF\u91D1\u56DB\u6368\u4E94\u5165\u5F8C\u52A0\u7E3D" : r.rounding === "total" ? "\u8A08\u7B97\u79DF\u91D1\u7E3D\u984D\u5F8C\u56DB\u6368\u4E94\u5165" : "\u9032\u4F4D\u65B9\u5F0F\u5F85\u78BA\u8A8D";
-  return `${formula}${floor}\uFF1B${basis}\uFF1B${rounding}\uFF1B${r.taxMode === "included" ? "\u5167\u542B" : "\u5916\u52A0"}\u7A05\u7387 ${r.taxPercent ?? "\u5F85\u78BA\u8A8D"}${r.taxPercent == null ? "" : "%"}\uFF1B\u5408\u7D04\u7E73\u8CBB\u671F\u9650 ${r.paymentDeadline || "\u5F85\u78BA\u8A8D"}\u3002`;
+  return `${formula}${floor}\uFF1B${basis}\uFF1B${rounding}\uFF1B${r.taxMode === "included" ? "\u5167\u542B" : "\u5916\u52A0"}\u7A05\u7387 ${r.taxPercent ?? "\u5F85\u78BA\u8A8D"}${r.taxPercent == null ? "" : "%"}\uFF1B\u5408\u7D04\u7E73\u8CBB\u671F\u9650 ${r.paymentDeadline || "\u5F85\u78BA\u8A8D"}\u3002${r.mailReceivedDate ? `\u7CFB\u7D71\u9810\u8A2D\u4ED8\u6B3E\u65E5\u4F9D\u539F\u4FE1\u6536\u4EF6\u65E5 ${r.mailReceivedDate} \u52A010\u500B\u65E5\u66C6\u5929\uFF1B\u5BE6\u969B\u5B89\u6392\u4EE5\u6307\u5B9A\u4ED8\u6B3E\u65E5\u6B04\u70BA\u6E96\u3002` : ""}`;
 }
 
 // web/src/admin/domain-logic/components/energyOps/rentalCsv.ts

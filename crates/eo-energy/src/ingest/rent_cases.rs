@@ -36,13 +36,14 @@ fn apply(item:&mut Value,data:&Value,can_review:bool){
   else if timing=="later" {json!("無，發票後補")}
   else if saved["invoiceTiming"].as_str().is_some_and(|s|Some(s)!=item["invoiceTiming"].as_str()) {Value::Null}
   else {item["voucherStatus"].clone()};
+ let mail_date=item["mailReceivedDate"].as_str().and_then(super::mail_dates::day).and_then(|d|d.checked_add_signed(chrono::Duration::days(10))).map(|d|json!(d.to_string())).unwrap_or(Value::Null);
  let mut fields=serde_json::Map::new();
  // 逐欄來源（2026-12-08 欄位分級）：draft＝本期草稿、stationDefault＝案場 EF 預設、system＝依規則／週期產生、
  // confirmedActor＝已確認的 EF 承辦帳號；畫面據此分辨「本次修改」與「案場預設」。不影響 sourceRevision。
  let mut sources=serde_json::Map::new();
  let filled=|v:&&Value|v.as_str().is_some_and(|s|!s.trim().is_empty());
  for &key in FIELDS {
-  let generated=if key=="voucherStatus" {Some(&voucher)}else{item.get(key)};
+  let generated=if key=="voucherStatus" {Some(&voucher)}else if key=="paymentDate" && !item["paymentDate"].is_string(){Some(&mail_date)}else{item.get(key)};
   let fallback=[("stationDefault",data["easyflowDefaults"].get(key)),("system",generated)].into_iter()
    .find_map(|(kind,v)|v.filter(filled).map(|v|(kind,v.clone())))
    .or_else(||eo_domain::easyflow::confirmed_actor_default("rent",key).map(|s|("confirmedActor",json!(s))));
@@ -91,7 +92,7 @@ pub async fn decorate_items(ctx:&Ctx,sid:i64,station:&Value,items:&mut [Value])-
  let review=can_review(ctx).await?;
  // canEdit：能不能存草稿（後端 save 的門檻是 energy:flow:act）；唯讀角色不顯示任何輸入入口。
  let edit=ctx.has("energy:flow:act").await?;
- for item in items {attach_vouchers(ctx,item,&station["data"]).await?;apply_for_today(item,&station["data"],review,ctx.today());item["application"]["canEdit"]=json!(edit);display_context(ctx,sid,item).await?;}
+ for item in items {super::mail_dates::attach(ctx,item).await?;attach_vouchers(ctx,item,&station["data"]).await?;apply_for_today(item,&station["data"],review,ctx.today());item["application"]["canEdit"]=json!(edit);display_context(ctx,sid,item).await?;}
  Ok(())
 }
 /// 存草稿只累積承辦明確送出的欄（含 null／空白＝清空，之後回到案場預設或系統值），
@@ -124,7 +125,7 @@ pub async fn save(core:web::Data<CoreRef>,user:CurrentUser,meta:RequestMeta,path
  let items=super::rent_payment::station_items(&core,org,sid,&station,Some((from,to))).await?;
  let mut item=items.into_iter().find(|i|same_cycle(i,&body)).ok_or_else(||err(404,"rent_cycle_not_found"))?;
  if !item["periodStart"].is_string()||!item["periodEnd"].is_string(){return Err(err(422,"rent_cycle_required"))}
- attach_vouchers(&ctx,&mut item,&station["data"]).await?;let mut raw=item.clone();apply_for_today(&mut item,&station["data"],review,ctx.today());
+ super::mail_dates::attach(&ctx,&mut item).await?;attach_vouchers(&ctx,&mut item,&station["data"]).await?;let mut raw=item.clone();apply_for_today(&mut item,&station["data"],review,ctx.today());
  if body["sourceRevision"]!=item["application"]["sourceRevision"]{return Err(err(409,"application_source_changed"))}
  if body["draftRevision"]!=item["application"]["draftRevision"]{return Err(err(409,"application_draft_changed"))}
  if action=="confirm"&&!confirmable(&raw){return Err(err_d(422,"rent_sources_incomplete",json!({"issues":raw["issues"],"sourceBlockers":raw["sourceBlockers"]})))}
@@ -224,4 +225,18 @@ pub async fn save(core:web::Data<CoreRef>,user:CurrentUser,meta:RequestMeta,path
  }
  #[test]fn same_period_different_rules_stay_separate(){assert!(!same_cycle(&json!({"ruleId":1,"periodStart":"x","periodEnd":"y"}),&json!({"ruleId":2,"periodStart":"x","periodEnd":"y"})));}
  #[test]fn confirmation_requires_amount_and_sources_but_not_ef_fields(){assert!(confirmable(&json!({"grossRent":"0","issues":[],"sourceBlockers":[]})));assert!(!confirmable(&json!({"grossRent":null})));assert!(!confirmable(&json!({"grossRent":"100","inputMethod":"autoBills","status":"pending"})));assert!(!confirmable(&json!({"grossRent":"1","sourceBlockers":["missing"]})));}
+}
+
+#[cfg(test)] mod received_date_tests {
+ use super::*;
+ #[test] fn mail_date_plus_ten_calendar_days_and_saved_override(){
+  let mut r=json!({"ruleId":1,"periodStart":"2026-10-01","periodEnd":"2026-10-31","mailReceivedDate":"2026-12-25","paymentDeadline":"收到台電對帳單之日起10日內付款"});
+  apply_for_today(&mut r,&json!({}),true,chrono::NaiveDate::from_ymd_opt(2027,2,1).unwrap());
+  assert_eq!(r["application"]["fields"]["paymentDate"],"2027-01-04");
+  assert_eq!(r["paymentDeadline"],"收到台電對帳單之日起10日內付款");
+  let mut r=json!({"ruleId":1,"periodStart":"2026-10-01","periodEnd":"2026-10-31","mailReceivedDate":"2026-12-25"});
+  apply(&mut r,&json!({"rentApplications":[{"ruleId":1,"periodStart":"2026-10-01","periodEnd":"2026-10-31","fields":{"paymentDate":"2027-01-06"}}]}),true);
+  assert_eq!(r["application"]["fields"]["paymentDate"],"2027-01-06");
+ }
+ #[test] fn missing_or_invalid_mail_date_never_uses_today(){for date in [Value::Null,json!("2026-02-30"),json!("today")] {let mut r=json!({"mailReceivedDate":date});apply_for_today(&mut r,&json!({}),true,chrono::NaiveDate::from_ymd_opt(2026,12,11).unwrap());assert!(r["application"]["fields"]["paymentDate"].is_null());}}
 }
