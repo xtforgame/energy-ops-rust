@@ -19,7 +19,7 @@ for e in latest['items']:
 (dest/'data-import/rent-corrections.json').write_text(json.dumps({'schema':'energy-rent-portable-v1','items':list(merged.values())},ensure_ascii=False,indent=2),encoding='utf-8-sig')
 for name in ['import-rent-package.mjs','import-source-evidence.mjs','muguang-original-repair.sql','Repair-Company-Masters.ps1']:shutil.copyfile(repo/'scripts/data-import'/name,dest/('Repair-Company-Masters.ps1' if name.endswith('.ps1') else 'data-import/'+name))
 source=repo/'output/source-audit-1211';names=json.loads((source/'manifest.json').read_text(encoding='utf-8-sig'));snapshot=json.loads((repo/'output/rent-source-snapshot.json').read_text(encoding='utf-8-sig'))
-jobs=[(100,'1QtU5Cnkq1AfV5c02o0XdyIBQ4Vl8f4kU',None),(101,'1dcM6HeCyoz4V8t8xUR-woVf2mPOpxRvs','excerpt'),(131,'1i29Y8c1TvyrEuSE7KR749IlM9nB_JUsN','excerpt'),(137,'1AtVLuKc9D-nmSOOzJe1e5mfv4lF0B1Qe','complete'),(159,'1R3ueIKcdqlbHrEPj5rxfvzwFUR60p8te',None),(160,'1R3ueIKcdqlbHrEPj5rxfvzwFUR60p8te',None)]
+jobs=[(100,'1QtU5Cnkq1AfV5c02o0XdyIBQ4Vl8f4kU',None),(101,'1dcM6HeCyoz4V8t8xUR-woVf2mPOpxRvs','excerpt'),(131,'1i29Y8c1TvyrEuSE7KR749IlM9nB_JUsN','excerpt'),(137,'1AtVLuKc9D-nmSOOzJe1e5mfv4lF0B1Qe','complete'),(159,'1R3ueIKcdqlbHrEPj5rxfvzwFUR50p8te',None),(160,'1R3ueIKcdqlbHrEPj5rxfvzwFUR50p8te',None)]
 folder=dest/'data-import/originals';folder.mkdir();items=[]
 for sid,id,status in jobs:
  station=next(x['station'] for x in snapshot if x['station']['id']==sid);src=source/(id+'.pdf');shutil.copyfile(src,folder/src.name)
