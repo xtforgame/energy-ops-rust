@@ -18,6 +18,6 @@ $action=New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\WindowsPowerS
 $trigger=New-ScheduledTaskTrigger -AtLogOn -User $user
 $principal=New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Limited
 $settings=New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1)
-Register-ScheduledTask -TaskName 'EnergyOps-EF-AutoFill' -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Description 'Poll confirmed platform applications; fill visible EF form and attachments; never save or submit.' -Force|Out-Null
+Register-ScheduledTask -TaskName 'EnergyOps-EF-AutoFill' -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Description 'Poll confirmed platform applications; fill visible EF form and attachments; submit approved tasks only when autoSubmit is enabled.' -Force|Out-Null
 if(!$NoStart){Start-ScheduledTask -TaskName 'EnergyOps-EF-AutoFill'}
-Write-Host 'EF background worker installed for this Windows login. Confirm applications in the platform; no CSV or extra tool launch. EF opens on this computer, never saved or submitted.'
+if($config.autoSubmit -eq $true){Write-Host 'EF automatic submission enabled for approved, complete applications. Supervisor review follows in EF.'}else{Write-Host 'EF automatic submission disabled.'}
