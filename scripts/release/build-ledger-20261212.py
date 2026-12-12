@@ -43,6 +43,17 @@ v.update(release='20261212-R1-ledger',image='local/energy-ops:20261212-ledger-r1
 v['supersedes']+=['20261211-R6']
 v['includes']+=['owner installments and partial payment guards','voucher defaults and EF handoff','103 portable rent corrections']
 write(dest/'version.json',v)
+originals=dest/'data-import/originals'
+manifest=read(originals/'manifest.json')
+north=[e for e in manifest['items'] if e['meter'] in ('19-44-1548-06-2','19-44-1548-07-3')]
+if len(north)!=2 or any(e['sha256']!='8e57e6da94a4f6e67e6e9a61947e9543f865bbd8ec7856b033d85e0903c0a45c' for e in north):raise ValueError('North evidence changed')
+for e in north:e['leaseStatus']='excerpt'
+madou=Path.home()/'Downloads'/'京承_金聯麻豆租金(115.10.01-115.10.31).pdf'
+if sha(madou)!='54c2fb9980d587afe81cd2f4ca17506acbf94bcee851a5a54fd74ec8d028df16':raise ValueError('Madou evidence changed')
+shutil.copyfile(madou,originals/'madou-202610.pdf')
+manifest['items'].append(dict(meter='20-72-7017-93-7',file='madou-202610.pdf',originalFilename=madou.name,sha256=sha(madou),leaseStatus='excerpt'))
+write(originals/'manifest.json',manifest)
+shutil.copyfile(repo/'scripts/data-import/import-source-evidence.mjs',dest/'data-import/import-source-evidence.mjs')
 for p in dest.rglob('*.ps1'):p.write_text(p.read_text(encoding='utf-8-sig'),encoding='utf-8-sig')
 entries=[dict(path=p.relative_to(dest).as_posix(),sha256=sha(p)) for p in sorted(dest.rglob('*')) if p.is_file() and p.name!='checksums.json']
 write(dest/'checksums.json',entries)
