@@ -10,7 +10,7 @@ const meter=v=>String(v??'').replace(/\D/g,'');
 const digest=v=>createHash('sha256').update(canonical(v)).digest('hex');
 function matchStations(entry,stations){
  const key=meter(entry.customerNumber);
- if(key)return key.length===11?stations.filter(s=>meter(s.customerNumber)===key):[];
+ if(key)return key.length===11?stations.filter(s=>meter(s.customerNumber)===key||(s.meters??[]).some(m=>meter(m.customerNumber)===key)):[];
  return entry.projectCode?stations.filter(s=>s.projectCode===entry.projectCode):[];
 }
 export function planEntry(entry,stations,rules){
@@ -48,6 +48,8 @@ export async function main(argv=process.argv.slice(2)){
  const cookie=login.headers.get('set-cookie')?.split(';')[0];if(!cookie)throw Error('Missing session');
  async function request(path,body){const r=await fetch(base+'/api/v1/orgs/'+org+'/energy/'+path,{method:body?'POST':'GET',headers:{cookie,'content-type':'application/json'},body:body?JSON.stringify(body):undefined,signal:AbortSignal.timeout(30000)});if(!r.ok)throw Error('API '+r.status+' '+path);return r.json();}
  const stations=(await request('station-list')).items;
+ // Child meter records are authoritative even when the legacy station field is empty.
+ for(const station of stations)station.meters=(await request(`stations/${station.id}/meters`)).items;
  const apply=arg('--apply-plan');
  if(!apply){
   if(!arg('--package'))throw Error('Missing --package');

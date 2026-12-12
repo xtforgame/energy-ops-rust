@@ -236,42 +236,45 @@ pub async fn find_station_and_meter(
     business_date: NaiveDate,
 ) -> ApiResult<Option<(StationLite, Option<i64>)>> {
     if let Some(key) = normalize_customer_number(Some(customer_number)) {
-        let via_meter: Option<(i64, i64, String, Option<String>)> = sqlx::query_as(
+        let via_meter: Vec<(i64, i64, String, Option<String>)> = sqlx::query_as(
             "SELECT m.id, s.id, s.name, s.customer_number FROM tbl_energy_station_meter m
                JOIN tbl_energy_station s ON s.id = m.station_id AND s.deleted_at IS NULL
               WHERE m.organization_id = $1 AND m.customer_number_key = $2 AND m.deleted_at IS NULL
                 AND (m.valid_to IS NULL OR m.valid_to >= $3) AND (m.valid_from IS NULL OR m.valid_from <= $3)
-              ORDER BY m.id LIMIT 1",
+              ORDER BY m.id LIMIT 2",
         )
         .bind(org_id)
         .bind(&key)
         .bind(business_date)
-        .fetch_optional(&mut **tx)
+        .fetch_all(&mut **tx)
         .await?;
-        if let Some((meter_id, station_id, name, customer_number)) = via_meter {
+        if via_meter.len()>1 { return Ok(None); }
+        if let Some((meter_id, station_id, name, customer_number)) = via_meter.into_iter().next() {
             return Ok(Some((StationLite { id: station_id, name, customer_number }, Some(meter_id))));
         }
-        let hit: Option<StationLite> = sqlx::query_as(
+        let hit: Vec<StationLite> = sqlx::query_as(
             "SELECT id, name, customer_number FROM tbl_energy_station
-              WHERE organization_id = $1 AND customer_number_key = $2 AND deleted_at IS NULL ORDER BY id LIMIT 1",
+              WHERE organization_id = $1 AND customer_number_key = $2 AND deleted_at IS NULL ORDER BY id LIMIT 2",
         )
         .bind(org_id)
         .bind(&key)
-        .fetch_optional(&mut **tx)
+        .fetch_all(&mut **tx)
         .await?;
-        if let Some(station) = hit {
+        if hit.len()>1 {return Ok(None);}
+        if let Some(station) = hit.into_iter().next() {
             return Ok(Some((station, None)));
         }
     }
-    let hit: Option<StationLite> = sqlx::query_as(
+    let hit: Vec<StationLite> = sqlx::query_as(
         "SELECT id, name, customer_number FROM tbl_energy_station
-          WHERE organization_id = $1 AND customer_number = $2 AND deleted_at IS NULL ORDER BY id LIMIT 1",
+          WHERE organization_id = $1 AND customer_number = $2 AND deleted_at IS NULL ORDER BY id LIMIT 2",
     )
     .bind(org_id)
     .bind(customer_number)
-    .fetch_optional(&mut **tx)
+    .fetch_all(&mut **tx)
     .await?;
-    Ok(hit.map(|s| (s, None)))
+    if hit.len()>1 {return Ok(None);}
+    Ok(hit.into_iter().next().map(|s| (s, None)))
 }
 
 /// 指認對話框的候選清單（S4）：電號或名稱篩，順便算這段業務日期有沒有生效合約——
@@ -281,11 +284,15 @@ pub async fn match_candidates(tx: &mut Tx<'_>, org_id: i64, business_date: Naive
     let term = q.map(str::trim).filter(|s| !s.is_empty()).map(|s| format!("%{}%", s.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_")));
     let rows: Vec<StationLite> = sqlx::query_as(
         "SELECT id, name, customer_number FROM tbl_energy_station
-          WHERE organization_id = $1 AND deleted_at IS NULL AND ($2::text IS NULL OR customer_number ILIKE $2 OR name ILIKE $2)
+          WHERE organization_id = $1 AND deleted_at IS NULL AND ($2::text IS NULL OR customer_number ILIKE $2 OR name ILIKE $2 OR project_code ILIKE $2
+            OR EXISTS (SELECT 1 FROM tbl_energy_station_meter m WHERE m.station_id=tbl_energy_station.id AND m.organization_id=$1 AND m.deleted_at IS NULL AND (m.valid_from IS NULL OR m.valid_from<=$3) AND (m.valid_to IS NULL OR m.valid_to>=$3) AND (m.customer_number ILIKE $2 OR m.customer_number_key=$4))
+            OR EXISTS (SELECT 1 FROM tbl_energy_station_rent_rule r WHERE r.station_id=tbl_energy_station.id AND r.organization_id=$1 AND regexp_replace(r.rule->>'sourceMeter','[^0-9]','','g')=$4))
           ORDER BY name ASC, id ASC LIMIT 50",
     )
     .bind(org_id)
     .bind(&term)
+    .bind(business_date)
+    .bind(normalize_customer_number(q))
     .fetch_all(&mut **tx)
     .await?;
     let mut out = Vec::with_capacity(rows.len());

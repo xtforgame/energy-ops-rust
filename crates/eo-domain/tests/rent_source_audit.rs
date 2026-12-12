@@ -33,7 +33,8 @@ fn historical_period_calculates_from_real_sources_without_inventing_contract_dat
  let r=eo_domain::rent_rules::preview(&rule,"2026-07-16",&bills);
  assert_eq!(r["periodTrialGross"],"77688","{r}");
  assert!(r["grossRent"].is_null());
- assert!(r["sourceBlockers"].to_string().contains("適用起日"));
+ assert!(r["warnings"].to_string().contains("適用起日"));
+ assert!(r["sourceBlockers"].to_string().contains("轉供來源範圍"));
  assert_eq!(r["paymentAllowed"],false);
  assert!(rule["cycleAnchor"].is_null());
 }

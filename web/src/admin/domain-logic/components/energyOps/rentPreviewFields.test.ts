@@ -20,12 +20,21 @@ it('separates reference rent, payable and deadline from scheduled payment',()=>{
  const f=Object.fromEntries(rentPreviewFields(r));expect(f['參考年租金']).toBe('288262');expect(f['應付租金總額']).toBe('286900');expect(f['合約繳費期限']).toBe('2026-12-01');expect(f['安排付款日']).toBe('待作業確認');expect(rentCalculationDescription(r)).toContain('未達 5%');
 });
 
-it('keeps unrounded rent visible while rounding and tax remain unknown',()=>{
+it('keeps raw values and distinguishes the default currency precision from an unconfirmed contract policy',()=>{
  const r:any={stationName:'測試案場',baseRentRaw:'123.4567',taxRaw:'6.172835',grossRentRaw:'129.629535',baseRent:null,tax:null,grossRent:null,rounding:null,basis:null,percent:'8',taxPercent:null};
  const f=Object.fromEntries(rentPreviewFields(r));
  expect(f['租金基額（未進位）']).toBe('123.4567');expect(f['應付租金總額']).toBeNull();
  expect(f['稅額（未進位）']).toBe('6.172835');expect(f['含稅試算合計（未進位）']).toBe('129.629535');
- expect(f['收入基底']).toBe('收入基底待確認');expect(rentCalculationDescription(r)).toContain('進位方式待確認');
+ expect(f['收入基底']).toBe('收入基底待確認');
+ expect(rentCalculationDescription(r)).toContain('未設定契約進位');
+ expect(rentCalculationDescription(r)).toContain('系統小數2位四捨五入');
+});
+
+it('retains a calculated payable amount when contract rounding is not separately specified',()=>{
+ const r:any={stationName:'已可計算案場',baseRentRaw:'8000.5848',grossRentRaw:'8000.5848',baseRent:'8000.58',grossRent:'8000.58',rounding:null,basis:'gross',percent:'8',taxMode:'included',amountReadyForReview:true};
+ const f=Object.fromEntries(rentPreviewFields(r));expect(f['應付租金總額']).toBe('8000.58');
+ expect(f['租金基額（未進位）']).toBe('8000.5848');
+ expect(rentCalculationDescription(r)).not.toContain('進位方式待確認');
 });
 
 it('shows a shared group once as reference and preserves unknown installment limits',()=>{

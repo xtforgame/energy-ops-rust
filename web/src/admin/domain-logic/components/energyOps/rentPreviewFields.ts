@@ -28,15 +28,16 @@ export function rentReferenceFields(r:RentReferenceData):[string,string][] {
  if(r.annualRentReference!=null&&r.periodAllocationUnknown){fields.push(['已知年租金',r.annualRentReference],['分期說明','分期算法待確認；不推定平均分期，可輸入 12 個月核對年額']);}
  return fields;
 }
-export type RentPreviewData=RentReferenceData & {historicalPayment?:{paymentDate:string;applicationNumber:string};mailReceivedDate?:string|null;application?:{fields:Record<string,string|null>};minimumRent?:string|number|null;minimumUnit?:string|null;minimumBasis?:string|null;taxMode?:string|null;baseRentRaw?:string|null;taxRaw?:string|null;grossRentRaw?:string|null;formulaSummary?:string;stationName:string;customerNumber:string;payee:string;periodStart:string;periodEnd:string;basis:string;percent:string;taxPercent:string;rounding:string;income:string;baseRent:string|null;tax:string|null;grossRent:string|null;calculationType?:string;referenceRent?:string;referenceRatioPercent?:string;annualRent?:string;paymentDeadline?:string;tolerancePercent?:string};
+export type RentPreviewData=RentReferenceData & {amountTaxBasis?:string;historicalPayment?:{paymentDate:string;applicationNumber:string};mailReceivedDate?:string|null;application?:{fields:Record<string,string|null>};minimumRent?:string|number|null;minimumUnit?:string|null;minimumBasis?:string|null;taxMode?:string|null;baseRentRaw?:string|null;taxRaw?:string|null;grossRentRaw?:string|null;formulaSummary?:string;stationName:string;customerNumber:string;payee:string;periodStart:string;periodEnd:string;basis:string;percent:string;taxPercent:string;rounding:string;income:string;baseRent:string|null;tax:string|null;grossRent:string|null;calculationType?:string;referenceRent?:string;referenceRatioPercent?:string;annualRent?:string;paymentDeadline?:string;tolerancePercent?:string};
 export function rentCalculationDescription(r:RentPreviewData):string {
  if(r.calculationType==='notApplicable'&&r.rentRequired===false)return '業主自建案，不需付租金；不影響電費流程';
  const basis=r.calculationType==='fixed'?'不適用（固定租金）':r.calculationType==='areaRate'?'不適用（面積計價）':r.basis==='gross'?'含稅售電收入':r.basis==='untaxed'?'未稅售電收入':'收入基底待確認';
  const formula=r.formulaSummary||(r.calculationType==='annualReference'?`售電收入 × ${r.percent??'待確認'}%＝參考年租金 ${r.referenceRent??'待確認'} 元；差距未達 ${r.tolerancePercent??'待確認'}% 維持契約年租金 ${r.annualRent??'待確認'} 元；達門檻時另核對級距，本預覽不推定。`:`比例 ${r.percent??'待確認'}${r.percent==null?'':'%'}`);
  const unit=r.minimumUnit==='month'?'每月':r.minimumUnit==='year'?'每年':r.minimumUnit==='cycle'?'每期':'期間待確認';
  const floor=r.calculationType==='percentageFloor'?`；最低額 ${r.minimumRent??'待確認'} 元／${unit}（${r.minimumBasis==='gross'?'含稅':r.minimumBasis==='untaxed'?'未稅':'稅基待確認'}）`:'';
- const rounding=r.rounding==='perReceipt'?'各筆租金四捨五入後加總':r.rounding==='total'?'計算租金總額後四捨五入':'進位方式待確認';
- return `${formula}${floor}；${basis}；${rounding}；${r.taxMode==='included'?'內含':'外加'}稅率 ${r.taxPercent??'待確認'}${r.taxPercent==null?'':'%'}；合約繳費期限 ${r.paymentDeadline||'待確認'}。${r.historicalPayment?`本期付款日取自原付款紀錄 ${r.historicalPayment.paymentDate}；付款單號 ${r.historicalPayment.applicationNumber}，歷史核對不重送。`:r.mailReceivedDate?`系統預設付款日依原信收件日 ${r.mailReceivedDate} 加10個日曆天；實際安排以指定付款日欄為準。`:''}`;
+ const tax=r.amountTaxBasis?.startsWith('原表稅務欄N/A')?'按原表申請金額；稅額拆分未提供':r.taxMode==='included'&&r.taxPercent==null?'申請總額含稅；稅額拆分未提供':`${r.taxMode==='included'?'內含':'外加'}稅率 ${r.taxPercent??'待確認'}${r.taxPercent==null?'':'%'}`;
+ const rounding=r.rounding==='perReceipt'?'各筆租金四捨五入後加總':r.rounding==='total'?'計算租金總額後四捨五入':'未設定契約進位；申請額採系統小數2位四捨五入，原始值保留供核對';
+ return `${formula}${floor}；${basis}；${rounding}；${tax}；合約繳費期限 ${r.paymentDeadline||'待確認'}。${r.historicalPayment?`本期付款日取自原付款紀錄 ${r.historicalPayment.paymentDate}；付款單號 ${r.historicalPayment.applicationNumber}，歷史核對不重送。`:r.mailReceivedDate?`系統預設付款日依原信收件日 ${r.mailReceivedDate} 加10個日曆天；實際安排以指定付款日欄為準。`:''}`;
 
 }
 export function rentPreviewFields(r:RentPreviewData):[string,string|null|undefined][] {

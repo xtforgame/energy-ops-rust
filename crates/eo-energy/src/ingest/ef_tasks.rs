@@ -49,7 +49,14 @@ pub fn merge_rental_items(mut items:Vec<Value>)->Result<Value,String>{
  group["ruleSource"]=json!(items.iter().map(|i|format!("{}：{}",i["payee"].as_str().unwrap_or(""),i["ruleSource"].as_str().unwrap_or("來源待補"))).collect::<Vec<_>>().join("；"));
  for key in ["issues","requirements","sourceBlockers"]{group[key]=json!(items.iter().flat_map(|i|i[key].as_array().cloned().unwrap_or_default()).collect::<Vec<_>>());}
  group["application"]=json!({"state":"dataConfirmed","stale":false,"fields":fields,"sourceRevision":digest,"draftRevision":0,"voucherAttachmentIds":vouchers});
- if cross {
+ if cross && group["paymentGroup"]["calculation"]=="fixedGroupOnce" {
+  let amount=items[0]["grossRent"].clone();
+  if items.iter().any(|i|i["amountScope"]!="sharedGroup"||i["grossRent"]!=amount||i["calculationType"]!="fixed"){return Err("合併固定租金來源金額或範圍不一致".into())}
+  group["grossRent"]=amount;group["combinedPaymentLine"]=json!(true);group["amountScope"]=json!("sharedGroup");
+  group["formulaSummary"]=json!("依原表整組固定租金，只支付一次，不加總重複年額");
+  group["stationIds"]=json!(items.iter().filter_map(|i|i["stationId"].as_i64()).collect::<BTreeSet<_>>());
+  group["customerNumber"]=json!(items.iter().filter_map(|i|i["customerNumber"].as_str()).collect::<Vec<_>>().join("、"));
+ } else if cross {
   if group["paymentGroup"]["calculation"]!="aggregateThenRound"||group["rounding"]!="total"||group["taxMode"]!="added"{return Err("合併付款的計算與取整方式尚未支援".into())}
   let raw=items.iter().try_fold(Decimal::ZERO,|n,i|Decimal::from_str(i["baseRentRaw"].as_str().ok_or("合併付款缺未進位租金")?).map(|v|n+v).map_err(|_|"合併付款租金格式不正確"))?;
   let rate=Decimal::from_str(items[0]["taxPercent"].as_str().ok_or("合併付款缺稅率")?).map_err(|_|"合併付款稅率不正確")?;
@@ -88,6 +95,13 @@ pub fn merge_rental_items(mut items:Vec<Value>)->Result<Value,String>{
   let mut ar=a.clone();let mut br=b.clone();ar["baseRentRaw"]=json!("100.49");br["baseRentRaw"]=json!("100.49");assert_eq!(merge_rental_items(vec![ar,br]).unwrap()["grossRent"],"211");
   b["paymentGroup"]["key"]=json!("unrelated");assert!(merge_rental_items(vec![a.clone(),b.clone()]).is_err());
   b["paymentGroup"]=group;b["customerNumber"]=a["customerNumber"].clone();assert!(merge_rental_items(vec![a,b]).is_err());
+ }
+ #[test]fn shared_fixed_amount_is_paid_once_and_requires_both_members(){
+  let mut a=item(1,"公所","200000");let mut b=item(2,"公所","200000");
+  let g=json!({"key":"source-fixed","meters":["12521406964","12521400968"],"calculation":"fixedGroupOnce","source":"資產表合併年額"});
+  for (i,sid,m) in [(&mut a,126,"12521406964"),(&mut b,127,"12521400968")] {i["paymentGroup"]=g.clone();i["amountScope"]=json!("sharedGroup");i["calculationType"]=json!("fixed");i["stationId"]=json!(sid);i["customerNumber"]=json!(m);}
+  let group=merge_rental_items(vec![a.clone(),b.clone()]).unwrap();assert_eq!(group["grossRent"],"200000");assert_eq!(group["combinedPaymentLine"],true);
+  assert!(merge_rental_items(vec![a.clone()]).is_err());b["grossRent"]=json!("199999");assert!(merge_rental_items(vec![a,b]).is_err());
  }
  #[test]fn incomplete_handoff_does_not_queue_even_after_amount_confirmation(){
   let mut a=item(1,"甲","12982");a["application"]["missingFields"]=json!(["paymentDate"]);

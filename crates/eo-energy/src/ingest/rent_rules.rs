@@ -79,7 +79,7 @@ pub async fn append(core:&CoreRef,org:i64,sid:i64,station:&Value,items:&mut Vec<
  // Shared meters retain project-specific candidates; never pick an arbitrary rate.
  let related:Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_object('id',r.id,'version',r.version,'rule',r.rule,'relatedProject',s.project_code,'relatedStationId',s.id) FROM tbl_energy_station_rent_rule r JOIN tbl_energy_station s ON s.id=r.station_id AND s.organization_id=r.organization_id AND s.deleted_at IS NULL JOIN tbl_energy_station current ON current.id=$2 AND current.organization_id=r.organization_id WHERE r.organization_id=$1 AND r.station_id<>$2 AND NULLIF(regexp_replace(r.rule->>'sourceMeter','[^0-9]','','g'),'')=current.customer_number_key ORDER BY r.id")
  .bind(org).bind(sid).fetch_all(&core.pool).await?;
- let mut groups=std::collections::BTreeSet::new();
+ let mut groups:std::collections::BTreeSet<String>=rules.iter().filter_map(|row|row["rule"]["settlesSharedGroup"].as_str().map(str::to_owned)).collect();
  for row in related {let group=row["rule"]["sharedGroupKey"].as_str().map(str::to_owned);if group.is_none_or(|g|groups.insert(g)){rules.push(row);}}
 
  let bills:Vec<BillRow>=sqlx::query_as(&format!("SELECT {BILL_COLS} FROM tbl_energy_bill b WHERE organization_id=$1 AND station_id=$2 AND deleted_at IS NULL AND NOT (COALESCE(b.data,'{{}}'::jsonb) ? 'supersededByRecognitionBillId') AND (NOT EXISTS(SELECT 1 FROM tbl_energy_ingest_item i WHERE i.organization_id=b.organization_id AND i.bill_id=b.id) OR EXISTS(SELECT 1 FROM tbl_energy_ingest_item i WHERE i.organization_id=b.organization_id AND i.bill_id=b.id AND i.deleted_at IS NULL AND i.status<>'discarded')) ORDER BY billing_period_start,id")).bind(org).bind(sid).fetch_all(&core.pool).await?;
@@ -150,7 +150,7 @@ fn finance_summary(item:&mut Value,rule:&Value){
   if item["historicalRuleConfirmed"]!=true&&rule["validFrom"].is_null(){missing.push("請確認這份租金規則從哪一期開始適用。".into());}
   let documented_no_transfer=rule["sourceValues"]["AF"].as_str().is_some_and(|s|["尚未轉供","未轉供"].contains(&s.trim()));
   if item["historicalRuleConfirmed"]!=true&&rule["transfer"].is_null()&&!documented_no_transfer&&!["fixed","areaRate"].contains(&rule["calculationType"].as_str().unwrap_or("")){missing.push("請確認本期是否還有轉供電費收入需一起計算。".into());}
-  if rule["rounding"].is_null(){missing.push("請確認租金小數如何取整；已算出的未進位金額會保留。".into());}
+  if rule["rounding"].is_null()&&rule["calculationType"]!="annualReference"{missing.push("請確認租金小數如何取整；已算出的未進位金額會保留。".into());}
   if rule["taxPercent"].is_null(){missing.push("請確認租金稅額如何處理；未自行加稅或當作免稅。".into());}
   for v in item["sourceBlockers"].as_array().into_iter().flatten(){if let Some(s)=v.as_str(){if !s.contains("週期錨點")&&!(s.contains("incomeAmount")||s.contains("尚無可計算的售電收入"))&&!missing.iter().any(|x|x==s){missing.push(s.into());}}}
  }
@@ -158,7 +158,7 @@ fn finance_summary(item:&mut Value,rule:&Value){
  item["financeSummary"]=json!({"amounts":amounts,"missing":missing,"complete":!item["grossRent"].is_null()});
 }
 
-fn decorate(item:&mut Value,row:&Value,sid:i64,station:&Value){
+pub(super) fn decorate(item:&mut Value,row:&Value,sid:i64,station:&Value){
  let rule=&row["rule"];
  for key in ["paymentGroup","payee","basis","percent","taxPercent","taxMode","rounding","ruleSource","invoiceTiming","paymentDeadline","paymentDate","calculationType","notes","rentRequired","payeeKind","paymentEvidencePatterns","paymentEvidenceSource","requiredEvidenceKinds"] {
   if item[key].is_null(){item[key]=rule[key].clone();}
@@ -181,12 +181,21 @@ fn decorate(item:&mut Value,row:&Value,sid:i64,station:&Value){
   for key in ["voucherStatus","invoiceTiming"] {if rule["verifiedWorksheet"][key].as_str().is_some_and(|s|!s.trim().is_empty()){item[key]=rule["verifiedWorksheet"][key].clone();}}
  }
  if let Some(record)=rule["historicalPaymentRecords"].as_array().and_then(|rs|rs.iter().find(|r|r["periodStart"]==item["periodStart"]&&r["periodEnd"]==item["periodEnd"]&&r["recorded"]==true)) {
+  if record["partial"]==true {
+   item["sourceBlockers"]=json!(["本月部分地主已有付款單號，合計含試算尾差，請核對未付明細，勿整筆重送"]);
+   item["paymentAllowed"]=json!(false);item["amountReadyForReview"]=json!(false);
+  }
   item["historicalPayment"]=record.clone();item["paymentDate"]=record["paymentDate"].clone();
   if record["receivedDate"].is_string(){item["mailReceivedDate"]=record["receivedDate"].clone();item["mailDateEvidence"]=json!([record["receivedDateSource"]]);}
   // An actual ledger total is evidence for this historical example, not a future tax rule.
   if item["grossRent"].is_null()&&item["baseRent"]==record["amount"]{item["grossRent"]=record["amount"].clone();item["historicalAmountFromRecord"]=json!(true);}
  }
  item["assessment"]=eo_domain::rent_rules::assess(rule,&json!({}));item["status"]=rule["status"].clone();item["ruleId"]=row["id"].clone();item["ruleVersion"]=row["version"].clone();item["stationId"]=json!(sid);item["stationName"]=station["name"].clone();item["evidenceStatus"]=rule["leaseEvidence"]["status"].clone();item["leaseEvidence"]=rule["leaseEvidence"].clone();
+ if let Some(group)=rule["settledThroughMeter"].as_str(){
+  item["grossRent"]=Value::Null;item["amountReadyForReview"]=json!(false);item["paymentAllowed"]=json!(false);
+  item["issues"]=json!([]);item["requirements"]=json!([]);item["missingInputs"]=json!([]);
+  item["sourceBlockers"]=json!([format!("由共用電號 {group} 按地主到期月份統一處理，不重複付款")]);
+ }
  if !row["relatedProject"].is_null(){
   item["relatedProjectCode"]=row["relatedProject"].clone();item["relatedStationId"]=row["relatedStationId"].clone();
   item["stationName"]=json!(format!("{}（專案 {}）",station["name"].as_str().unwrap_or(""),row["relatedProject"].as_str().unwrap_or("")));

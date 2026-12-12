@@ -1,8 +1,10 @@
 //! Recurring rental worksheets use final bill fields, never payable totals or lease-file presence.
 use chrono::{Datelike,Days,Months,NaiveDate};
 use serde_json::{json,Value};
+#[cfg(test)] mod request_amount_tests { include!("rent_request_amount_tests.rs"); }
 fn date(v:&Value)->Result<NaiveDate,String>{NaiveDate::parse_from_str(v.as_str().unwrap_or(""),"%Y-%m-%d").map_err(|_|"日期格式不正確".into())}
 pub fn validate(v:&Value)->Result<(),String>{
+ if v["calculationType"]=="annualReference" && v["rounding"].is_null(){return validate(&resolved_amount_rule(v));}
  if v["calculationType"]=="generationTariff" {let mut mapped=v.clone();mapped["calculationType"]=json!("percentage");mapped["basis"]=json!("untaxed");return validate(&mapped);}
 
  if !["pending","confirmed"].contains(&v["status"].as_str().unwrap_or("")){return Err("規則狀態不正確".into())}
@@ -12,6 +14,7 @@ pub fn validate(v:&Value)->Result<(),String>{
  if v["leaseEvidence"]["status"]!="missing"&&ids.is_empty(){return Err("節錄或完整租約須指定附件".into())}
  if !v["validFrom"].is_null(){date(&v["validFrom"])?;}
  if !v["validTo"].is_null(){let end=date(&v["validTo"])?;if !v["validFrom"].is_null()&&end<date(&v["validFrom"])?{return Err("規則生效期間不正確".into())}}
+ if !v["ownerInstallments"].is_null(){installment_lines(v,1)?;}
  if v["status"]=="pending"{return Ok(())}
  if v["sourceConflicts"].as_array().is_some_and(|a|!a.is_empty()){return Err("原始資料有衝突，請先確認適用規則".into())}
  date(&v["validFrom"])?;
@@ -75,7 +78,38 @@ fn strict_preview(v:&Value,day:&str,bills:&[Value])->Value{
 // Formula capability is independent of administrative approval and lease evidence.
 fn number(v:&Value)->Option<rust_decimal::Decimal>{use std::str::FromStr;let s=if let Some(s)=v.as_str(){s.to_owned()}else{v.to_string()};rust_decimal::Decimal::from_str(&s).ok().filter(|d|*d>=rust_decimal::Decimal::ZERO&&*d<=rust_decimal::Decimal::from(1_000_000_000_000i64))}
 fn amount(v:Option<rust_decimal::Decimal>)->Value{v.map(|d|json!(d.normalize().to_string())).unwrap_or(Value::Null)}
+#[cfg(test)] mod documented_gross_floor_tests {
+ use super::*;
+ #[test] fn explicit_tax_inclusive_minimum_compares_after_tax(){
+  let rule=json!({"calculationType":"percentageFloor","basis":"untaxed","percent":"12","minimumRent":"10000","minimumUnit":"cycle","minimumBasis":"gross","minimumComparison":"grossAfterTax","cycleMonths":1,"taxMode":"added","taxPercent":"5","rounding":"total"});
+  assert_eq!(assess(&rule,&json!({"incomeAmount":"50000","periodMonths":1}))["grossRent"],"10000");
+  assert_eq!(assess(&rule,&json!({"incomeAmount":"100000","periodMonths":1}))["grossRent"],"12600");
+  let mut unknown=rule.clone();unknown["taxPercent"]=Value::Null;
+  assert!(assess(&unknown,&json!({"incomeAmount":"50000","periodMonths":1}))["baseRentRaw"].is_null());
+ }
+}
+fn resolved_amount_rule(v:&Value)->Value {
+ let mut rule=v.clone();
+ // A missing rounding choice must not hide an unambiguous annual base.
+ if v["calculationType"]=="annualReference" && v["rounding"].is_null() {
+  rule["rounding"]=json!("total");
+  rule["roundingSource"]=json!("年度試算預設總額四捨五入至元；契約另有指定時依契約");
+ }
+ let payee=v["payee"].as_str().unwrap_or("").trim();
+ if v["taxMode"]=="added" && v["taxPercent"].is_null() && (payee.contains("股份有限公司")||payee.ends_with("有限公司")||payee.contains("(股)公司")||payee.contains("（股）公司")) {
+  rule["taxPercent"]=json!("5");rule["taxPercentSource"]=json!("已確認作業：公司租金明列外加時帶入5%；含分公司，不套用個人或其他機構");
+ }
+ rule
+}
+fn amount_ready(v:&Value,gross:Option<rust_decimal::Decimal>,missing:&[String])->bool {
+ gross.is_some() && missing.is_empty() && ["payee","ruleSource"].iter().all(|k|v[*k].as_str().is_some_and(|s|!s.trim().is_empty()))
+}
 pub fn assess(v:&Value,input:&Value)->Value{
+ if !v["ownerInstallments"].is_null(){
+  if let Err(e)=installment_lines(v,1){return pending(&e)}
+  return json!({"status":v["status"],"knownInputs":v,"grossRent":null,"annualRentReference":amount(number(&v["fixedAmount"])),"formulaSummary":"依各地主到期月份及分期金額加總，選擇月份查看當期金額","paymentAllowed":false,"amountReadyForReview":false,"issues":[],"lines":[]});
+ }
+ let resolved=resolved_amount_rule(v);let v=&resolved;
  if v["calculationType"]=="generationTariff" {
   let mut mapped=v.clone();mapped["calculationType"]=json!("percentage");mapped["basis"]=json!("untaxed");
   let kwh=number(&input["generationKwh"]);let tariff=number(&v["feedInTariff"]).or_else(||number(&input["feedInTariff"]));
@@ -90,6 +124,7 @@ pub fn assess(v:&Value,input:&Value)->Value{
  return json!({"status":v["status"],"state":"notApplicable","readiness":"notApplicable","formulaSummary":"業主自建案，不需付租金；不影響電費流程","rentRequired":false,"knownInputs":v,"missingInputs":[],"requirements":[],"issues":[],"warnings":[],"baseRentRaw":null,"baseRent":null,"taxRaw":null,"tax":null,"grossRentRaw":null,"grossRent":null,"paymentAllowed":false,"inputMode":"manualTrial","inputMethod":"manualTrial","lines":[]});
  }
  let mut missing:Vec<String>=Vec::new();let mut warnings:Vec<String>=Vec::new();
+ if let Some(note)=v["roundingSource"].as_str(){warnings.push(note.into());}
  let kind=v["calculationType"].as_str().unwrap_or("percentage");
  let mut get=|key:&str|{let n=number(&v[key]);if n.is_none(){missing.push(format!("缺少 {key}"));}n};
  let rate=if ["percentage","percentageFloor","annualReference"].contains(&kind){get("percent").filter(|n|*n<=Decimal::from(100))}else{None};
@@ -110,6 +145,14 @@ pub fn assess(v:&Value,input:&Value)->Value{
  "percentage"=>proportional,
  "fixed"=>{if factor(&v["fixedUnit"]).is_none(){missing.push("缺少固定租金單位或試算月數 fixedUnit / periodMonths".into())}fixed.zip(factor(&v["fixedUnit"])).map(|(a,b)|a*b)},
  "areaRate"=>{if v.get("rateAreaUnit").unwrap_or(&v["rateUnit"]).as_str().is_none(){missing.push("缺少單價面積單位 rateAreaUnit".into());None}else if v.get("rateAreaUnit").unwrap_or(&v["rateUnit"]).as_str().is_some_and(|u|Some(u)!=v["areaUnit"].as_str()){missing.push("面積與單價單位不同，缺少換算依據".into());None}else if v["areaUnit"].as_str().unwrap_or("").is_empty(){missing.push("缺少面積單位 areaUnit".into());None}else{if factor(&v["ratePeriod"]).is_none(){missing.push("缺少單價期間或試算月數 ratePeriod / periodMonths".into())}area.zip(unit_rate).zip(factor(&v["ratePeriod"])).map(|((a,r),f)|a*r*f)}},
+ "percentageFloor" if v["minimumComparison"]=="grossAfterTax" => {
+  // Only explicit source-backed inclusive floors use this comparison. Never
+  // interpret an unrelated income basis as the rental minimum tax treatment.
+  let tax_rate=number(&v["taxPercent"]).filter(|t|*t<=Decimal::from(100));
+  if v["taxMode"]!="added" || v["minimumBasis"]!="gross" || tax_rate.is_none(){missing.push("含稅最低額比較缺少明確外加稅率".into());None}
+  else if let Some(f)=factor(&v["minimumUnit"]){proportional.zip(minimum).map(|(p,m)|p.max(m*f/(Decimal::ONE+tax_rate.unwrap()/Decimal::from(100))))}
+  else{missing.push("缺少最低額期間或試算月數 minimumUnit / periodMonths".into());None}
+ },
  "percentageFloor"=>{if !["gross","untaxed"].contains(&v["minimumBasis"].as_str().unwrap_or("")){missing.push("最低額收入基底 minimumBasis 待確認".into());None}else if v["minimumBasis"].as_str().is_some_and(|b|Some(b)!=v["basis"].as_str()){missing.push("最低額與比例租金稅基不同，待確認稅務及比較方式".into());None}else{if factor(&v["minimumUnit"]).is_none(){missing.push("缺少最低額期間或試算月數 minimumUnit / periodMonths".into())}proportional.zip(minimum.zip(factor(&v["minimumUnit"]))).map(|(p,(m,f))|p.max(m*f))}},
  "annualReference" if v["tierSchedule"]=="shijia-115-original"=>{match (proportional,annual){(Some(p),Some(a)) if a>Decimal::ZERO=>{match crate::rent_cycle::tier_percent(p*Decimal::from(100)/a){Ok(t)=>Some(a*t/Decimal::from(100)),Err(e)=>{missing.push(e.into());None}}},_=>None}},
  "annualReference"=>{match (proportional,annual,tolerance){(Some(p),Some(a),Some(t)) if a>=Decimal::new(1,2)&&t>Decimal::ZERO&&t<=Decimal::from(100)=>{if v["rounding"]!="total"{missing.push("年度調整需確認總額取整方式".into());None}else if (p.round_dp_with_strategy(0,RoundingStrategy::MidpointAwayFromZero)*Decimal::from(100)/a-Decimal::from(100)).abs()<t{Some(a)}else{missing.push("年度調整級距及邊界適用方式待確認".into());None}},_=>None}},
@@ -137,13 +180,16 @@ pub fn assess(v:&Value,input:&Value)->Value{
  let rounded=if rounding=="total"{raw.map(|n|n.round_dp_with_strategy(0,RoundingStrategy::MidpointAwayFromZero))}else if rounding=="perReceipt"&&rate.is_some(){warnings.push("逐筆取整須提供逐筆收入；目前顯示未取整基數".into());None}else{if rounding!="perReceipt"{warnings.push("取整方式待確認；先顯示未取整基數".into())}raw};
  let base=rounded.or(raw);
  let tax_rate=number(&v["taxPercent"]).filter(|n|*n<=Decimal::from(100));
- if tax_rate.is_none(){warnings.push("稅務待確認；僅顯示租金基數".into())}
+ let stated_amount=v["taxMode"].is_null()&&v["taxSourceValue"]=="N/A"&&["AV","AZ"].iter().any(|k|v["sourceValues"][*k]=="N/A");
+ if tax_rate.is_none(){warnings.push(if v["taxMode"]=="included"||stated_amount{"依原表金額產生租金申請；稅額與扣繳拆分另列，不宣稱稅額為零".into()}else{"外加稅額尚無依據，不能認定申請總額".into()})}
  let tax_raw=base.zip(tax_rate).map(|(b,t)|if v["taxMode"]=="included"{b-b/(Decimal::ONE+t/Decimal::from(100))}else{b*t/Decimal::from(100)});
- let gross_raw=base.zip(tax_raw).map(|(b,t)|if v["taxMode"]=="included"{b}else{b+t});
+ let gross_raw=if v["taxMode"]=="included"||stated_amount{base}else{base.zip(tax_raw).map(|(b,t)|b+t)};
  let final_rounding=rounding=="total"||(rounding=="perReceipt"&&rate.is_none());
  // Exact integral amounts are invariant under rounding; do not invent a policy.
  let exact_whole=base.is_some_and(|n|n.fract().is_zero()) && tax_raw.is_some_and(|n|n.fract().is_zero()) && ["added","included"].contains(&v["taxMode"].as_str().unwrap_or(""));
- let tax=if final_rounding{tax_raw.map(|t|t.round_dp_with_strategy(0,RoundingStrategy::MidpointAwayFromZero))}else if exact_whole{tax_raw}else{None};
+ let tax=if final_rounding{tax_raw.map(|t|t.round_dp_with_strategy(0,RoundingStrategy::MidpointAwayFromZero))}else if exact_whole||rounding.is_empty(){tax_raw}else{None};
+ let unrounded_gross=if v["taxMode"]=="included"||stated_amount{base}else{base.zip(tax).map(|(a,b)|a+b)};
+ let gross=if rounding.is_empty(){if unrounded_gross.is_some_and(|n|n.scale()>2){warnings.push("未設定契約進位方式；申請總額採系統貨幣精度小數2位四捨五入，未進位原值另存，供財務核對".into());}unrounded_gross.map(|n|n.round_dp_with_strategy(2,RoundingStrategy::MidpointAwayFromZero))}else{unrounded_gross};
  if v["status"]!="confirmed"{warnings.push("規則尚待確認；試算不代表核准付款".into())}
  if v["validFrom"].is_null(){warnings.push("適用起日待確認".into())}
  if v["cycleAnchor"].is_null(){warnings.push("週期錨點待確認；無法自動組成整期".into())}
@@ -152,10 +198,15 @@ pub fn assess(v:&Value,input:&Value)->Value{
  let summary=match kind{"percentage"=>format!("{}收入 × {}%",if v["basis"]=="untaxed"{"未稅"}else if v["basis"]=="gross"{"含稅"}else{"基底待確認"},val("percent")),"fixed"=>format!("固定租金 {} / {}",val("fixedAmount"),val("fixedUnit")),"areaRate"=>format!("{} {} × {} / {}",val("area"),val("areaUnit"),val("unitRate"),val("ratePeriod")),"percentageFloor"=>format!("收入 × {}%，最低 {} / {}",val("percent"),val("minimumRent"),val("minimumUnit")),"annualReference"=>format!("收入 × {}%，參考年租金 {}，調整門檻 {}%",val("percent"),val("annualRent"),val("tolerancePercent")),_=>"公式待確認".into()};
  for x in v["sourceMissing"].as_array().into_iter().flatten(){if let Some(t)=x.as_str(){warnings.push(format!("來源待補：{t}"));}}
  for x in v["sourceWarnings"].as_array().into_iter().flatten(){if let Some(t)=x.as_str(){warnings.push(t.to_owned());}}
- json!({"status":v["status"],"state":if raw.is_some(){"provisionalCalculation"}else if group_reference.is_some(){"groupReference"}else{"pending"},"formulaSummary":summary,"readiness":if raw.is_some(){"calculable"}else if group_reference.is_some(){"groupReference"}else if annual_reference.is_some()&&v["periodAllocationUnknown"]==true{"annualReference"}else{"missingInputs"},"knownInputs":v,"missingInputs":missing,"requirements":missing,"issues":missing,"warnings":warnings,"baseRentRaw":amount(raw.take()),"baseRent":amount(base),"tax":amount(tax),"grossRent":amount(base.zip(tax).map(|(a,b)|if v["taxMode"]=="included"{a}else{a+b})),"taxRaw":amount(tax_raw),"grossRentRaw":amount(gross_raw),"referenceRent":amount(proportional),"annualRent":v["annualRent"],"partyGroup":v["partyGroup"],"groupReferenceRent":amount(group_reference),"annualRentReference":amount(annual_reference),"cycleRentReference":amount(cycle_reference),"groupAllocationMissing":v["groupAllocationMissing"],"periodAllocationUnknown":v["periodAllocationUnknown"],"sharedGroupKey":v["sharedGroupKey"],"sharedGroupLabel":v["sharedGroupLabel"],"sharedGroupMembers":v["sharedGroupMembers"],"paymentAllowed":false,"inputMode":"manualTrial","inputMethod":"manualTrial","lines":[],"income":amount(income),"periodMonths":input["periodMonths"]})
+ json!({"status":v["status"],"state":if raw.is_some(){"provisionalCalculation"}else if group_reference.is_some(){"groupReference"}else{"pending"},"formulaSummary":summary,"readiness":if raw.is_some(){"calculable"}else if group_reference.is_some(){"groupReference"}else if annual_reference.is_some()&&v["periodAllocationUnknown"]==true{"annualReference"}else{"missingInputs"},"knownInputs":v,"missingInputs":missing,"requirements":missing,"issues":missing,"warnings":warnings,"baseRentRaw":amount(raw.take()),"baseRent":amount(base),"tax":amount(tax),"grossRent":amount(gross),"amountReadyForReview":amount_ready(v,gross,&missing),"amountPrecision":if rounding.is_empty(){"systemCurrency2dp"}else{rounding},"amountTaxBasis":if stated_amount{"原表稅務欄N/A，申請額依原表；不另加未知稅額"}else{v["taxMode"].as_str().unwrap_or("unknown")},"taxRaw":amount(tax_raw),"grossRentRaw":amount(gross_raw),"referenceRent":amount(proportional),"annualRent":v["annualRent"],"partyGroup":v["partyGroup"],"groupReferenceRent":amount(group_reference),"annualRentReference":amount(annual_reference),"cycleRentReference":amount(cycle_reference),"groupAllocationMissing":v["groupAllocationMissing"],"periodAllocationUnknown":v["periodAllocationUnknown"],"sharedGroupKey":v["sharedGroupKey"],"sharedGroupLabel":v["sharedGroupLabel"],"sharedGroupMembers":v["sharedGroupMembers"],"paymentAllowed":false,"inputMode":"manualTrial","inputMethod":"manualTrial","lines":[],"income":amount(income),"periodMonths":input["periodMonths"]})
 }
 
+mod owner_installments;
+use owner_installments::installment_lines;
 pub fn preview(v:&Value,day:&str,bills:&[Value])->Value {
+ if !v["ownerInstallments"].is_null(){return owner_installments::preview_due(v,day,bills);}
+
+ let resolved=resolved_amount_rule(v);let v=&resolved;
  // A verified original can establish one historical formula without inventing
  // the complete lease validity or the next settlement anchor. Never persist the
  // scoped validation values, and never extend them to another period.
@@ -176,11 +227,31 @@ pub fn preview(v:&Value,day:&str,bills:&[Value])->Value {
  preview_inner(v,day,bills)
 }
 fn preview_inner(v:&Value,day:&str,bills:&[Value])->Value {
+ if v["transfer"].is_null() {if let Ok((a,b))=cycle(v,day) {
+  let has_transfer=bills.iter().any(|r|r["docType"]=="retailerSale"&&date(&r["start"]).is_ok_and(|d|d<=b)&&date(&r["end"]).is_ok_and(|d|d>=a));
+  let af=v["sourceValues"]["AF"].as_str().unwrap_or("").trim();
+  let transfer=if has_transfer||NaiveDate::parse_from_str(af,"%Y-%m-%d").is_ok_and(|d|d<=b){Some(true)}else if ["尚未轉供","未轉供","無轉供"].contains(&af)||v["sourceValues"]["AC"]=="無轉供"{Some(false)}else{None};
+  if let Some(t)=transfer {let mut mapped=v.clone();mapped["transfer"]=json!(t);return preview_inner(&mapped,day,bills);}
+ }}
+
+ if v["calculationType"]=="fixed" && v["groupAllocationMissing"]==true && v["sharedGroupKey"].as_str().is_some_and(|s|!s.is_empty()) {
+  let meters:Vec<String>=v["groupMembers"].as_array().into_iter().flatten().filter_map(|m|m["customerNumber"].as_str()).map(|s|s.chars().filter(char::is_ascii_digit).collect()).collect();
+  if meters.len()>=2 && meters.iter().all(|m|m.len()==11) && meters.iter().collect::<std::collections::BTreeSet<_>>().len()==meters.len() {
+   let mut mapped=v.clone();mapped["groupAllocationMissing"]=json!(false);
+   let mut result=preview_inner(&mapped,day,bills);
+   result["amountScope"]=json!("sharedGroup");result["paymentGroup"]=json!({"key":v["sharedGroupKey"],"meters":meters,"source":format!("資產表已載合併年額：{}",v["sharedGroupKey"].as_str().unwrap()),"calculation":"fixedGroupOnce"});
+   result["note"]=json!("此為整組年租金，非個別案場分攤；所有成員核對後只建立一張合併付款單。");return result;
+  }
+ }
+
  if v["calculationType"]=="generationTariff" {
   let mut mapped=v.clone();mapped["calculationType"]=json!("percentage");mapped["basis"]=json!("untaxed");
   let sources:Vec<Value>=bills.iter().map(|b|{let mut x=b.clone();let tariff=number(&v["feedInTariff"]).or_else(||number(&b["unitPrice"]));let value=amount(number(&b["kwh"]).zip(tariff).and_then(|(a,r)|a.checked_mul(r)));x["purchaseEnergyFee"]=value.clone();x["electricityFeeTotal"]=value;x}).collect();
   let mut result=preview(&mapped,day,&sources);result["calculationType"]=json!("generationTariff");result["formulaSummary"]=assess(v,&json!({}))["formulaSummary"].clone();
   if sources.iter().any(|b|b["purchaseEnergyFee"].is_null()){for key in ["issues","requirements"]{if let Some(a)=result[key].as_array_mut(){a.push(json!("來源單據缺少發電度數或躉購費率，不以售電收入代替"));}}}return result;
+ }
+ if let Ok((a,b))=cycle(v,day) {
+  if date(&v["validFrom"]).is_ok_and(|from|a<from)||date(&v["validTo"]).is_ok_and(|to|b>to){return pending("規則未涵蓋完整計算週期")}
  }
  let mut assessment=assess(v,&json!({}));
  if assessment["state"]=="notApplicable"{assessment["inputMode"]=json!("autoBills");assessment["inputMethod"]=json!("autoBills");return assessment;}
@@ -201,10 +272,11 @@ fn preview_inner(v:&Value,day:&str,bills:&[Value])->Value {
  // settlement dates do not establish the real contract's future anchor.
  if checker["cycleAnchor"].is_null(){checker["cycleAnchor"]=json!(a.with_day(1).unwrap().to_string());}
  if checker["transfer"].is_null(){checker["transfer"]=json!(false);}
+ checker["leaseEvidence"]=json!({"status":"missing","attachmentIds":[]});checker["taxMode"]=json!("added");
  let checked=strict_preview(&checker,day,bills);
  let source_coverage_complete=checked["issues"].as_array().is_some_and(|a|a.is_empty());
  let mut blockers=checked["issues"].as_array().cloned().unwrap_or_default();
- if v["validFrom"].is_null(){blockers.push(json!("適用起日待確認，不能認定整期適用"));}
+ // Unknown lease metadata is a review note, not a missing formula. Explicit dates above remain enforced.
  if v["transfer"].is_null(){blockers.push(json!("轉供來源範圍待確認"));}
  let mut calculated=assess(v,&json!({"incomeAmount":checked["income"],"periodMonths":v["cycleMonths"]}));
  if source_coverage_complete && v["rounding"]=="total" {
@@ -230,7 +302,7 @@ fn preview_inner(v:&Value,day:&str,bills:&[Value])->Value {
    let base=if v["calculationType"]=="percentageFloor"{number(&assess(v,&json!({"incomeAmount":"0","periodMonths":v["cycleMonths"]}))["baseRentRaw"]).map(|n|n.max(sum))}else{Some(sum)};
    let tax_raw=base.zip(number(&v["taxPercent"]).filter(|n|*n<=Decimal::from(100))).map(|(n,t)|if v["taxMode"]=="included"{n-n/(Decimal::ONE+t/Decimal::from(100))}else{n*t/Decimal::from(100)});
    let tax=tax_raw.map(|n|n.round_dp_with_strategy(0,RoundingStrategy::MidpointAwayFromZero));
-   calculated["baseRent"]=amount(base);calculated["taxRaw"]=amount(tax_raw);calculated["grossRentRaw"]=amount(base.zip(tax_raw).map(|(n,t)|if v["taxMode"]=="included"{n}else{n+t}));calculated["tax"]=amount(tax);calculated["grossRent"]=amount(base.zip(tax).map(|(n,t)|if v["taxMode"]=="included"{n}else{n+t}));
+   calculated["baseRent"]=amount(base);calculated["taxRaw"]=amount(tax_raw);calculated["grossRentRaw"]=amount(if v["taxMode"]=="included"||calculated["amountTaxBasis"].as_str().is_some_and(|s|s.starts_with("原表稅務欄N/A")){base}else{base.zip(tax_raw).map(|(n,t)|n+t)});calculated["tax"]=amount(tax);calculated["grossRent"]=amount(if v["taxMode"]=="included"||calculated["amountTaxBasis"].as_str().is_some_and(|s|s.starts_with("原表稅務欄N/A")){base}else{base.zip(tax).map(|(n,t)|n+t)});
    if let Some(warnings)=calculated["warnings"].as_array_mut(){warnings.retain(|w|!w.as_str().is_some_and(|s|s.starts_with("逐筆取整須")));}}
  }
  for key in ["payee","basis","percent","taxPercent","taxMode","rounding","calculationType","paymentDeadline","minimumRent","minimumUnit","minimumBasis","tolerancePercent","ruleSource","leaseEvidence"]{calculated[key]=v[key].clone();}
@@ -240,11 +312,13 @@ fn preview_inner(v:&Value,day:&str,bills:&[Value])->Value {
   calculated["referenceRatioPercent"]=amount(number(&calculated["referenceRent"]).zip(number(&v["annualRent"]).filter(|n|*n>Decimal::ZERO)).map(|(r,a)|(r.round_dp_with_strategy(0,RoundingStrategy::MidpointAwayFromZero)*Decimal::from(100)/a).round_dp_with_strategy(2,RoundingStrategy::MidpointAwayFromZero)));
  }
  if v["status"]=="confirmed"&&!calculated["grossRent"].is_null(){calculated["state"]=json!("calculatedDraft");}
+ calculated["amountReadyForReview"]=json!(blockers.is_empty() && amount_ready(v,number(&calculated["grossRent"]),&calculated["missingInputs"].as_array().into_iter().flatten().map(|v|v.to_string()).collect::<Vec<_>>()));
  calculated["sourceBlockers"]=json!(blockers);let mut issues=calculated["missingInputs"].as_array().cloned().unwrap_or_default();issues.extend(blockers);calculated["issues"]=json!(issues);calculated["lines"]=json!(lines);calculated["sourceBillIds"]=checked["sourceBillIds"].clone();calculated["periodStart"]=json!(a.to_string());calculated["periodEnd"]=json!(b.to_string());calculated["inputMode"]=json!("autoBills");calculated["inputMethod"]=json!("autoBills");calculated
 }
 
 /// Contributions are individually identified; they must never be summed as a full cycle.
 pub fn source_contributions(v:&Value,bills:&[Value])->Value {
+ if !v["ownerInstallments"].is_null(){return json!([]);}
  let kind=v["calculationType"].as_str().unwrap_or("percentage");
  if ["fixed","areaRate"].contains(&kind){
   // A monthly reference is independent of when the customer settles. Never prorate a cycle fee.

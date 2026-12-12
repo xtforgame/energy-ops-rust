@@ -38,6 +38,7 @@ export async function installPreviewGuard(frame){
   },true);
  });
 }
+export function controlText(value,tag){return tag==='INPUT'?String(value).replace(/[\r\n]+/g,' '):value;}
 export async function fillDemo(frame,type,wait=350,fields,{completeDetails=false}={}){
  dataOperations(type,fields);
  const code=type==='payment'?'ODMSS001':'ODMSS002',u=new URL(frame.url());
@@ -57,7 +58,7 @@ export async function fillDemo(frame,type,wait=350,fields,{completeDetails=false
    else{
     if(op.kind==='radio')await c.check({timeout:5000});
     else if(op.kind==='select')await c.selectOption({label:op.value},{timeout:5000});
-    else {await c.fill(op.value,{timeout:5000});await c.blur();}
+    else {op.value=controlText(op.value,await c.evaluate(el=>el.tagName));await c.fill(op.value,{timeout:5000});await c.blur();}
     await new Promise(r=>setTimeout(r,wait));
     item.actual=op.kind==='radio'?await c.isChecked():op.kind==='select'?await c.locator('option:checked').innerText():await c.inputValue();
     item.status=item.actual===(op.kind==='radio'?true:op.value)?'matched_ui':'mismatch';

@@ -21,7 +21,12 @@ export function dataOperations(type,f){
  const radio=(label,s,i)=>ops.push({label,selector:P+base+s+'_ctrolRadio'+i,kind:'radio'});
  if(type==='invoice'){
   radio('開立發票','007',0);
-  for(const [key,s,label] of [['counterpartyName','008','收款對象'],['amount','010','未稅金額'],['summary','011','項目說明'],['expectedReceiptDate','012','預計收款日'],['counterpartyTaxId','020','統編']])text(label,P+base+s+'_txt',key==='expectedReceiptDate'?date(f[key]):f[key]);
+  for(const [key,s,label] of [['counterpartyName','008','收款對象'],['amount','010','未稅金額'],['summary','011','項目說明'],['expectedReceiptDate','012','預計收款日'],['counterpartyTaxId','020','統編']]) {
+   // White optional field in the captured EF invoice form. Keep it blank when
+   // absent, matching platform validation; do not fabricate a buyer tax ID.
+   if(key==='counterpartyTaxId'&&!f[key])continue;
+   text(label,P+base+s+'_txt',key==='expectedReceiptDate'?date(f[key]):f[key]);
+  }
   return ops;
  }
  radio('一般付款','030',0);
@@ -76,11 +81,12 @@ export async function checkCompany(frame,type,f){
  return {label:'公司名稱帶出核對',status:'mismatch',reason:'代碼已填入，但尚未確認EF帶出預期公司名稱'};
 }
 export async function checkCounterparty(frame,type,f){
- const expected=(f.counterpartyName||f.payee||'').trim();
+ const normal=v=>String(v).replace(/\s+/g,' ').trim();
+ const expected=normal(f.counterpartyName||f.payee||'');
  const selector=type==='invoice'?P+'odmfa012008_txt':'[data-energy-payee="true"]';
  if(!expected)return false;
  const c=frame.locator(selector);
- if(await c.count()!==1||!await c.isVisible()||await c.inputValue()!==expected)return false;
+ if(await c.count()!==1||!await c.isVisible()||normal(await c.inputValue())!==expected)return false;
  // Plain-text counterparties need readback, not a nonexistent registry lookup.
  // A real query control still requires additional linkage evidence; do not assume typing selected a record.
  return c.evaluate(e=>{

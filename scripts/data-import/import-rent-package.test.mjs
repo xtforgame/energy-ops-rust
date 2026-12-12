@@ -42,6 +42,7 @@ test('HTTP plan/apply/readback/repeat updates once and creates once',async()=>{
  const server=http.createServer(async(req,res)=>{
   res.setHeader('content-type','application/json');
   if(req.url==='/api/v1/auth/login'){res.setHeader('set-cookie','test=session; Path=/');res.end('{}');return;}
+  if(req.url.endsWith('/meters')){res.end(JSON.stringify({items:[]}));return;}
   if(req.url.endsWith('/station-list')){res.end(JSON.stringify({items:[...stations,second]}));return;}
   const match=req.url.match(/stations\/(\d+)\/rent-rules$/);if(!match){res.statusCode=404;res.end('{}');return;}
   const sid=Number(match[1]);
@@ -77,4 +78,10 @@ test('known previous package values may upgrade, arbitrary edits still conflict'
  const e={...entry,after:{...after,basis:'untaxed'},previousVersions:[after]};
  assert.equal(planEntry(e,stations,[{id:1,version:1,rule:after}]).after.basis,'untaxed');
  assert.throws(()=>planEntry(e,stations,[{id:1,version:1,rule:{...after,basis:'manual'}}]),/目標已有不同修改/);
+});
+
+test('child meter resolves a station with an empty legacy meter and rejects ambiguity',()=>{
+ const child={...stations[0],customerNumber:null,meters:[{customerNumber:entry.customerNumber}]};
+ assert.equal(planEntry(entry,[child],[]).stationId,999);
+ assert.throws(()=>planEntry(entry,[child,{...child,id:1000}],[]),/未唯一對應/);
 });

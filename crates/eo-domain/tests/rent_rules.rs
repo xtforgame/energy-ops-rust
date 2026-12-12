@@ -138,5 +138,27 @@ fn source_lines_show_actual_percentage_contributions_not_coverage_probe_zero() {
 fn exact_whole_tax_does_not_require_invented_rounding_policy() {
  let r=json!({"status":"pending","calculationType":"fixed","fixedAmount":"700000","fixedUnit":"year","cycleMonths":12,"taxPercent":"5","taxMode":"added","leaseEvidence":{"status":"missing","attachmentIds":[]}});
  let p=eo_domain::rent_rules::assess(&r,&json!({}));assert_eq!(p["grossRent"],"735000");assert_eq!(p["paymentAllowed"],false);assert!(p["periodStart"].is_null());
- let mut fractional=r.clone();fractional["fixedAmount"]=json!("123");assert!(eo_domain::rent_rules::assess(&fractional,&json!({}))["grossRent"].is_null());
+ let mut fractional=r.clone();fractional["fixedAmount"]=json!("123");let exact=eo_domain::rent_rules::assess(&fractional,&json!({}));assert_eq!(exact["grossRent"],"129.15");assert_eq!(exact["amountPrecision"],"systemCurrency2dp");assert!(exact["knownInputs"]["rounding"].is_null());
+}
+
+#[test]
+fn due_owners_follow_the_ledger_and_balance_the_annual_total() {
+ let mut r=json!({"calculationType":"fixed","status":"pending","cycleMonths":1,"cycleAnchor":"2026-01-01","fixedAmount":357000,"fixedUnit":"year","taxMode":"included","ruleSource":"ledger","ownerInstallments":[
+ {"name":"A","annual":55000,"amounts":[18334,0,0,0,18334,0,0,0,18332,0,0,0]},
+ {"name":"B","annual":80000,"amounts":[13334,0,13334,0,13334,0,13334,0,13334,0,13330,0]},
+ {"name":"C","annual":82000,"amounts":[13667,0,13667,0,13667,0,13667,0,13667,0,13665,0]},
+ {"name":"D","annual":140000,"amounts":[11667,11667,11667,11667,11667,11667,11667,11667,11667,11667,11667,11663]}]});
+ let amounts:Vec<i64>=(1..=12).map(|m|eo_domain::rent_rules::preview(&r,&format!("2026-{m:02}-01"),&[])["grossRent"].as_str().unwrap().parse().unwrap()).collect();
+ assert_eq!(amounts.iter().sum::<i64>(),357000);
+ assert_eq!((amounts[0],amounts[1],amounts[11]),(57002,11667,11663));
+ r["ownerInstallments"][0]["amounts"][0]=json!(18335);
+ assert!(eo_domain::rent_rules::preview(&r,"2026-01-01",&[])["grossRent"].is_null());
+}
+#[test]
+fn annual_reference_defaults_only_when_unspecified() {
+ let mut r=json!({"calculationType":"annualReference","basis":"gross","percent":"10","annualRent":100000,"tolerancePercent":5,"taxMode":"included"});
+ let calc=|r:&serde_json::Value|eo_domain::rent_rules::assess(r,&json!({"incomeAmount":1010000}));
+ assert_eq!(calc(&r)["grossRent"],"100000");
+ r["rounding"]=json!("perReceipt");assert!(calc(&r)["grossRent"].is_null());
+ r["rounding"]=json!(null);r["tolerancePercent"]=json!(null);assert!(calc(&r)["grossRent"].is_null());
 }

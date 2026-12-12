@@ -5,6 +5,7 @@ use crate::{gates, common::{err, err_d, Ctx, RequestMeta}, audit::{self, AuditIn
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 const FIELDS: &[&str] = &["companyCode","companyName","applicant","department","applicationDate","summary","paymentMethod","paymentDate","contractOption","voucherStatus"];
+#[cfg(test)] mod readiness_audit { include!("readiness_audit_test.rs"); }
 
 #[cfg(test)] mod actor_default_tests {
  use super::*;
@@ -23,6 +24,18 @@ const FIELDS: &[&str] = &["companyCode","companyName","applicant","department","
   assert!(item["application"]["fields"]["paymentDate"].is_null());
   apply(&mut item,&json!({"easyflowDefaults":{"applicant":"CUSTOM"}}),true);
   assert_eq!(item["application"]["fields"]["applicant"],"CUSTOM");
+ }
+ #[test] fn linked_active_voucher_fills_before_invoice_without_manual_text(){
+  let mut item=json!({"ruleId":1,"invoiceTiming":"before","voucherAttachments":[{"id":9,"status":"active"}]});
+  apply(&mut item,&json!({}),true);
+  assert_eq!(item["application"]["fields"]["voucherStatus"],"有，發票／收據");
+  let mut empty=json!({"ruleId":1,"invoiceTiming":"before","voucherAttachments":[]});
+  apply(&mut empty,&json!({}),true);assert!(empty["application"]["fields"]["voucherStatus"].is_null());
+ }
+ #[test] fn institution_receipt_later_is_not_renamed_invoice(){
+  let mut item=json!({"invoiceTiming":"later","voucherStatus":"無，後補"});
+  apply(&mut item,&json!({}),true);
+  assert_eq!(item["application"]["fields"]["voucherStatus"],"無，後補");
  }
 }
 fn same_cycle(a:&Value,b:&Value)->bool { ["ruleId","periodStart","periodEnd"].iter().all(|k|a[k]==b[k]) }
@@ -44,7 +57,8 @@ fn apply(item:&mut Value,data:&Value,can_review:bool){
  // A declared invoice arrangement is evidence in its own right; a missing tax ID
  // must not hide a known "invoice later" instruction.
  let voucher=if item["payeeKind"]=="individual" {json!("有，租金計算表")}
-  else if timing=="later" {json!("無，發票後補")}
+  else if timing=="later" {if item["invoiceTiming"]=="later" && item["voucherStatus"].as_str().is_some_and(|s|!s.trim().is_empty()){item["voucherStatus"].clone()}else{json!("無，發票後補")}}
+  else if timing=="before" && item["voucherAttachments"].as_array().is_some_and(|a|a.iter().any(|v|v["status"]=="active")) && !item["voucherStatus"].as_str().is_some_and(|s|s.starts_with("有")) {json!("有，發票／收據")}
   else if saved["invoiceTiming"].as_str().filter(|s|["before","later"].contains(s)).is_some_and(|s|Some(s)!=item["invoiceTiming"].as_str()) {Value::Null}
   else {item["voucherStatus"].clone()};
  let mail_date=item["mailReceivedDate"].as_str().and_then(super::mail_dates::day).and_then(|d|d.checked_add_signed(chrono::Duration::days(10))).map(|d|json!(d.to_string())).unwrap_or(Value::Null);
@@ -114,7 +128,12 @@ fn merge_fields(action:&str,resolved:&Value,previous:&Value,body:&serde_json::Ma
  merged
 }
 fn confirmable(item:&Value)->bool {
- (item["inputMethod"]!="autoBills"||item["status"]=="confirmed"||item["historicalRuleConfirmed"]==true) && item["grossRent"].as_str().is_some_and(|v| v.parse::<rust_decimal::Decimal>().is_ok()) && ["issues","sourceBlockers"].iter().all(|k|item[*k].as_array().is_none_or(|a|a.is_empty()))
+ (item["inputMethod"]!="autoBills"||item["status"]=="confirmed"||item["historicalRuleConfirmed"]==true||item["amountReadyForReview"]==true) && item["grossRent"].as_str().is_some_and(|v| v.parse::<rust_decimal::Decimal>().is_ok()) && ["issues","sourceBlockers"].iter().all(|k|item[*k].as_array().is_none_or(|a|a.is_empty()))
+}
+// 重複確認同一份內容沿用版本，避免重新排入相同 EF 任務。
+fn preserve_unchanged_confirmation(previous:&Value,next:Value)->Value {
+ let keys=["ruleId","periodStart","periodEnd","fields","sourceRevision","voucherDueDate","invoiceTiming","voucherAttachmentIds","voucherRevision"];
+ if previous["state"]=="dataConfirmed" && next["state"]=="dataConfirmed" && keys.iter().all(|k|previous[*k]==next[*k]) {previous.clone()} else {next}
 }
 pub async fn save(core:web::Data<CoreRef>,user:CurrentUser,meta:RequestMeta,path:web::Path<(i64,i64)>,body:web::Json<Value>)->ApiResult<HttpResponse>{
  let(org,sid)=path.into_inner();let access=core.rbac.authorize_org(&user,org,gates::FLOW_ACT).await?;let ctx=Ctx::new(&core,access,&meta);
@@ -151,6 +170,8 @@ pub async fn save(core:web::Data<CoreRef>,user:CurrentUser,meta:RequestMeta,path
  let merged=merge_fields(action,&item["application"]["fields"],&previous,fields);
  let before=station["data"]["rentApplications"].as_array().cloned().unwrap_or_default();let mut drafts=before.clone();drafts.retain(|d|!same_cycle(d,&item));
  let saved=json!({"ruleId":item["ruleId"],"periodStart":item["periodStart"],"periodEnd":item["periodEnd"],"fields":merged,"sourceRevision":item["application"]["sourceRevision"],"draftRevision":item["application"]["draftRevision"].as_u64().unwrap_or(0)+1,"voucherDueDate":body.get("voucherDueDate").cloned().unwrap_or_else(||item["application"]["voucherDueDate"].clone()),"invoiceTiming":timing,"voucherAttachmentIds":ids,"voucherRevision":voucher_revision(&raw["voucherAttachments"]),"state":if action=="confirm"{"dataConfirmed"}else{"draft"},"confirmedBy":if action=="confirm"{json!(ctx.user_id())}else{Value::Null},"confirmedAt":if action=="confirm"{json!(ctx.now())}else{Value::Null},"updatedBy":ctx.user_id(),"updatedAt":ctx.now()});
+ let prior=before.iter().find(|d|same_cycle(d,&item)).unwrap_or(&Value::Null);
+ let saved=preserve_unchanged_confirmation(prior,saved);
  drafts.push(saved.clone());
  sqlx::query("UPDATE tbl_energy_station SET data=jsonb_set(COALESCE(data,'{}'::jsonb),'{rentApplications}',$1,true),updated_at=clock_timestamp() WHERE id=$2 AND organization_id=$3").bind(json!(drafts)).bind(sid).bind(org).execute(&mut *tx).await?;
  audit::record(&mut tx,&ctx,AuditInput::new("station.rent_application_saved",sid,"儲存租金交接資料（非 EF 送出或付款核可）").payload(json!({"action":action,"before":before,"application":saved}))).await?;
@@ -163,6 +184,15 @@ pub async fn save(core:web::Data<CoreRef>,user:CurrentUser,meta:RequestMeta,path
 }
 #[cfg(test)]mod tests{
  use super::*;
+ #[test]fn unchanged_confirmation_keeps_revision_and_original_reviewer(){
+  let previous=json!({"ruleId":1,"periodStart":"2026-10-01","periodEnd":"2026-10-31","state":"dataConfirmed","fields":{"paymentDate":"2026-11-10","summary":"財務修改"},"sourceRevision":"source1","voucherRevision":"v1","invoiceTiming":"later","voucherAttachmentIds":[7],"draftRevision":3,"confirmedBy":1});
+  let mut next=previous.clone();next["draftRevision"]=json!(4);next["confirmedBy"]=json!(2);
+  assert_eq!(preserve_unchanged_confirmation(&previous,next.clone()),previous);
+  for key in ["sourceRevision","voucherRevision","invoiceTiming","voucherDueDate","periodEnd"] {let mut changed=next.clone();changed[key]=json!("changed");assert_eq!(preserve_unchanged_confirmation(&previous,changed.clone()),changed);}
+  let mut changed=next.clone();changed["fields"]["paymentDate"]=json!("2026-11-11");assert_eq!(preserve_unchanged_confirmation(&previous,changed.clone()),changed);
+  let mut changed=next.clone();changed["voucherAttachmentIds"]=json!([8]);assert_eq!(preserve_unchanged_confirmation(&previous,changed.clone()),changed);
+  next["state"]=json!("draft");assert_eq!(preserve_unchanged_confirmation(&previous,next.clone()),next);
+ }
  #[test]fn known_invoice_arrangement_does_not_require_tax_id(){
   let mut item=json!({"ruleId":16,"periodStart":"a","periodEnd":"b","invoiceTiming":"later","payeeKind":"unknown"});
   apply(&mut item,&json!({}),true);
@@ -237,6 +267,11 @@ pub async fn save(core:web::Data<CoreRef>,user:CurrentUser,meta:RequestMeta,path
  }
  #[test]fn same_period_different_rules_stay_separate(){assert!(!same_cycle(&json!({"ruleId":1,"periodStart":"x","periodEnd":"y"}),&json!({"ruleId":2,"periodStart":"x","periodEnd":"y"})));}
  #[test]fn confirmation_requires_amount_and_sources_but_not_ef_fields(){assert!(confirmable(&json!({"grossRent":"0","issues":[],"sourceBlockers":[]})));assert!(!confirmable(&json!({"grossRent":null})));assert!(!confirmable(&json!({"grossRent":"100","inputMethod":"autoBills","status":"pending"})));assert!(!confirmable(&json!({"grossRent":"1","sourceBlockers":["missing"]})));}
+ #[test]fn known_amount_can_be_reviewed_without_promoting_contract_metadata(){
+  let mut r=json!({"grossRent":"100","inputMethod":"autoBills","status":"pending","amountReadyForReview":true,"issues":[],"sourceBlockers":[]});
+  assert!(confirmable(&r));
+  r["sourceBlockers"]=json!(["仍缺本期電費單"]);assert!(!confirmable(&r));
+ }
 }
 
 #[cfg(test)] mod received_date_tests {

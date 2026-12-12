@@ -8,6 +8,7 @@ mod station_names;
 pub mod handlers;
 pub mod recognition;
 pub mod rent_payment;
+mod rent_vouchers;
 pub mod rent_cases;
 pub mod rent_groups;
 pub mod mail_dates;
