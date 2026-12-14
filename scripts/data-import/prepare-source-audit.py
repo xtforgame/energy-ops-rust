@@ -32,9 +32,9 @@ for entry in rows:
    after['verifiedWorksheet']={'file':'京承_永大特殊鋼支付租金_20260910.pdf','pages':[1,2],'periodStart':'2026-08-01','periodEnd':'2026-08-31','generationKwh':175196,'feedInTariff':'5.2148','baseRent':164450,'tax':8223,'grossRent':172673,'voucherStatus':'有，發票 FD79767774','invoiceTiming':'before','voucherSource':'永大原件第3頁電子發票，2026-09-09，未稅164450、稅8223'}
    after['ruleSource']+='；永大付款原件第1頁公式及稅額、第2頁電號；費率仍逐張取值，不固定為歷史費率'
   if station['name']=='桃園楊梅滿庭芳':
-   after['sourceConflicts']=['滿庭芳付款原件第1頁：條文及費率欄10.5%，但74860元收入列租金7486元（按10%），含稅7860元；適用比例需確認。','資產表出租人張修源，付款原件收款人滿庭芳床業有限公司；請確認代收關係與EF付款對象。']
-   after['paymentDeadline']='收到台電電費給付後25日內；原件另有年度保證發電量及次年3月20日前年度結算條款。'
-   after['verifiedWorksheet']={'file':'京承_滿庭芳付款申請_20260401.pdf','page':1,'income':74860,'contractPercent':'10.5','worksheetBase':7486,'worksheetGross':7860,'conflict':True}
+   from mantingfang import terms
+   if m=='04767434583' and not any(not x.startswith(('滿庭芳付款原件','資產表出租人'+str(sheet['W29'].value))) for x in before.get('sourceConflicts',[])):
+    after.update(terms())
   if m in ['19441548062','19441548073']:
    after.update(taxPercent='5',taxMode='added',rounding='total')
    after['verifiedSettlementPeriods']=[{'start':'2026-09-01','end':'2026-09-30','formulaConfirmed':True,'transfer':True,'source':'北港付款原件第1至4頁，兩張台電單及合併轉供單'}]

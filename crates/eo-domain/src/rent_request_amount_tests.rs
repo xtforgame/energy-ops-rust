@@ -42,3 +42,23 @@ use super::*;
  assert_eq!(preview(&r,"2026-01-01",&b)["grossRent"],"8400");
  r["sourceValues"]["AF"]=json!("2025-01-01");assert!(preview(&r,"2026-01-01",&b)["grossRent"].is_null());
 }
+
+#[test]
+fn included_rent_matches_two_month_invoice_and_does_not_repeat_history() {
+    let rule = json!({
+        "status":"pending", "calculationType":"percentage", "cycleMonths":2,
+        "basis":"untaxed", "taxMode":"included", "percent":"10.5","taxPercent":"5",
+        "rounding":"total","payee":"收款公司","ruleSource":"付款原件",
+        "leaseEvidence":{"status":"missing","attachmentIds":[]},
+        "verifiedSettlementPeriods":[{"start":"2026-01-16","end":"2026-03-16",
+            "source":"付款計算表與電費單","transfer":false,"formulaConfirmed":true}]
+    });
+    let source = json!({"id":1,"attachmentId":1,"page":2,"docType":"renewableSurplus",
+        "start":"2026-01-16","end":"2026-03-16","purchaseEnergyFee":"74860",
+        "electricityFeeTotal":"78603","kwh":"13482"});
+    let v=preview(&rule,"2026-03-16",&[source]);
+    assert_eq!(v["grossRent"],"7860","{:?}",v["sourceBlockers"]);
+    assert_eq!(v["tax"],"374");
+    assert_eq!(v["amountReadyForReview"],true);
+    assert!(preview(&rule,"2026-05-16",&[])["grossRent"].is_null());
+}

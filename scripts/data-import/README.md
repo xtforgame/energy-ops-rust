@@ -87,3 +87,15 @@ python test_sql.py
 2026-11-22：本地平台 WSL 連線失敗，依使用者指示不重啟。資料包已產出，但本地平台匯入及電費單端到端實跑尚未執行；獨立 SQL 測試不代表平台驗收。
 
 同日後續：另建隔離 Docker 測試平台（未重啟原服務），已實際匯入 98 個案場及 98 筆電號，並以六份既有 PDF 驗證電號對應與 EasyFlow 待審表產出。這是本地測試資料庫，不代表客戶遠端已匯入；詳見 `docs/2026-11-22-pdf-to-easyflow-review.md`。
+
+### 2026-12-14 公司代碼與租金原件核對
+
+公司代碼採三位字串。完成既有公司主檔修復後，以 psql 指定 org、apply=false 執行 company-codes-20261214.sql 預檢，核對八家公司及義竹案後才用 apply=true。若有代碼衝突會整筆回滾。
+
+租金使用以下指令產生增量，原件和快照保留在本地。快照為案場陣列，各項含 name、projectCode 及 rules（含 rule），須使用本次修正前、已完成地主付款核對的基準資料。請勿以待覆蓋的現場資料充當基準。
+
+```powershell
+python reconcile-merged-rent.py 資產管理清單2026.xlsx 京承_滿庭芳付款申請_20260401.pdf baseline.json corrections.json
+```
+
+以 import-rent-package.mjs 的 --package 預檢，檢查差異和衝突後才以 --apply-plan 套用。基準共 32 筆，包含部分欄位補值。滿庭芳按未稅售電收入乘 10.5% 計含稅應付額。大豐 239、240 與許厝寮 601-12 的二期分別連回一期，不重複付款。缺少級距等條款者維持待核。

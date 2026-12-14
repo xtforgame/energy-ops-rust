@@ -194,7 +194,11 @@ pub(super) fn decorate(item:&mut Value,row:&Value,sid:i64,station:&Value){
  if let Some(group)=rule["settledThroughMeter"].as_str(){
   item["grossRent"]=Value::Null;item["amountReadyForReview"]=json!(false);item["paymentAllowed"]=json!(false);
   item["issues"]=json!([]);item["requirements"]=json!([]);item["missingInputs"]=json!([]);
-  item["sourceBlockers"]=json!([format!("由共用電號 {group} 按地主到期月份統一處理，不重複付款")]);
+  item["sourceBlockers"]=if let Some(project)=rule["settledThroughProject"].as_str(){
+   item["settledThroughProject"]=json!(project);
+   item["formulaSummary"]=json!(format!("併入一期專案 {project}，不另計租金"));
+   json!([format!("一期、二期共用年租金，請至一期專案 {project}（電號 {group}）核對，不重複付款")])
+  }else{json!([format!("由共用電號 {group} 按地主到期月份統一處理，不重複付款")])};
  }
  if !row["relatedProject"].is_null(){
   item["relatedProjectCode"]=row["relatedProject"].clone();item["relatedStationId"]=row["relatedStationId"].clone();
