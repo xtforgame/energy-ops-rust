@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { MenuItem, TextField } from '@mui/material';
+import { Box, MenuItem, TextField } from '@mui/material';
 import { energyHttp } from '@/api/energy';
 import { TaskShell, apiMessage } from './TaskShell';
 import { METER_DUPLICATE, METER_HELPER, meterError } from '../meterEntry';
@@ -9,6 +9,9 @@ const SITE_TYPES: Record<string, string> = { fishery: '漁電共生', water: '�
 /**
  * 首次建檔第 1 步：只建案場（名稱與電號必填）。無正式電號的特殊案場自訂唯一英數代號（例 NO-METER-01），沒有免填例外。
  * 存完就有案場；接著第 2 步補地主、第 3 步補合約，每一步各自存。中途離開，列表顯示「建檔第 N 步」，點了接著做。
+ *
+ * 卡 20261216-0630：畫在 5 步 Wizard 的第 1 步「案場與電號」。必填只有名稱＋電號（MPW68 方案 A），
+ * 持有子公司、型別、併網日、序號、區域、容量、地址收進「補充基本資料（選填）」。
  */
 export const NewSiteTask: React.FC<{ base: string; open: boolean; onClose: () => void; onCreated: (stationId: number) => void; subsidiaries: Array<{ id: number; name: string }> }> = ({ base, open, onClose, onCreated, subsidiaries }) => {
   const [f, setF] = React.useState<Record<string, string>>({});
@@ -35,27 +38,32 @@ export const NewSiteTask: React.FC<{ base: string; open: boolean; onClose: () =>
   };
   return (
     <TaskShell
-      open={open} onClose={onClose} testId="task-new-site" title="新案場：第 1 步 案場" site="共 3 步：案場 → 地主 → 合約，每步各自存"
-      purpose="先把案場建起來。案場、地主、合約是三個獨立資料，這裡依序建，每一步存完就算數；中途離開，回到列表點同一列就能接著做。"
-      required={<>
-        {tf('name', '案場名稱', {required:true})}
-        {tf('customerNumber', '電號（或自訂唯一代號）', {required:true, helperText: METER_HELPER, placeholder: '例：NO-METER-01'})}
-      </>}
-      more={<>
-        <TextField select size="small" fullWidth label="持有子公司" value={f.spvPayeeId ?? ''} onChange={(e) => set('spvPayeeId', e.target.value)}>
-          <MenuItem value="">—</MenuItem>{subsidiaries.map((s) => <MenuItem key={s.id} value={String(s.id)}>{s.name}</MenuItem>)}
-        </TextField>
-        <TextField select size="small" fullWidth label="型別" value={f.siteType ?? ''} onChange={(e) => set('siteType', e.target.value)}>
-          <MenuItem value="">—</MenuItem>{Object.entries(SITE_TYPES).map(([k, v]) => <MenuItem key={k} value={k}>{v}</MenuItem>)}
-        </TextField>
-        {tf('gridDate', '併網日', { type: 'date', InputLabelProps: { shrink: true } })}
-        {tf('serialNo', '序號')}
-        {tf('region', '區域')}
-        {tf('capacityKw', '容量（kW）')}
-        {tf('address', '地址')}
-      </>}
+      open={open} onClose={onClose} testId="task-new-site" title="案場與電號" site="5 步：案場 → 地主 → 合約 → 租金規則 → EasyFlow，每步存完就算數"
+      purpose="先把案場建起來：只要名稱與電號。案場、地主、合約是三個獨立資料，依序建、每一步存完就算數；中途離開，回到列表點同一列就能接著做。"
+      required={(
+        <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' }, gap: 2, alignItems: 'start' }}>
+          {tf('name', '案場名稱', { required: true, placeholder: '例：示範漁電案場 A' })}
+          {tf('customerNumber', '電號（或自訂唯一代號）', { required: true, helperText: METER_HELPER, placeholder: '例：NO-METER-01' })}
+        </Box>
+      )}
+      moreTitle="補充基本資料（選填）"
+      more={(
+        <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' }, gap: 2 }}>
+          <TextField select size="small" fullWidth label="持有子公司" value={f.spvPayeeId ?? ''} onChange={(e) => set('spvPayeeId', e.target.value)}>
+            <MenuItem value="">—</MenuItem>{subsidiaries.map((s) => <MenuItem key={s.id} value={String(s.id)}>{s.name}</MenuItem>)}
+          </TextField>
+          <TextField select size="small" fullWidth label="型別" value={f.siteType ?? ''} onChange={(e) => set('siteType', e.target.value)}>
+            <MenuItem value="">—</MenuItem>{Object.entries(SITE_TYPES).map(([k, v]) => <MenuItem key={k} value={k}>{v}</MenuItem>)}
+          </TextField>
+          {tf('gridDate', '併網日', { type: 'date', InputLabelProps: { shrink: true } })}
+          {tf('serialNo', '序號')}
+          {tf('region', '區域')}
+          {tf('capacityKw', '容量（kW）')}
+          <Box sx={{ gridColumn: { sm: '1 / -1' } }}>{tf('address', '地址')}</Box>
+        </Box>
+      )}
       moreSummary="持有子公司、型別、併網日、序號（專案編號由這四項產生）、區域、容量、地址"
-      after="進入第 2 步：補地主。這時列表已經看得到這個案場，標「建檔第 2 步：補地主」。"
+      after="進入第 2 步：地主與分配。這時列表已經看得到這個案場，並標出建檔進度。"
       error={error}
       buttons={[{ label: '存，下一步：地主', onClick: save, disabled: saving || !(f.name ?? '').trim(), testId: 'newsite-save' }]}
     />

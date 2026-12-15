@@ -12,6 +12,8 @@ type Pick = { id?: number; name: string; partyType?: string; stationCount?: numb
  * 補地主（首次建檔第 2 步）與補分配比例。先找既有地主，找不到才建新（只要名稱與類型）。
  * 1 位自動 100%；多位時選分法，可以先選「還不知道，稍後提供」——列表租金格會標「等別人：地主比例待提供」。
  * 統編、聯絡方式、銀行帳戶留在地主頁（付款前才需要）。
+ *
+ * 卡 20261216-0630：畫在 5 步 Wizard 的第 2 步「地主與分配」；「業主自建／無地主」由 Wizard 底列的略過鈕處理（不寫資料）。
  */
 export const LandownerTask: React.FC<{ base: string; item: SiteReadiness; open: boolean; onClose: () => void; onDone: () => void; mode: 'landowner' | 'allocation' }> = ({ base, item, open, onClose, onDone, mode }) => {
   const [picks, setPicks] = React.useState<Pick[]>([]);
@@ -80,10 +82,10 @@ export const LandownerTask: React.FC<{ base: string; item: SiteReadiness; open: 
   return (
     <TaskShell
       open={open} onClose={onClose} testId={mode === 'allocation' ? 'task-allocation' : 'task-landowner'}
-      title={mode === 'allocation' ? '補分配比例' : '補地主'} site={item.name}
+      title={mode === 'allocation' ? '補分配比例' : '地主與分配'} site={item.name}
       purpose={mode === 'allocation'
         ? '多位地主共用一個案場時，要知道每人分多少，租金才能算到個人；沒有分配時系統只給整組參考值。'
-        : '地主是租金的受款人。先找系統裡已有的地主，避免同一人建兩次。'}
+        : '地主是租金的受款人。先搜尋系統裡已有的地主（避免同一人建兩次），找不到就在這裡直接新建，不必換頁。業主自建或沒有地主的案場，按底下「業主自建／無地主，跳過此步」。'}
       known={[known('site', '案場', `${item.name}${item.projectCode ? `（${item.projectCode}）` : ''}`)]}
       required={mode === 'allocation' ? <>
         {allocs.map((a, i) => (
@@ -97,9 +99,9 @@ export const LandownerTask: React.FC<{ base: string; item: SiteReadiness; open: 
       </> : <>
         <TextField size="small" fullWidth label="地主名稱或統編" value={q} onChange={(e) => setQ(e.target.value)} inputProps={{ 'data-testid': 'landowner-search' }} />
         {results.length > 0 && (
-          <List dense disablePadding data-testid="landowner-results">
+          <List dense disablePadding data-testid="landowner-results" sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 2, p: 0.5 }}>
             {results.filter((r) => !picks.some((p) => p.id === r.id)).map((r) => (
-              <ListItemButton key={r.id} onClick={() => { setPicks((p) => [...p, { id: r.id, name: r.name, partyType: r.partyType, stationCount: r.stationCount, share: '' }]); setQ(''); }}>
+              <ListItemButton key={r.id} sx={{ borderRadius: 2 }} data-testid="landowner-result" onClick={() => { setPicks((p) => [...p, { id: r.id, name: r.name, partyType: r.partyType, stationCount: r.stationCount, share: '' }]); setQ(''); }}>
                 <ListItemText primary={`用既有：${r.name}`} secondary={`${PARTY[r.partyType] ?? r.partyType}・${r.stationCount ?? 0} 個案場`} />
               </ListItemButton>
             ))}

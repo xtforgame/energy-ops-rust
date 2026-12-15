@@ -3,6 +3,10 @@ import { defaultTheme } from 'react-admin';
 /**
  * JV 主題 —— 依 `temp/JV控股管理平台設計` 的 **1C「紫底大區塊 · 主管視角」** 落地。
  *
+ * 卡 20261216-0630（全站 UI 重構第 1 批）：保留色票，改成現代企業工作台——
+ * 柔和圓角（按鈕／輸入 8、卡片 10、晶片 6／膠囊 999）、淺灰畫布 #F6F7FA 襯純白微陰影卡片、
+ * 按鈕全域不換行（中文按鈕不准多行爆框）、表頭柔和底色、數值等寬數字。下面「全直角」的描述是舊版。
+ *
  * 設計語言（來自設計稿的自述）：全直角、深紫 #5B4A96 / 淺紫 #7E6DB6、白底留白、
  * 1px 細線、寬字距英文小標（Archivo）、錯位色塊；警示用燒橘 #B4522C。
  *
@@ -50,6 +54,25 @@ export const jvTokens = {
   okBorder: '#C6DCCD',
   /** 進度條軌道 */
   track: '#E2DFF0',
+  // ── 卡 20261216-0630：現代企業工作台層次 ──
+  /** 畫布（頁面底色）：淺灰，襯出純白卡片 */
+  canvas: '#F6F7FA',
+  /** 卡片邊框 */
+  cardBorder: '#E5E7EB',
+  /** 卡片微陰影 */
+  cardShadow: '0 1px 2px rgba(15,23,42,0.04)',
+  /** 表頭底色 */
+  tableHead: '#F9FAFB',
+  /** 淡綠底（成功膠囊） */
+  okBg: '#EEF6F0',
+  /** 淡橘底（警示膠囊） */
+  warnBg: '#FBF1EC',
+  /** 淡金底（等待膠囊） */
+  goldBg: '#FBF6E9',
+  /** 圓角：按鈕／輸入 8、卡片 10、晶片 6 */
+  radius: 8,
+  radiusCard: 10,
+  radiusChip: 6,
 } as const;
 
 /** 英文小標 / 數字用字體（設計稿的 Archivo；中文回退 Noto Sans TC） */
@@ -68,63 +91,78 @@ export const jvLightTheme = {
     error: { main: jvTokens.warn },
     warning: { main: jvTokens.gold },
     success: { main: jvTokens.ok },
-    // 設計是「白底留白」：頁面與面板同為純白，層次交給 1px 細線，不靠底色差
-    background: { default: '#ffffff', paper: '#ffffff' },
+    // 卡 20261216-0630：淺灰畫布＋純白卡片，層次靠底色差與微陰影，不再只靠細線
+    background: { default: jvTokens.canvas, paper: '#ffffff' },
     text: { primary: jvTokens.text, secondary: jvTokens.caption },
-    divider: jvTokens.hairline,
+    divider: jvTokens.cardBorder,
   },
-  // 全直角 —— 這一條是整個設計語言的骨架
-  shape: { borderRadius: 0 },
+  shape: { borderRadius: jvTokens.radius },
   typography: {
     fontFamily,
     fontSize: 13,
-    h6: { fontWeight: 700, letterSpacing: '.06em', color: jvTokens.text },
-    button: { textTransform: 'none' as const, letterSpacing: '.04em', fontWeight: 500 },
+    h5: { fontWeight: 700, letterSpacing: '.02em', color: jvTokens.text },
+    h6: { fontWeight: 700, letterSpacing: '.03em', color: jvTokens.text },
+    subtitle1: { fontWeight: 700 },
+    button: { textTransform: 'none' as const, letterSpacing: '.02em', fontWeight: 600 },
     caption: { color: jvTokens.muted },
   },
   sidebar: { width: 238 },
   components: {
     ...defaultTheme.components,
 
+    MuiCssBaseline: {
+      styleOverrides: {
+        body: { backgroundColor: jvTokens.canvas },
+      },
+    },
+
     /* ---------- AppBar：白底、下緣 1px 細線、深紫文字、零陰影 ---------- */
     MuiAppBar: {
       defaultProps: { elevation: 0 },
       styleOverrides: {
+        root: { borderRadius: 0 },
         colorSecondary: {
           color: jvTokens.primaryDark,
           backgroundColor: '#ffffff',
-          borderBottom: `1px solid ${jvTokens.hairline}`,
+          borderBottom: `1px solid ${jvTokens.cardBorder}`,
         },
       },
     },
 
     /* ---------- 側欄：右緣細線；⛔ 不給背景色 ----------
        側欄必須維持透明：切頁的雲霧轉場（CloudTransition）把雲畫在側欄後面、
-       選單浮在雲上 —— 側欄一有底色，雲就被擋住，那個「雲從選單底下飄過」的
-       效果就沒了。頁面底色本來就是白，平時視覺無差。 */
+       選單浮在雲上 —— 側欄一有底色，雲就被擋住。 */
     RaSidebar: {
       styleOverrides: {
         root: {
-          borderRight: `1px solid ${jvTokens.hairline}`,
+          borderRight: `1px solid ${jvTokens.cardBorder}`,
         },
       },
     },
 
-    /* ---------- 選單：選取＝整塊紫底反白（1C 側欄的核心視覺） ---------- */
+    /* ---------- 選單：選取＝圓角 8 深紫膠囊，左右各留 8px（不再生硬切邊） ---------- */
     RaMenuItemLink: {
       styleOverrides: {
         root: {
           color: jvTokens.textSecondary,
           fontSize: '13.5px',
-          paddingTop: 10,
-          paddingBottom: 10,
+          paddingTop: 8,
+          paddingBottom: 8,
+          marginLeft: 8,
+          marginRight: 8,
+          marginTop: 1,
+          marginBottom: 1,
+          borderRadius: jvTokens.radius,
           borderLeft: 'none',
-          '& .RaMenuItemLink-icon': { color: jvTokens.textSecondary, minWidth: 38 },
+          whiteSpace: 'nowrap',
+          overflow: 'hidden',
+          textOverflow: 'ellipsis',
+          '& .RaMenuItemLink-icon': { color: jvTokens.caption, minWidth: 34 },
           '&:hover': { backgroundColor: jvTokens.hoverBg },
           '&.RaMenuItemLink-active': {
             backgroundColor: jvTokens.primary,
             color: '#ffffff',
-            fontWeight: 500,
+            fontWeight: 600,
             '& .RaMenuItemLink-icon': { color: '#ffffff' },
             '&:hover': { backgroundColor: jvTokens.primary },
           },
@@ -132,57 +170,92 @@ export const jvLightTheme = {
       },
     },
 
-    /* ---------- 面板：1px 細線取代陰影 ---------- */
+    /* ---------- 面板：白卡＋1px 邊框＋微陰影 ---------- */
     MuiPaper: {
       styleOverrides: {
         root: { backgroundClip: 'padding-box' },
-        outlined: { borderColor: jvTokens.hairline },
-        elevation1: { boxShadow: 'none', border: `1px solid ${jvTokens.hairline}` },
-        elevation2: { boxShadow: 'none', border: `1px solid ${jvTokens.hairline}` },
-        // 下拉選單／彈窗維持一點浮起感，但直角＋細線
-        elevation8: { boxShadow: '0 10px 30px rgba(43,42,51,.14)', border: `1px solid ${jvTokens.hairline}` },
+        rounded: { borderRadius: jvTokens.radiusCard },
+        outlined: { borderColor: jvTokens.cardBorder },
+        elevation1: { boxShadow: jvTokens.cardShadow, border: `1px solid ${jvTokens.cardBorder}` },
+        elevation2: { boxShadow: jvTokens.cardShadow, border: `1px solid ${jvTokens.cardBorder}` },
+        // 下拉選單／彈窗：柔和浮起
+        elevation8: { boxShadow: '0 12px 32px rgba(15,23,42,.12)', border: `1px solid ${jvTokens.cardBorder}` },
       },
     },
     MuiCard: {
       styleOverrides: {
-        root: { boxShadow: 'none', border: `1px solid ${jvTokens.hairline}` },
+        root: { boxShadow: jvTokens.cardShadow, border: `1px solid ${jvTokens.cardBorder}`, borderRadius: jvTokens.radiusCard },
+      },
+    },
+    MuiCardContent: {
+      styleOverrides: {
+        root: { padding: 20, '&:last-child': { paddingBottom: 20 } },
+      },
+    },
+    MuiDialog: {
+      styleOverrides: {
+        paper: { borderRadius: 12 },
+        paperFullScreen: { borderRadius: 0 },
+      },
+    },
+    MuiDrawer: {
+      styleOverrides: {
+        paper: { borderRadius: 0 },
       },
     },
 
-    /* ---------- 按鈕：直角、實紫零陰影、外框用 #DDDDE3 ---------- */
+    /* ---------- 按鈕：圓角 8、全域不換行、固定高度與內距（杜絕中文按鈕多行爆框） ---------- */
     MuiButton: {
       defaultProps: { disableElevation: true },
       styleOverrides: {
-        root: { borderRadius: 0 },
+        root: {
+          borderRadius: jvTokens.radius,
+          whiteSpace: 'nowrap',
+          flexShrink: 0,
+          minHeight: 36,
+          paddingLeft: 14,
+          paddingRight: 14,
+          lineHeight: 1.3,
+        },
+        sizeSmall: { minHeight: 32, paddingLeft: 10, paddingRight: 10, fontSize: '12.5px' },
+        sizeLarge: { minHeight: 42 },
+        text: { paddingLeft: 10, paddingRight: 10 },
         containedPrimary: {
           '&:hover': { backgroundColor: jvTokens.primaryDark },
         },
         outlined: {
           borderColor: jvTokens.border,
           color: jvTokens.textSecondary,
+          backgroundColor: '#ffffff',
           '&:hover': { borderColor: jvTokens.primary, backgroundColor: jvTokens.hoverBg },
         },
         outlinedPrimary: { borderColor: jvTokens.primary, color: jvTokens.primary },
       },
     },
-    MuiIconButton: { styleOverrides: { root: { borderRadius: 0 } } },
+    MuiIconButton: { styleOverrides: { root: { borderRadius: jvTokens.radius } } },
+    MuiToggleButton: {
+      styleOverrides: {
+        root: { whiteSpace: 'nowrap', textTransform: 'none' as const, borderRadius: jvTokens.radius, lineHeight: 1.3 },
+      },
+    },
 
-    /* ---------- Datagrid：表頭＝弱化寬字距小標，列＝更細的 hairline ---------- */
+    /* ---------- Datagrid：表頭柔和底色、列細線、數值等寬 ---------- */
     RaDatagrid: {
       styleOverrides: {
         root: {
           '& .RaDatagrid-headerCell': {
-            backgroundColor: '#ffffff',
-            color: jvTokens.muted,
-            fontSize: '11px',
-            fontWeight: 500,
-            letterSpacing: '.12em',
-            borderBottom: `1px solid ${jvTokens.hairline}`,
+            backgroundColor: jvTokens.tableHead,
+            color: jvTokens.caption,
+            fontSize: '12px',
+            fontWeight: 600,
+            letterSpacing: '.04em',
+            borderBottom: `1px solid ${jvTokens.cardBorder}`,
           },
           '& .RaDatagrid-rowCell': {
-            fontSize: '12.5px',
+            fontSize: '13px',
             color: jvTokens.textSecondary,
             borderBottom: `1px solid ${jvTokens.rowHairline}`,
+            fontVariantNumeric: 'tabular-nums',
           },
           '& .RaDatagrid-row:hover': { backgroundColor: jvTokens.hoverBg },
         },
@@ -193,26 +266,28 @@ export const jvLightTheme = {
         root: { '&:last-child td': { borderBottom: 0 } },
       },
     },
-    // 自訂頁面直接用 MUI Table 的也要吃同一套語言（RaDatagrid 之外的表格）
     MuiTableCell: {
       styleOverrides: {
-        root: { borderBottom: `1px solid ${jvTokens.rowHairline}`, fontSize: '12.5px', color: jvTokens.textSecondary },
+        root: { borderBottom: `1px solid ${jvTokens.rowHairline}`, fontSize: '13px', color: jvTokens.textSecondary, fontVariantNumeric: 'tabular-nums' },
         head: {
-          color: jvTokens.muted,
-          fontSize: '11px',
-          fontWeight: 500,
-          letterSpacing: '.12em',
-          borderBottom: `1px solid ${jvTokens.hairline}`,
+          backgroundColor: jvTokens.tableHead,
+          color: jvTokens.caption,
+          fontSize: '12px',
+          fontWeight: 600,
+          letterSpacing: '.04em',
+          borderBottom: `1px solid ${jvTokens.cardBorder}`,
+          whiteSpace: 'nowrap',
         },
       },
     },
 
-    /* ---------- 輸入框：直角外框式，聚焦轉紫 ---------- */
+    /* ---------- 輸入框：圓角 8 外框式，聚焦轉紫 ---------- */
     MuiTextField: { defaultProps: { size: 'small' as const } },
     MuiOutlinedInput: {
       styleOverrides: {
         root: {
-          borderRadius: 0,
+          borderRadius: jvTokens.radius,
+          backgroundColor: '#ffffff',
           '& .MuiOutlinedInput-notchedOutline': { borderColor: jvTokens.border },
           '&:hover .MuiOutlinedInput-notchedOutline': { borderColor: jvTokens.muted },
           '&.Mui-focused .MuiOutlinedInput-notchedOutline': { borderColor: jvTokens.primary, borderWidth: 1 },
@@ -222,17 +297,16 @@ export const jvLightTheme = {
     MuiFilledInput: {
       styleOverrides: {
         root: {
-          borderRadius: 0,
-          borderTopLeftRadius: 0,
-          borderTopRightRadius: 0,
+          borderTopLeftRadius: jvTokens.radius,
+          borderTopRightRadius: jvTokens.radius,
         },
       },
     },
 
-    /* ---------- Chip / 狀態 pill：直角細框 ---------- */
+    /* ---------- Chip / 狀態 pill：圓角 6 ---------- */
     MuiChip: {
       styleOverrides: {
-        root: { borderRadius: 0, fontSize: '11px' },
+        root: { borderRadius: jvTokens.radiusChip, fontSize: '11.5px', fontWeight: 500 },
         outlined: { borderColor: jvTokens.border },
       },
     },
@@ -240,13 +314,18 @@ export const jvLightTheme = {
     /* ---------- 其他小件 ---------- */
     MuiLinearProgress: {
       styleOverrides: {
-        root: { borderRadius: 0, backgroundColor: jvTokens.track, height: 5 },
-        bar: { borderRadius: 0 },
+        root: { borderRadius: 999, backgroundColor: jvTokens.track, height: 5 },
+        bar: { borderRadius: 999 },
       },
     },
     MuiTooltip: {
       styleOverrides: {
-        tooltip: { borderRadius: 0, backgroundColor: jvTokens.text, fontSize: '11px' },
+        tooltip: { borderRadius: 6, backgroundColor: jvTokens.text, fontSize: '11.5px' },
+      },
+    },
+    MuiAlert: {
+      styleOverrides: {
+        root: { borderRadius: jvTokens.radius },
       },
     },
     MuiMenuItem: {
@@ -260,12 +339,13 @@ export const jvLightTheme = {
     },
     MuiTabs: {
       styleOverrides: {
-        indicator: { height: 3, backgroundColor: jvTokens.primary },
+        root: { minHeight: 44 },
+        indicator: { height: 3, borderRadius: 3, backgroundColor: jvTokens.primary },
       },
     },
     MuiTab: {
       styleOverrides: {
-        root: { textTransform: 'none' as const, letterSpacing: '.04em' },
+        root: { textTransform: 'none' as const, letterSpacing: '.02em', minHeight: 44, whiteSpace: 'nowrap', fontWeight: 600 },
       },
     },
   },
