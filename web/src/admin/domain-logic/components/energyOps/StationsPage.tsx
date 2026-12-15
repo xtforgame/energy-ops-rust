@@ -9,6 +9,7 @@ import RefreshIcon from '@mui/icons-material/Refresh';
 import AddIcon from '@mui/icons-material/Add';
 import UploadFileIcon from '@mui/icons-material/UploadFile';
 import { energyHttp, energyBase } from '@/api/energy';
+import { METER_DUPLICATE, METER_HELPER, meterError } from './meterEntry';
 import { useNotify, useTranslate } from 'react-admin';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { useSelection } from '@/platform/selection/store';
@@ -39,14 +40,14 @@ const SITE_TYPES = ['fishery', 'water', 'rooftop', 'other'];
 
 interface FormState {
   id?: number;
-  name: string; customerNumber: string; landownerId: string; noMeterException: boolean; noMeterReason: string;
+  name: string; customerNumber: string; landownerId: string;
   shortName: string; region: string; category: string; siteType: string; spvPayeeId: string;
   serviceDistrict: string; capacityKw: string; gridDate: string; serialNo: string; enabled: boolean;
   address: string;
 }
 
 const emptyForm: FormState = {
-  name: '', customerNumber: '', landownerId: '', noMeterException: false, noMeterReason: '', shortName: '', region: '', category: '', siteType: '',
+  name: '', customerNumber: '', landownerId: '', shortName: '', region: '', category: '', siteType: '',
   spvPayeeId: '', serviceDistrict: '', capacityKw: '', gridDate: '', serialNo: '', enabled: true, address: '',
 };
 
@@ -156,7 +157,7 @@ const StationsPage: React.FC = () => {
     // 編輯是整包送上來（後端：缺的欄位視同清空）——**一定要把現有值全部帶回表單**，
     // 不然使用者只改一個欄位，其他欄位（尤其序號，專案編號靠它）會被靜默清掉。
     setForm({
-      id: r.id, name: r.name, customerNumber: '', noMeterException: false, noMeterReason: '', landownerId: r.landownerId != null ? String(r.landownerId) : '',
+      id: r.id, name: r.name, customerNumber: '', landownerId: r.landownerId != null ? String(r.landownerId) : '',
       shortName: r.shortName ?? '', region: r.region ?? '', category: r.category ?? '', siteType: r.siteType ?? '',
       spvPayeeId: r.spvPayeeId ? String(r.spvPayeeId) : '', serviceDistrict: r.serviceDistrict ?? '',
       capacityKw: r.capacityKw ?? '', gridDate: r.gridDate ?? '', serialNo: r.serialNo != null ? String(r.serialNo) : '',
@@ -167,9 +168,8 @@ const StationsPage: React.FC = () => {
 
   const save = async () => {
     if (!orgId) return;
-    if (!form.id && ((!form.noMeterException && !form.customerNumber.replace(/[^a-z0-9]/gi, '')) || (form.noMeterException && !form.noMeterReason.trim()))) {
-      notify('請填電號；特殊無電號案場請勾選例外並填寫原因。', { type: 'error' }); return;
-    }
+    const invalidMeter = form.id ? null : meterError(form.customerNumber);
+    if (invalidMeter) { notify(invalidMeter, { type: 'error' }); return; }
     setSaving(true);
     try {
       const body: Record<string, unknown> = {
@@ -183,13 +183,13 @@ const StationsPage: React.FC = () => {
       if (form.id) {
         await energyHttp.patch(`${base}/stations/${form.id}`, body);
       } else {
-        await energyHttp.post(`${base}/stations`, { ...body, customerNumber: form.noMeterException ? null : form.customerNumber, noMeterException: form.noMeterException, noMeterReason: form.noMeterReason });
+        await energyHttp.post(`${base}/stations`, { ...body, customerNumber: form.customerNumber.trim() });
       }
       notify('ra.notification.updated', { type: 'info', messageArgs: { smart_count: 1 } });
       closeEdit();
       load(); readiness.reload();
     } catch (e: any) {
-      notify(({station_meter_duplicate: '這個電號已登記於現有案場，請搜尋原案場，不要重複新增。', station_meter_required: '請填電號；特殊無電號案場請勾選例外並填寫原因。'} as Record<string,string>)[apiErrorCode(e) || ''] || apiErrorCode(e) || e?.message || 'save failed', { type: 'error' });
+      notify(({station_meter_duplicate: METER_DUPLICATE, station_meter_required: METER_HELPER} as Record<string,string>)[apiErrorCode(e) || ''] || apiErrorCode(e) || e?.message || 'save failed', { type: 'error' });
     } finally {
       setSaving(false);
     }
@@ -336,12 +336,12 @@ const StationsPage: React.FC = () => {
             <Typography variant="body2" color="text.secondary">標 * 為必填；其餘可先留空，之後再補。</Typography>
             <TextField label={translate('energy.stations.name')} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} data-testid="station-form-name" required />
             {!form.id && (<>
-              <FormControlLabel control={<Switch checked={form.noMeterException} onChange={(e) => setForm({ ...form, noMeterException: e.target.checked })} />} label="特殊案場：來源文件沒有電號" />
-              {form.noMeterException ? <TextField required label="無電號原因" value={form.noMeterReason} onChange={(e) => setForm({ ...form, noMeterReason: e.target.value })} helperText="保留名稱對應；有多個候選時由人員選擇案場。" /> : <TextField required
-                label={translate('energy.bills.customerNumber')} value={form.customerNumber}
+              <TextField required
+                label={`${translate('energy.bills.customerNumber')}（或自訂唯一代號）`} value={form.customerNumber}
                 onChange={(e) => setForm({ ...form, customerNumber: e.target.value })} data-testid="station-form-customer-number"
-                helperText="必填，可輸入含連字號的電號；同一電號不可重複建立。"
-              />}
+                placeholder="例：NO-METER-01"
+                helperText={METER_HELPER}
+              />
             </>)}
             <FormControlLabel
               data-testid="station-form-enabled"

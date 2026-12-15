@@ -12,8 +12,12 @@ import { energyHttp, attachmentDownloadUrl } from '@/api/energy';
 import { useSelectedOrgId } from '@/platform/selection/store';
 import {
   Box, Alert, Chip, CircularProgress, Typography, TableRow, TableCell,
-  Button, Dialog, DialogTitle, DialogContent, DialogActions,
+  Button, Dialog, DialogTitle, DialogContent, DialogActions, IconButton, Stack, Tooltip,
 } from '@mui/material';
+import ZoomInIcon from '@mui/icons-material/ZoomIn';
+import ZoomOutIcon from '@mui/icons-material/ZoomOut';
+import FitScreenIcon from '@mui/icons-material/FitScreen';
+import OpenInFullIcon from '@mui/icons-material/OpenInFull';
 import { useTranslate, usePermissions } from 'react-admin';
 import { jvTokens } from '../../../themes/jvTheme';
 import { colorForField, fieldFill } from './fieldColors';
@@ -479,6 +483,23 @@ const SourceDoc: React.FC<SourceDocProps> = ({
  * `data-testid="source-preview"` 與框上的 `data-field` / `data-active`
  * 是既有 crawler 的探針，**搬家時一個字都不能改**。
  */
+/**
+ * **頁內縮放的倍率**（以「適寬」＝ 100% 為基準）。
+ *
+ * 縮放只改**包住整頁的那一層**的寬度：canvas 的 CSS 寬是 100%、框是相對座標的百分比，
+ * 兩者都量同一層 —— 所以放大到幾倍，框都跟著紙一起等比，永遠對在同一個數字上。
+ * canvas 依新寬度重畫（ResizeObserver），放大後字不會糊。
+ */
+export const SOURCE_ZOOM_STEPS = [1, 1.25, 1.5, 1.75, 2, 2.2] as const;
+export const SOURCE_ZOOM_MIN = SOURCE_ZOOM_STEPS[0];
+export const SOURCE_ZOOM_MAX = SOURCE_ZOOM_STEPS[SOURCE_ZOOM_STEPS.length - 1];
+export const stepSourceZoom = (z: number, dir: 1 | -1): number => {
+  if (dir > 0) return SOURCE_ZOOM_STEPS.find((v) => v > z + 1e-6) ?? SOURCE_ZOOM_MAX;
+  return [...SOURCE_ZOOM_STEPS].reverse().find((v) => v < z - 1e-6) ?? SOURCE_ZOOM_MIN;
+};
+/** 預覽框預設高度：跟著視窗，大螢幕的垂直空間拿來放整張 A4。 */
+export const SOURCE_PREVIEW_MAX_HEIGHT = 'calc(100vh - 180px)';
+
 export const SourcePreviewFrame: React.FC<{
   /** 左上角的小標（呼叫端自己翻譯，這裡不綁 i18n key）。 */
   label: string;
@@ -488,10 +509,13 @@ export const SourcePreviewFrame: React.FC<{
   focusField?: string | null;
   /** 框旁邊標什麼字（呼叫端翻譯）。 */
   boxLabel?: (field: string) => string;
-  /** 單欄（窄）時 A4 比例會把畫面吃掉。 */
-  maxHeight?: number;
+  /**
+   * 預覽框最高多高：數字（px）或 CSS 字串。預設跟著視窗（`calc(100vh - 180px)`），
+   * 不再鎖死 720px —— 大螢幕的垂直空間要拿來放整張 A4。
+   */
+  maxHeight?: number | string;
 }> = ({
-  label, attachmentId = null, boxes = [], focusField = null, boxLabel, maxHeight = 720,
+  label, attachmentId = null, boxes = [], focusField = null, boxLabel, maxHeight = SOURCE_PREVIEW_MAX_HEIGHT,
 }) => {
   const translate = useTranslate();
   const orgId = useSelectedOrgId();
@@ -503,6 +527,8 @@ export const SourcePreviewFrame: React.FC<{
   const [page, setPage] = React.useState(0);
   const [pageCount, setPageCount] = React.useState(0);
   const [zoomed, setZoomed] = React.useState(false);
+  /** 頁內縮放（1 ＝ 適寬）。放大之後在框內雙向捲動，不必開彈窗。 */
+  const [zoom, setZoom] = React.useState<number>(1);
   /**
    * **標註可以關掉。**
    *
@@ -529,6 +555,7 @@ export const SourcePreviewFrame: React.FC<{
     setPainted(false);
     setPage(0);
     setPageCount(0);
+    setZoom(1);
     (async () => {
       try {
         // 走**授權下載端點**（`ATTACHMENTS.md §4.2`）——
@@ -606,8 +633,52 @@ export const SourcePreviewFrame: React.FC<{
     </Box>
   ) : null;
 
+  /**
+   * 預覽工具列（在框**外面**上方）：−／目前倍率／＋／適寬，加一顆「放大檢視」開原本的彈窗。
+   * 每顆都 `stopPropagation`：工具列不能誤觸發框本身的「點一下開彈窗」。
+   */
+  const stop = (fn: () => void) => (e: React.MouseEvent) => { e.stopPropagation(); fn(); };
+  const toolbar = loaded && !failed ? (
+    <Stack
+      direction="row"
+      alignItems="center"
+      gap={0.5}
+      data-testid="source-zoom-toolbar"
+      onClick={(e) => e.stopPropagation()}
+      sx={{ mb: 0.75, flexWrap: 'wrap' }}
+    >
+      <Tooltip title="縮小">
+        <span>
+          <IconButton size="small" aria-label="縮小" data-testid="source-zoom-out" disabled={zoom <= SOURCE_ZOOM_MIN} onClick={stop(() => setZoom((z) => stepSourceZoom(z, -1)))}>
+            <ZoomOutIcon fontSize="small" />
+          </IconButton>
+        </span>
+      </Tooltip>
+      <Tooltip title="回到 100%（適寬）">
+        <Button size="small" variant="text" data-testid="source-zoom-level" data-zoom={zoom} onClick={stop(() => setZoom(1))} sx={{ minWidth: 56, fontVariantNumeric: 'tabular-nums' }}>
+          {`${Math.round(zoom * 100)}%`}
+        </Button>
+      </Tooltip>
+      <Tooltip title="放大">
+        <span>
+          <IconButton size="small" aria-label="放大" data-testid="source-zoom-in" disabled={zoom >= SOURCE_ZOOM_MAX} onClick={stop(() => setZoom((z) => stepSourceZoom(z, 1)))}>
+            <ZoomInIcon fontSize="small" />
+          </IconButton>
+        </span>
+      </Tooltip>
+      <Button size="small" variant="text" startIcon={<FitScreenIcon fontSize="small" />} data-testid="source-zoom-fit" onClick={stop(() => setZoom(1))}>
+        適寬
+      </Button>
+      <Box sx={{ flex: 1 }} />
+      <Button size="small" variant="text" startIcon={<OpenInFullIcon fontSize="small" />} data-testid="source-preview-open-zoom" onClick={stop(() => setZoomed(true))}>
+        放大檢視
+      </Button>
+    </Stack>
+  ) : null;
+
   return (
     <>
+      {toolbar}
       <Box
         data-testid="source-preview"
         data-focused={focusField ?? ''}
@@ -615,7 +686,9 @@ export const SourcePreviewFrame: React.FC<{
         data-page={page}
         data-page-count={pageCount}
         data-painted={painted ? '1' : '0'}
-        onClick={() => { if (loaded) setZoomed(true); }}
+        data-zoom={zoom}
+        // 適寬時點一下照舊開彈窗；放大之後點擊要留給捲動／閱讀，不再開彈窗。
+        onClick={() => { if (loaded && zoom === 1) setZoomed(true); }}
         sx={{
           position: 'relative',
           width: '100%',
@@ -626,10 +699,15 @@ export const SourcePreviewFrame: React.FC<{
           background: jvTokens.hoverBg,
           mb: 1.5,
           overflow: 'auto',
-          cursor: loaded ? 'zoom-in' : 'default',
+          cursor: loaded && zoom === 1 ? 'zoom-in' : 'default',
         }}
       >
-        {loaded && doc}
+        {/* 縮放層：canvas 與框量的是同一層的寬度，放大幾倍都一起等比。 */}
+        {loaded && (
+          <Box data-testid="source-zoom-layer" sx={{ width: `${zoom * 100}%`, maxWidth: 'none' }}>
+            {doc}
+          </Box>
+        )}
         {/* 抓到檔案、還沒畫好 —— 說出來。空白框跟「這張單沒有原始檔」長得一樣。 */}
         {loaded && isPdf && !painted && !failed && (
           <Box

@@ -23,6 +23,7 @@ import { stationRoute, ingestBatchRoute, executionRoute, billRoute } from './rou
 import FlowGraph from './FlowGraph';
 import ActionBar, { type TaskAction, type ActionBlocked } from './ActionBar';
 import FieldDiffGrid, { billFieldLabelKey, type ReviewField } from './FieldDiffGrid';
+import { ReviewSplitToggle, reviewGridSx, reviewLeftSx, useReviewSplit } from './reviewLayout';
 import BillDocTypeField from './BillDocTypeField';
 import BillReviewGroupField from './BillReviewGroupField';
 import EasyFlowApplication from './EasyFlowApplication';
@@ -203,6 +204,8 @@ const BillDetailBody: React.FC<BillDetailBodyProps> = ({ billId, onBack, queue }
   const [reason, setReason] = React.useState('');
   /** 增補 B-1：點右欄欄位 → 左欄原檔高亮那一格。 */
   const [focusField, setFocusField] = React.useState<string | null>(null);
+  /** 原檔／欄位比例（58/42 ↔ 68/32），記在 localStorage。 */
+  const [split, setSplit] = useReviewSplit();
   /** 增補 B-2：改金額 → 分支即時重算的結果。 */
   const [branch, setBranch] = React.useState<any>(null);
   /** 應付紀錄（US-6：財務要看得到「它是怎麼算的」）。 */
@@ -1212,59 +1215,21 @@ const BillDetailBody: React.FC<BillDetailBodyProps> = ({ billId, onBack, queue }
         而那個 `top: 1056 / 視窗 1100` 的擦邊數字就是徵兆 —— 數字與畫面矛盾時以畫面為準。
       */}
       <Box sx={{ containerType: 'inline-size' }}>
+      {/* 原檔／欄位比例（只在夠寬時出現；選擇記在 localStorage，抽屜與整頁共用）。 */}
+      <ReviewSplitToggle value={split} onChange={setSplit} />
       <Box
-        sx={{
-          /**
-           * **依容器寬度決定欄數，不是依視窗寬度。**
-           *
-           * 前一版是 `{ xs: 'block', md: 'grid' }` ＋ 固定 `360px 1fr` ——
-           * 那是為**整頁全寬**設計的。同一塊內容塞進 56% 寬的抽屜之後，
-           * 視窗還是 `md` 以上（所以照樣畫兩欄），但右欄只剩四百多 px，
-           * 「最終值」那一格被壓到只看得見前兩個字（`60000.00` 變成 `60`）。
-           *
-           * 視窗寬度回答不了「**這塊內容有多少空間**」——
-           * 同一個元件現在有兩個容器，只有容器查詢問得對。
-           */
-          // 真的很窄（手機）才堆疊 —— 這一頁本來就只給桌機用。
-          display: 'block',
-          '& > :not(:first-of-type)': { mt: 2 },
-          /**
-           * **抽屜（約 800px）也要維持雙欄。**
-           *
-           * 第一版把門檻設在 900px，於是抽屜退化成單欄堆疊 ——
-           * 而左欄的原檔示意圖是 `aspectRatio: 1/1.414`（A4），
-           * 一變成全寬就從 360px 高長到一千多 px，
-           * **把右邊的「辨識值 vs 最終值」整個推到看不見的地方**。
-           *
-           * 那比原本「欄位被壓扁」更糟：壓扁還看得到，推走就等於沒有。
-           * 而且 crawler 全綠 —— 它驗的是「抽屜開得起來」，
-           * 不是「打開之後**看得到要改的欄位**」。那條斷言後來補上了。
-           */
-          '@container (min-width: 640px)': {
-            display: 'grid',
-            // 抽屜裡左欄縮到 220，右欄才有足夠空間放四欄表格。
-            /**
-             * **左欄要一開始就夠大**。
-             *
-             * 320px 的 A4 讀不出紙上的數字 —— 於是「放大」變成必經動作，
-             * 而校對本來就是「左邊看紙、右邊改值」來回好幾次的事。
-             * 給到 480px（螢幕窄時退回 320）之後，多數欄位不點開就對得起來；
-             * 放大鏡留給真的要逐字核對的那一次。
-             */
-            /**
-             * 寬度用**容器的百分比**，不是 viewport 斷點。
-             *
-             * 這一格會出現在兩種寬度裡：整頁（~1150px）與佇列抽屜（明顯更窄）。
-             * 用 `md`/`lg` 斷點的話，抽屜裡拿到的是「整頁該有的寬度」——
-             * 於是欄位被擠到左欄下面，變成上下堆疊，而那正是 §8 驗收在守的東西。
-             * 34% 在整頁約 390px（讀得出紙上的數字），在抽屜裡也還有 300px 上下。
-             */
-            gridTemplateColumns: 'minmax(260px, 34%) 1fr',
-            gap: 2,
-            alignItems: 'start',
-            '& > :not(:first-of-type)': { mt: 0 },
-          },
-        }}
+        data-testid="review-split"
+        data-split={split}
+        /**
+         * **依容器寬度決定欄數，不是依視窗寬度**（同一塊內容會放在整頁與抽屜兩種寬度裡）。
+         *
+         * 歷史：先是 `{ xs: 'block', md: 'grid' }` 固定 360px，抽屜裡右欄被壓扁；
+         * 再改容器百分比 `minmax(260px, 34%)`，但 1920 大螢幕上原檔只剩 400 多 px，讀不出小字。
+         * 12/16 起原檔優先（58/42，可切 68/32），規則在 `reviewLayout.tsx`。
+         * 門檻 640px 以下單欄堆疊（手機）；抽屜（約 800px 以上）維持雙欄 ——
+         * 單欄時 A4 原檔會把「辨識值 vs 最終值」推到看不見的地方。
+         */
+        sx={reviewGridSx(split)}
       >
         {/*
           左欄本身**一定存在**，無論這張單有沒有掛原始檔案
@@ -1275,7 +1240,7 @@ const BillDetailBody: React.FC<BillDetailBodyProps> = ({ billId, onBack, queue }
           會在 seed 沒走過收件台的環境下量到 `null` ——
           而那會被誤讀成「版面壞了」。
         */}
-        <Card data-testid="review-left-column">
+        <Card data-testid="review-left-column" sx={reviewLeftSx}>
           <CardContent>
             <Typography variant="subtitle2" gutterBottom>{translate('energy.review.source')}</Typography>
             {/* **真的那份檔案** ＋ 欄位高亮（`RECOGNITION.md §7/§9-5`）。
