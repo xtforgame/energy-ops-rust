@@ -30,7 +30,7 @@ import FlowGraph from './FlowGraph';
 import ActionBar, { type TaskAction, type ActionBlocked } from './ActionBar';
 import FieldDiffGrid, { billFieldLabelKey, type ReviewField } from './FieldDiffGrid';
 import {
-  ReviewSplitToggle, ReviewWorkbench, WorkbenchAlert, WorkbenchBar, useReviewSplit,
+  ReviewSplitToggle, ReviewWorkbench, WhenVisible, WorkbenchAlert, WorkbenchBar, useReviewSplit, workbenchToolbarHeight,
   type WorkbenchLayout, type WorkbenchPane,
 } from './reviewLayout';
 import BillDocTypeField from './BillDocTypeField';
@@ -173,6 +173,8 @@ export interface BillDetailBodyProps {
    * 沒給就不畫（整頁路由沒有寬度切換與關閉鍵）。
    */
   chrome?: BillDetailChrome | null;
+  /** 精實列高（整頁路由：上面還有一條 AppBar，頂部列與工具列要更薄）。 */
+  dense?: boolean;
 }
 
 export interface BillDetailChrome {
@@ -186,7 +188,7 @@ export interface BillDetailChrome {
 }
 
 const BillDetailBody: React.FC<BillDetailBodyProps> = ({
-  billId, onBack, queue, chrome,
+  billId, onBack, queue, chrome, dense = false,
 }) => {
   const notify = useNotify();
   const translate = useTranslate();
@@ -937,7 +939,7 @@ const BillDetailBody: React.FC<BillDetailBodyProps> = ({
    * 不輪到我／已結束時不畫 —— 不畫按不動的按鈕（原因在流程分頁）。
    */
   const primaryAction = () => {
-    const sx = { whiteSpace: 'nowrap', flex: '0 0 auto', height: 32 } as const;
+    const sx = { whiteSpace: 'nowrap', flex: '0 0 auto', height: 28 } as const;
     if (!execution) {
       if (bill?.mode !== 'intake') return null;
       return (
@@ -1070,7 +1072,7 @@ const BillDetailBody: React.FC<BillDetailBodyProps> = ({
     </>
   );
 
-  const header = ({ phone, compact }: WorkbenchLayout) => {
+  const header = ({ phone, compact, dense: denseBar }: WorkbenchLayout) => {
     if (phone) {
       // 手機：兩列。第 1 列 返回＋案場名（單行截斷）＋狀態＋⋯＋關閉；第 2 列 副標＋主動作。
       return (
@@ -1092,6 +1094,7 @@ const BillDetailBody: React.FC<BillDetailBodyProps> = ({
     return (
       <Box data-testid="review-header" sx={{ flex: '0 0 auto' }}>
         <WorkbenchBar
+          dense={denseBar}
           left={(
             <>
               {backButton}
@@ -1106,8 +1109,8 @@ const BillDetailBody: React.FC<BillDetailBodyProps> = ({
             <>
               {!compact && (
                 <>
-                  <Button size="small" variant="outlined" data-testid="easyflow-prepare" onClick={() => efRef.current?.open()} sx={{ whiteSpace: 'nowrap', height: 30 }}>EasyFlow 申請表</Button>
-                  <Button size="small" variant="outlined" data-testid="rent-preview-open" onClick={() => rentRef.current?.open()} sx={{ whiteSpace: 'nowrap', height: 30 }}>租金付款預覽</Button>
+                  <Button size="small" variant="outlined" data-testid="easyflow-prepare" onClick={() => efRef.current?.open()} sx={{ whiteSpace: 'nowrap', height: 28 }}>EasyFlow 申請表</Button>
+                  <Button size="small" variant="outlined" data-testid="rent-preview-open" onClick={() => rentRef.current?.open()} sx={{ whiteSpace: 'nowrap', height: 28 }}>租金付款預覽</Button>
                   {refreshButton}
                 </>
               )}
@@ -1218,9 +1221,10 @@ const BillDetailBody: React.FC<BillDetailBodyProps> = ({
    * 左欄：**真的那份檔案**＋欄位高亮（`RECOGNITION.md §7/§9-5`）。五個模式都有，沒有例外
    * （`LIFECYCLE.md §6.7.2`）—— 主管核准的動作本質上就是拿螢幕上的數字對紙上的數字。
    */
-  const sourcePane = ({ phone }: WorkbenchLayout) => (
+  const sourcePane = ({ phone, dense: denseBar }: WorkbenchLayout) => (
     <SourcePreviewFrame
       fill
+      toolbarHeight={workbenchToolbarHeight(denseBar)}
       label={translate('energy.review.sourceLayout')}
       attachmentId={sourceAttachmentId}
       boxes={boxes}
@@ -1234,7 +1238,7 @@ const BillDetailBody: React.FC<BillDetailBodyProps> = ({
           {sourceHref && (
             <Box component="span" data-testid="review-source" data-attachment={sourceAttachmentId} sx={{ display: 'inline-flex', flex: '0 0 auto' }}>
               <Tooltip title={`${translate('energy.review.openSource')}（新分頁）`}>
-                <IconButton size="small" href={sourceHref} target="_blank" rel="noreferrer" data-testid="review-open-source" aria-label={translate('energy.review.openSource')} sx={{ width: 30, height: 30 }}>
+                <IconButton size="small" href={sourceHref} target="_blank" rel="noreferrer" data-testid="review-open-source" aria-label={translate('energy.review.openSource')} sx={{ width: 28, height: 28 }}>
                   <OpenInNewIcon fontSize="small" />
                 </IconButton>
               </Tooltip>
@@ -1483,7 +1487,8 @@ const BillDetailBody: React.FC<BillDetailBodyProps> = ({
         <>
           <Box component="details" open sx={{ mt: 1 }}>
             <Box component="summary" sx={{ cursor: 'pointer', fontWeight: 600, fontSize: 14, py: 0.5 }}>{translate('energy.review.flow')}：流程圖與目前關卡</Box>
-            <FlowGraph organizationId={orgId} executionId={execution.id} height={260} />
+            {/* 分頁剛切過來時才量得到寬度 —— 隱藏時就初始化的圖會縮在角落，所以看得見時重掛一次。 */}
+            <WhenVisible>{(shown) => <FlowGraph key={shown ? 'shown' : 'hidden'} organizationId={orgId} executionId={execution.id} height={260} />}</WhenVisible>
           </Box>
               {requirements.length > 0 && (
             <Box mt={2} data-testid="step-requirements">
@@ -1568,8 +1573,9 @@ const BillDetailBody: React.FC<BillDetailBodyProps> = ({
 
   /** (c) 附件 ｜ 稽核歷程 ｜ 血緣 ｜ 應付紀錄 —— 原本 4 個子頁籤整段搬過來。 */
   const extrasBody = (
-    <Box sx={{ '& .MuiTable-root': { minWidth: 420 }, '& .MuiTableContainer-root, & .eo-x': { overflowX: 'auto' } }}>
-          <Tabs value={tab} onChange={(_, v) => setTab(v)} variant="scrollable">
+    // 寬表格在窄欄（手機、30% 右欄）裡自己橫捲，不撐破整頁。
+    <Box data-testid="review-extras" sx={{ overflowX: 'auto', '& .MuiTable-root': { minWidth: 420 } }}>
+          <Tabs value={tab} onChange={(_, v) => setTab(v)} variant="scrollable" sx={{ minHeight: 36, '& .MuiTab-root': { minHeight: 36, py: 0, px: 1.25, minWidth: 0, fontSize: 13 } }}>
             {/* 計數要用**列出來的那一份**（`extraAttachments`）——
                 頁籤寫 2 而點開只有 1 筆，使用者會以為有一份載不出來。 */}
             <Tab label={`${translate('energy.review.tabAttachments')}（${extraAttachments.length}）`} />
@@ -1868,6 +1874,7 @@ const BillDetailBody: React.FC<BillDetailBodyProps> = ({
         panes={panes}
         pane={pane}
         onPaneChange={setPane}
+        dense={dense}
         phoneGroups={[
           { key: 'fields', label: '校對欄位', panes: ['fields'] },
           { key: 'other', label: '流程與其他', panes: ['flow', 'extras'] },

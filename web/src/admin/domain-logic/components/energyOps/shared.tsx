@@ -562,9 +562,11 @@ export const SourcePreviewFrame: React.FC<{
   toolbarExtra?: React.ReactNode;
   /** 沒有原檔時，舞台中央空態下方的插槽（補傳按鈕）。 */
   emptyExtra?: React.ReactNode;
+  /** 舞台模式的工具列高度（抽屜 36、整頁 32，與右欄分頁列對齊）。 */
+  toolbarHeight?: number;
 }> = ({
   label, attachmentId = null, boxes = [], focusField = null, boxLabel, maxHeight = SOURCE_PREVIEW_MAX_HEIGHT,
-  fill = false, toolbarExtra, emptyExtra,
+  fill = false, toolbarExtra, emptyExtra, toolbarHeight = 36,
 }) => {
   const translate = useTranslate();
   const orgId = useSelectedOrgId();
@@ -738,7 +740,7 @@ export const SourcePreviewFrame: React.FC<{
    * 手機上直接蓋住紙上的字與框線（12/16 退件第 2 點）。工具列絕不換行：窄的時候橫捲。
    */
   const stop = (fn: () => void) => (e: React.MouseEvent) => { e.stopPropagation(); fn(); };
-  const iconSx = fill ? { width: 30, height: 30 } : undefined;
+  const iconSx = fill ? { width: 28, height: 28 } : undefined;
   const zoomControls = (
     <>
       <Tooltip title="縮小（Ctrl／⌘＋滾輪）">
@@ -749,7 +751,7 @@ export const SourcePreviewFrame: React.FC<{
         </span>
       </Tooltip>
       <Tooltip title="回到 100%（適寬）">
-        <Button size="small" variant="text" data-testid="source-zoom-level" data-zoom={zoom} onClick={stop(() => setZoom(1))} sx={{ minWidth: fill ? 48 : 56, px: 0.5, height: fill ? 30 : undefined, fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
+        <Button size="small" variant="text" data-testid="source-zoom-level" data-zoom={zoom} onClick={stop(() => setZoom(1))} sx={{ minWidth: fill ? 48 : 56, px: 0.5, height: fill ? 28 : undefined, fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
           {`${Math.round(zoom * 100)}%`}
         </Button>
       </Tooltip>
@@ -782,7 +784,7 @@ export const SourcePreviewFrame: React.FC<{
       label={translate(showBoxes ? 'energy.review.boxesOn' : 'energy.review.boxesOff')}
       onClick={(e) => { e.stopPropagation(); setShowBoxes((v) => !v); }}
       sx={fill ? {
-        height: 26,
+        height: 24,
         flex: '0 0 auto',
         background: showBoxes ? '#F1EEF8' : '#fff',
         border: `1px solid ${showBoxes ? jvTokens.primary : jvTokens.border}`,
@@ -843,7 +845,7 @@ export const SourcePreviewFrame: React.FC<{
     return (
       <>
         <Box sx={{ display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0, minWidth: 0 }}>
-          {/* 唯一一列文件工具列（40px）：頁碼｜標註｜縮放｜插槽｜全螢幕。絕不換行。 */}
+          {/* 唯一一列文件工具列（36px；整頁 32px）：頁碼｜標註｜縮放｜插槽｜全螢幕。絕不換行。 */}
           <Stack
             direction="row"
             alignItems="center"
@@ -851,7 +853,7 @@ export const SourcePreviewFrame: React.FC<{
             data-testid="source-doc-toolbar"
             onClick={(e) => e.stopPropagation()}
             sx={{
-              height: 40, minHeight: 40, flex: '0 0 auto', px: 1, whiteSpace: 'nowrap',
+              height: toolbarHeight, minHeight: toolbarHeight, flex: '0 0 auto', px: 1, whiteSpace: 'nowrap',
               borderBottom: `1px solid ${jvTokens.border}`, background: '#fff',
               overflowX: 'auto', overflowY: 'hidden', scrollbarWidth: 'none',
               '&::-webkit-scrollbar': { display: 'none' },

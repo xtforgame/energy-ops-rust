@@ -96,6 +96,7 @@ export const ReviewSplitToggle: React.FC<{ value: ReviewSplit; onChange: (v: Rev
         onChange={(_, v: ReviewSplit | null) => { if (v) onChange(v); }}
         data-testid="review-split-toggle"
         aria-label="原檔／欄位比例"
+        sx={{ gap: 0.25, '& .MuiToggleButtonGroup-grouped': { ml: '0 !important', borderRadius: '6px !important', border: `1px solid ${jvTokens.border} !important` } }}
       >
         {(Object.keys(REVIEW_SPLITS) as ReviewSplit[]).map((k) => (
           <ToggleButton
@@ -119,6 +120,11 @@ export interface WorkbenchLayout {
   /** 次要按鈕要收進「⋯」選單（容器 < 1180，含手機）。 */
   compact: boolean;
   width: number;
+  /**
+   * 精實列高（整頁路由：上面還有一條 AppBar）—— 頂部列 36、文件工具列與右欄分頁 32；
+   * 抽屜與送件全視窗是 44／36。
+   */
+  dense: boolean;
 }
 
 export interface WorkbenchPane {
@@ -153,18 +159,24 @@ export interface ReviewWorkbenchProps {
   /** 受控的右欄分頁（不給就自己記）。 */
   pane?: string;
   onPaneChange?: (key: string) => void;
+  /** 精實列高（見 `WorkbenchLayout.dense`）。 */
+  dense?: boolean;
 }
+
+/** 文件工具列與右欄分頁列的高度（兩條對齊成同一條線）。 */
+export const workbenchToolbarHeight = (dense: boolean) => (dense ? 32 : 36);
 
 export const ReviewWorkbench: React.FC<ReviewWorkbenchProps> = ({
   header, alerts, source: sourceProp, panes: panesProp, phoneGroups, sourceLabel = '原檔預覽', split,
   rootTestId = 'review-workbench', splitTestId = 'review-split', leftTestId, splitData,
-  pane: paneProp, onPaneChange,
+  pane: paneProp, onPaneChange, dense = false,
 }) => {
   const [rootRef, measured] = useElementWidth<HTMLDivElement>();
   const width = measured || fallbackWidth();
   const phone = width < WORKBENCH_PHONE_MAX;
   const compact = width < WORKBENCH_COMPACT_MAX;
-  const layout: WorkbenchLayout = { phone, compact, width };
+  const layout: WorkbenchLayout = { phone, compact, width, dense: dense && !phone };
+  const barH = workbenchToolbarHeight(layout.dense);
   const source = typeof sourceProp === 'function' ? sourceProp(layout) : sourceProp;
   const panes = typeof panesProp === 'function' ? panesProp(layout) : panesProp;
 
@@ -201,6 +213,8 @@ export const ReviewWorkbench: React.FC<ReviewWorkbenchProps> = ({
             value={phoneTab}
             onChange={(_, v: string | null) => { if (v) setPhoneTab(v); }}
             data-testid="review-phone-tabs"
+            // 分段之間留縫、不用 MUI 群組的 -1px 疊邊（量測要零重疊）。
+            sx={{ gap: 0.75, '& .MuiToggleButtonGroup-grouped': { ml: '0 !important', border: `1px solid ${jvTokens.border} !important`, borderRadius: '8px !important' }, '& .Mui-selected': { borderColor: `${jvTokens.primary} !important`, color: `${jvTokens.primary} !important`, background: '#F1EEF8 !important', fontWeight: 700 } }}
           >
             {[{ key: 'source', label: sourceLabel }, ...groups].map((g) => (
               <ToggleButton
@@ -253,8 +267,8 @@ export const ReviewWorkbench: React.FC<ReviewWorkbenchProps> = ({
               variant="fullWidth"
               data-testid="review-pane-tabs"
               sx={{
-                minHeight: 40, flex: '0 0 auto', borderBottom: `1px solid ${jvTokens.border}`,
-                '& .MuiTab-root': { minHeight: 40, py: 0, fontSize: 13, whiteSpace: 'nowrap', textTransform: 'none' },
+                minHeight: barH, height: barH, flex: '0 0 auto', borderBottom: `1px solid ${jvTokens.border}`,
+                '& .MuiTab-root': { minHeight: barH, height: barH, py: 0, fontSize: 13, whiteSpace: 'nowrap', textTransform: 'none' },
               }}
             >
               {panes.map((p) => (
@@ -284,14 +298,16 @@ export const ReviewWorkbench: React.FC<ReviewWorkbenchProps> = ({
                 data-testid={`review-pane-${p.key}`}
                 data-active={paneVisible(p.key) ? '1' : '0'}
                 sx={{
-                  display: paneVisible(p.key) ? (phone ? 'block' : 'flex') : 'none',
+                  display: paneVisible(p.key) ? 'flex' : 'none',
                   flexDirection: 'column',
-                  ...(phone ? {} : { flex: 1, minHeight: 0 }),
+                  // 手機：整欄一起捲；有底列的那一頁在內容短時也把底列推到最底（`1 0 auto`），長的時候底列 sticky 貼底。
+                  // 沒有底列的頁（流程與其他）照內容高度排，不分攤空白。
+                  ...(phone ? { flex: p.footer ? '1 0 auto' : '0 0 auto' } : { flex: 1, minHeight: 0 }),
                 }}
               >
                 <Box sx={{
                   px: phone ? 1.5 : 2, py: 1.5, minWidth: 0,
-                  ...(phone ? {} : { flex: 1, minHeight: 0, overflowY: 'auto', overflowX: 'hidden' }),
+                  ...(phone ? { flex: p.footer ? '1 0 auto' : '0 0 auto' } : { flex: 1, minHeight: 0, overflowY: 'auto', overflowX: 'hidden' }),
                 }}
                 >
                   {p.body}
@@ -400,4 +416,16 @@ export const WorkbenchAlert: React.FC<{
       {action && <Box sx={{ flex: '0 0 auto', display: 'flex', alignItems: 'center' }}>{action}</Box>}
     </Box>
   );
+};
+
+/**
+ * 子元件只在自己**看得見（有寬度）**之後才算「顯示過」—— 給隱藏分頁裡要量尺寸的東西
+ * （流程圖：隱藏時初始化會縮在角落）。children 收到 `shown`，可拿來當 key 重掛。
+ * 內容一律掛著（探針還在），只是多一次重掛。
+ */
+export const WhenVisible: React.FC<{ children: (shown: boolean) => React.ReactNode }> = ({ children }) => {
+  const [ref, width] = useElementWidth<HTMLDivElement>();
+  const [shown, setShown] = React.useState(false);
+  React.useEffect(() => { if (width > 0) setShown(true); }, [width]);
+  return <Box ref={ref}>{children(shown)}</Box>;
 };

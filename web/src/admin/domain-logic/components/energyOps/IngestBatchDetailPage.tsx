@@ -548,8 +548,8 @@ const IngestBatchDetailPage: React.FC = () => {
               {hasBill && !compact && (
                 <Tooltip title={previewHint}>
                   <Stack direction="row" gap={0.5}>
-                    <Button size="small" variant="outlined" data-testid="easyflow-prepare" onClick={() => efRef.current?.open()} sx={{ whiteSpace: 'nowrap', height: 30 }}>EasyFlow 申請表</Button>
-                    <Button size="small" variant="outlined" data-testid="rent-preview-open" onClick={() => rentRef.current?.open()} sx={{ whiteSpace: 'nowrap', height: 30 }}>租金付款預覽</Button>
+                    <Button size="small" variant="outlined" data-testid="easyflow-prepare" onClick={() => efRef.current?.open()} sx={{ whiteSpace: 'nowrap', height: 28 }}>EasyFlow 申請表</Button>
+                    <Button size="small" variant="outlined" data-testid="rent-preview-open" onClick={() => rentRef.current?.open()} sx={{ whiteSpace: 'nowrap', height: 28 }}>租金付款預覽</Button>
                   </Stack>
                 </Tooltip>
               )}
@@ -606,7 +606,7 @@ const IngestBatchDetailPage: React.FC = () => {
             <ReviewSplitToggle value={split} onChange={setSplit} />
             {sourceHref && (
               <Tooltip title={`${translate('energy.review.openSource')}（新分頁）`}>
-                <IconButton size="small" href={sourceHref} target="_blank" rel="noreferrer" data-testid="ingest-open-source" aria-label={translate('energy.review.openSource')} sx={{ width: 30, height: 30 }}>
+                <IconButton size="small" href={sourceHref} target="_blank" rel="noreferrer" data-testid="ingest-open-source" aria-label={translate('energy.review.openSource')} sx={{ width: 28, height: 28 }}>
                   <OpenInNewIcon fontSize="small" />
                 </IconButton>
               </Tooltip>
