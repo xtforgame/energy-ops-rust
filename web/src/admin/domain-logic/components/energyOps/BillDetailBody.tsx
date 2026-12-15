@@ -1,7 +1,7 @@
 import * as React from 'react';
 import {
-  Box, Card, CardContent, Typography, Button, Table, TableHead, TableBody, TableRow, TableCell,
-  Stack, Tooltip, IconButton, TextField, Alert, Tabs, Tab, Chip, Divider, MenuItem, Select,
+  Box, Typography, Button, Table, TableHead, TableBody, TableRow, TableCell,
+  Stack, Tooltip, IconButton, TextField, Alert, Tabs, Tab, Chip, MenuItem, Select, Menu,
   Dialog, DialogTitle, DialogContent, DialogActions,
 } from '@mui/material';
 import RefreshIcon from '@mui/icons-material/Refresh';
@@ -10,6 +10,12 @@ import DownloadIcon from '@mui/icons-material/Download';
 import SaveIcon from '@mui/icons-material/Save';
 import InboxIcon from '@mui/icons-material/MoveToInbox';
 import LinkIcon from '@mui/icons-material/Link';
+import CloseIcon from '@mui/icons-material/Close';
+import OpenInFullIcon from '@mui/icons-material/OpenInFull';
+import CloseFullscreenIcon from '@mui/icons-material/CloseFullscreen';
+import MoreHorizIcon from '@mui/icons-material/MoreHoriz';
+import OpenInNewIcon from '@mui/icons-material/OpenInNew';
+import InfoOutlinedIcon from '@mui/icons-material/InfoOutlined';
 import { energyHttp, energyBase, attachmentDownloadUrl, uploadViaStorage } from '@/api/energy';
 import { useNotify, useTranslate } from 'react-admin';
 import { useNavigate } from 'react-router-dom';
@@ -23,10 +29,13 @@ import { stationRoute, ingestBatchRoute, executionRoute, billRoute } from './rou
 import FlowGraph from './FlowGraph';
 import ActionBar, { type TaskAction, type ActionBlocked } from './ActionBar';
 import FieldDiffGrid, { billFieldLabelKey, type ReviewField } from './FieldDiffGrid';
-import { ReviewSplitToggle, reviewGridSx, reviewLeftSx, useReviewSplit } from './reviewLayout';
+import {
+  ReviewSplitToggle, ReviewWorkbench, WorkbenchAlert, WorkbenchBar, useReviewSplit,
+  type WorkbenchLayout, type WorkbenchPane,
+} from './reviewLayout';
 import BillDocTypeField from './BillDocTypeField';
 import BillReviewGroupField from './BillReviewGroupField';
-import EasyFlowApplication from './EasyFlowApplication';
+import EasyFlowApplication, { type PreviewTriggerHandle } from './EasyFlowApplication';
 import RentPaymentPreview from './RentPaymentPreview';
 // 第四個「接縫」：欄位在原檔上的位置。mock 也是介面 —— 真 OCR 接上時這頁不用改。
 import {
@@ -159,9 +168,26 @@ export interface BillDetailBodyProps {
   onBack?: () => void;
   /** 有值 ＝ 佇列模式（在「我的工作」的抽屜裡）。 */
   queue?: BillDetailQueue | null;
+  /**
+   * 容器（抽屜）交進來的控制項 —— 畫進**唯一的頂部列**，不再另疊一層 header。
+   * 沒給就不畫（整頁路由沒有寬度切換與關閉鍵）。
+   */
+  chrome?: BillDetailChrome | null;
 }
 
-const BillDetailBody: React.FC<BillDetailBodyProps> = ({ billId, onBack, queue }) => {
+export interface BillDetailChrome {
+  /** 「第 N / M 筆」佇列進度（`drawer-progress`）。 */
+  progress?: string;
+  /** 抽屜寬度：全螢幕 ↔ 側邊 56%（`drawer-width-toggle`）。 */
+  width?: 'full' | 'side';
+  onToggleWidth?: () => void;
+  /** 關閉抽屜（`drawer-close`）。 */
+  onClose?: () => void;
+}
+
+const BillDetailBody: React.FC<BillDetailBodyProps> = ({
+  billId, onBack, queue, chrome,
+}) => {
   const notify = useNotify();
   const translate = useTranslate();
   const navigate = useNavigate();
@@ -679,6 +705,14 @@ const BillDetailBody: React.FC<BillDetailBodyProps> = ({ billId, onBack, queue }
    * 欄位那一區（「為什麼不能改」）與動作列（「為什麼沒有按鈕」）。
    * 抄兩份的話，日後只會有一邊被更新。
    */
+  /** `modeReason` 的那一句（純文字；給精簡一行的版面與 tooltip 用）。 */
+  const modeText = () => (bill?.modeReason ? translate(`energy.modeReason.${bill.modeReason.code}`, {
+    _: translate('energy.modeReason.generic'),
+    nodeName: bill.modeReason.nodeName ?? '—',
+    assigneeHint: bill.modeReason.assigneeHint ?? translate('energy.actionBlocked.someoneElse'),
+    at: bill.modeReason.at ?? '—',
+  }) : translate('energy.review.noOpenTask'));
+
   const modeSentence = () => {
     if (!bill?.modeReason) {
       return (
@@ -749,10 +783,40 @@ const BillDetailBody: React.FC<BillDetailBodyProps> = ({ billId, onBack, queue }
     } catch (e: any) { notify(apiErrorCode(e) || 'discard failed', { type: 'error' }); }
   };
 
-  if (!bill && !loading) {
+  /** EasyFlow／租金預覽的對話框常駐掛著，頂部列與「⋯」選單只負責開。 */
+  const efRef = React.useRef<PreviewTriggerHandle | null>(null);
+  const rentRef = React.useRef<PreviewTriggerHandle | null>(null);
+  const [menuAnchor, setMenuAnchor] = React.useState<HTMLElement | null>(null);
+  /** 右欄分頁（受控：警示條的「看路線」要能切過去）。 */
+  const [pane, setPane] = React.useState('fields');
+
+  /** 頂部列的左右兩個控制項：返回、關閉（抽屜）。載入中／找不到也要有，不然抽屜關不掉。 */
+  const backButton = onBack ? (
+    <IconButton size="small" data-testid="detail-back" onClick={onBack} aria-label="返回"><ArrowBackIcon fontSize="small" /></IconButton>
+  ) : null;
+  const closeButton = chrome?.onClose ? (
+    // Esc 由 MUI 的 Drawer 處理；這顆是滑鼠的出口。
+    <IconButton size="small" data-testid="drawer-close" onClick={chrome.onClose} aria-label="關閉"><CloseIcon fontSize="small" /></IconButton>
+  ) : null;
+  const progressChip = chrome?.progress ? (
+    <Typography
+      component="span"
+      variant="caption"
+      data-testid="drawer-progress"
+      sx={{
+        flex: '0 0 auto', px: 0.75, py: 0.25, borderRadius: 1, fontWeight: 700,
+        background: jvTokens.hoverBg, color: jvTokens.primary, whiteSpace: 'nowrap',
+      }}
+    >
+      {chrome.progress}
+    </Typography>
+  ) : null;
+
+  if (!bill) {
     return (
-      <EnergyPageFrame orgId={orgId} denied={denied} loading={loading}>
-        <Alert severity="info">{translate('energy.review.notFound')}</Alert>
+      <EnergyPageFrame orgId={orgId} denied={denied} loading={loading} fullBleed>
+        <WorkbenchBar left={<>{backButton}{progressChip}</>} right={closeButton} />
+        {!loading && <Box p={2}><Alert severity="info">{translate('energy.review.notFound')}</Alert></Box>}
       </EnergyPageFrame>
     );
   }
@@ -773,17 +837,13 @@ const BillDetailBody: React.FC<BillDetailBodyProps> = ({ billId, onBack, queue }
   const queueActionBar = () => {
     if (!queue) return null;
     // 還沒認領 —— 先讓他看，看完再認領。
+    // 〔認領並開始處理〕在**頂部列**（`queue-claim`，全頁只有一顆）—— 這裡只說下一步。
     if (queue.claimable && !queue.claimedByMe) {
       return (
         <Stack direction="row" gap={1} flexWrap="wrap" data-testid="queue-actions">
-          <Button
-            variant="contained"
-            size="small"
-            data-testid="queue-claim"
-            onClick={claimAndStart}
-          >
-            {translate('energy.myWork.claimAndStart')}
-          </Button>
+          <Typography variant="body2" color="text.secondary" data-testid="review-claim-hint">
+            看完原檔與欄位後，按上方「{translate('energy.myWork.claimAndStart')}」開始處理。
+          </Typography>
         </Stack>
       );
     }
@@ -859,17 +919,494 @@ const BillDetailBody: React.FC<BillDetailBodyProps> = ({ billId, onBack, queue }
     );
   };
 
-  /** 「辨識值 vs 最終值」的一列。這是整頁的核心。 */
+  /** 推進／退回動作的共用入口（頂部捷徑與流程分頁的 ActionBar 打同一個）。 */
+  const fireAction = (a: TaskAction, then?: 'next' | 'close') => {
+    if (a.requiresReason) { setReason(''); setPendingThen(then); setPendingAction(a); return; }
+    runAction(a, undefined, then);
+  };
 
+  /**
+   * **頂部列的主流程動作**（全頁只有一份）。
+   *
+   * | 狀態 | 畫什麼 |
+   * |---|---|
+   * | 未送審（`intake`） | 〔核對無誤，進入審核〕`review-submit` |
+   * | 待認領 | 〔認領並開始處理〕`review-claim`（佇列模式 `queue-claim`） |
+   * | 審核中、輪到我 | 第一個推進動作的捷徑 `header-primary-action`（完整 ActionBar 在「流程與簽核」） |
+   *
+   * 不輪到我／已結束時不畫 —— 不畫按不動的按鈕（原因在流程分頁）。
+   */
+  const primaryAction = () => {
+    const sx = { whiteSpace: 'nowrap', flex: '0 0 auto', height: 32 } as const;
+    if (!execution) {
+      if (bill?.mode !== 'intake') return null;
+      return (
+        <Tooltip title={!bill?.stationId ? translate('energy.review.needsMatch') : ''}>
+          <span style={{ display: 'inline-flex' }}>
+            <Button variant="contained" size="small" disabled={!bill?.stationId || submitting} data-testid="review-submit" onClick={submitBill} sx={sx}>
+              核對無誤，進入審核
+            </Button>
+          </span>
+        </Tooltip>
+      );
+    }
+    if (execution.status === 'completed' || !openTaskId) return null;
+    if (queue ? (queue.claimable && !queue.claimedByMe) : (claimState?.claimable && !claimState.claimedByMe)) {
+      return (
+        <Button variant="contained" size="small" data-testid={queue ? 'queue-claim' : 'review-claim'} onClick={claimAndStart} sx={sx}>
+          {translate('energy.myWork.claimAndStart')}
+        </Button>
+      );
+    }
+    const adv = [...actions].sort((a, b) => a.sortOrder - b.sortOrder).find((a) => a.kind === 'advance');
+    if (!adv) return null;
+    const label = translate(adv.labelKey, { _: adv.actionKey });
+    return (
+      <Button
+        variant="contained"
+        size="small"
+        data-testid="header-primary-action"
+        data-action={adv.actionKey}
+        onClick={() => fireAction(adv, queue ? 'next' : undefined)}
+        sx={sx}
+      >
+        {queue ? translate('energy.myWork.actAndNext', { label }) : label}
+      </Button>
+    );
+  };
 
-  return (
-    <EnergyPageFrame orgId={orgId} denied={denied} loading={loading}>
-      {bill && !denied && <>
-      <Card sx={{ mt: 2 }}>
-        <CardContent>
-          <Typography variant="subtitle2" gutterBottom>{translate('energy.review.flow')}</Typography>
-          {/* 增補 B-2：改金額 → **這條路線立刻重算**。
-              「改成 12 萬會多一關高層加簽」要在**按送審之前**看到。 */}
+  const stationName = bill?.station?.name || bill?.customerNumberRaw || `#${billId}`;
+  const customerNo = bill?.station?.customerNumber || bill?.customerNumberRaw || null;
+  const batchText = bill?.ingest?.batchId != null ? translate('energy.review.fromBatch', {
+    file: bill.ingest.originalFilename ?? '',
+    who: bill.ingest.submittedByName ?? '—',
+    when: String(bill.ingest.submittedAt ?? '').slice(0, 10),
+  }) : '';
+  const openBatch = () => bill?.ingest && navigate(ingestBatchRoute(bill.ingest.batchId, bill.ingest.itemId));
+  const sourceHref = sourceAttachmentId ? attachmentDownloadUrl(sourceAttachmentId, orgId) : null;
+
+  /** 案場名 —— **只印一次**。有案場時它本身就是麵包屑（單 → 案場，`IA.md §5`）。 */
+  const titleNode = bill?.station ? (
+    <Box
+      component="button"
+      type="button"
+      data-testid="review-open-station"
+      data-workbench-title="1"
+      title={`${stationName}（開啟案場）`}
+      onClick={() => navigate(stationRoute(bill.station!.id))}
+      sx={{
+        all: 'unset', cursor: 'pointer', fontWeight: 700, fontSize: 16, color: jvTokens.text,
+        minWidth: 80, flex: '0 1 auto', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+        '&:hover': { color: jvTokens.primary, textDecoration: 'underline' },
+        '&:focus-visible': { outline: `2px solid ${jvTokens.primary}` },
+      }}
+    >
+      {stationName}
+    </Box>
+  ) : (
+    <Box component="span" data-workbench-title="1" title={stationName} sx={{ fontWeight: 700, fontSize: 16, minWidth: 80, flex: '0 1 auto', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+      {stationName}
+    </Box>
+  );
+
+  /** 電號／合約號 —— 精簡一行，有才顯示。 */
+  const metaNode = (customerNo || bill?.contractId != null) ? (
+    <Typography
+      component="span"
+      variant="caption"
+      data-testid="review-meta"
+      title={[customerNo && `${translate('energy.bills.customerNumber')} ${customerNo}`, bill?.contractId != null && `${translate('energy.bills.contractNo')} ${bill?.contractNo || `#${bill?.contractId}`}`].filter(Boolean).join('・')}
+      sx={{ color: jvTokens.caption, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', minWidth: 0, flex: '0 1 auto', fontVariantNumeric: 'tabular-nums' }}
+    >
+      {customerNo && <>{translate('energy.bills.customerNumber')} {customerNo}</>}
+      {customerNo && bill?.contractId != null && '・'}
+      {/* S1：有案場有合約時，詳情要看得到比對到哪一份合約。 */}
+      {bill?.contractId != null && <>{translate('energy.bills.contractNo')} <span data-testid="bill-contract-no">{bill?.contractNo || `#${bill.contractId}`}</span></>}
+    </Typography>
+  ) : null;
+
+  /** 「這張單怎麼來的」—— 回**那一批**送件（`LIFECYCLE.md §7.6`）。完整檔名在 tooltip。 */
+  const batchButton = bill?.ingest?.batchId != null ? (
+    <Tooltip title={batchText}>
+      <Button size="small" startIcon={<InboxIcon fontSize="small" />} data-testid="bill-open-batch" onClick={openBatch} sx={{ whiteSpace: 'nowrap', flex: '0 0 auto', minWidth: 0, px: 1 }}>
+        來源送件
+      </Button>
+    </Tooltip>
+  ) : null;
+
+  const refreshButton = (
+    <Tooltip title={translate('ra.action.refresh')}>
+      <span><IconButton size="small" onClick={load} disabled={loading} aria-label="重新整理"><RefreshIcon fontSize="small" /></IconButton></span>
+    </Tooltip>
+  );
+
+  const widthToggle = chrome?.onToggleWidth ? (
+    <Tooltip title={chrome.width === 'side' ? '大畫面（全螢幕）' : '縮回側邊寬（56%）'}>
+      <IconButton size="small" data-testid="drawer-width-toggle" data-width={chrome.width} onClick={chrome.onToggleWidth} aria-label="切換抽屜寬度">
+        {chrome.width === 'side' ? <OpenInFullIcon fontSize="small" /> : <CloseFullscreenIcon fontSize="small" />}
+      </IconButton>
+    </Tooltip>
+  ) : null;
+
+  /** 「⋯」更多：窄的時候把次要按鈕收進來（手機與 56% 側邊抽屜）。 */
+  const moreMenu = (phone: boolean) => (
+    <>
+      <IconButton size="small" data-testid="review-more" aria-label="更多" onClick={(e) => setMenuAnchor(e.currentTarget)}><MoreHorizIcon fontSize="small" /></IconButton>
+      <Menu anchorEl={menuAnchor} open={!!menuAnchor} onClose={() => setMenuAnchor(null)}>
+        <MenuItem data-testid="easyflow-prepare" onClick={() => { setMenuAnchor(null); efRef.current?.open(); }}>預覽 EasyFlow 申請表</MenuItem>
+        <MenuItem data-testid="rent-preview-open" onClick={() => { setMenuAnchor(null); rentRef.current?.open(); }}>預覽地主租金付款</MenuItem>
+        {phone && sourceHref && (
+          <MenuItem component="a" href={sourceHref} target="_blank" rel="noreferrer" data-testid="review-open-source" onClick={() => setMenuAnchor(null)}>
+            {translate('energy.review.openSource')}（新分頁）
+          </MenuItem>
+        )}
+        {bill?.ingest?.batchId != null && (
+          <MenuItem data-testid="bill-open-batch" onClick={() => { setMenuAnchor(null); openBatch(); }} sx={{ whiteSpace: 'normal', maxWidth: 320 }}>
+            {batchText}
+          </MenuItem>
+        )}
+        <MenuItem onClick={() => { setMenuAnchor(null); load(); }}>{translate('ra.action.refresh')}</MenuItem>
+      </Menu>
+    </>
+  );
+
+  const header = ({ phone, compact }: WorkbenchLayout) => {
+    if (phone) {
+      // 手機：兩列。第 1 列 返回＋案場名（單行截斷）＋狀態＋⋯＋關閉；第 2 列 副標＋主動作。
+      return (
+        <Box data-testid="review-header" sx={{ flex: '0 0 auto', borderBottom: `1px solid ${jvTokens.border}` }}>
+          <WorkbenchBar
+            bordered={false}
+            left={<>{backButton}{titleNode}<Box sx={{ flex: '0 0 auto' }}><StatusChip i18nKey="energy.reviewStatus" value={bill?.reviewStatus} /></Box></>}
+            right={<>{moreMenu(true)}{closeButton}</>}
+          />
+          <WorkbenchBar
+            dense
+            bordered={false}
+            left={<>{progressChip}{metaNode}</>}
+            right={primaryAction()}
+          />
+        </Box>
+      );
+    }
+    return (
+      <Box data-testid="review-header" sx={{ flex: '0 0 auto' }}>
+        <WorkbenchBar
+          left={(
+            <>
+              {backButton}
+              {progressChip}
+              {titleNode}
+              <Box sx={{ flex: '0 0 auto' }}><StatusChip i18nKey="energy.reviewStatus" value={bill?.reviewStatus} /></Box>
+              {metaNode}
+              {!compact && batchButton}
+            </>
+          )}
+          right={(
+            <>
+              {!compact && (
+                <>
+                  <Button size="small" variant="outlined" data-testid="easyflow-prepare" onClick={() => efRef.current?.open()} sx={{ whiteSpace: 'nowrap', height: 30 }}>EasyFlow 申請表</Button>
+                  <Button size="small" variant="outlined" data-testid="rent-preview-open" onClick={() => rentRef.current?.open()} sx={{ whiteSpace: 'nowrap', height: 30 }}>租金付款預覽</Button>
+                  {refreshButton}
+                </>
+              )}
+              {compact && moreMenu(false)}
+              {widthToggle}
+              {primaryAction()}
+              {closeButton}
+            </>
+          )}
+        />
+      </Box>
+    );
+  };
+
+  /**
+   * **警示條** —— 只在觸發時出現，一條一行；正常單據佔 0px。
+   * 句子完整放 `title`（滑過看全文），動作鈕在右邊。
+   */
+  const removedRoute = (branch?.removed ?? []).length > 0;
+  const alerts = (
+    <>
+      {/* `FRONTEND.md §2.85`：**未綁定流程的案場收不了單** —— 在人做完工之前就要說。
+          S2：找不到生效合約跟「尚未綁定流程」是兩種提示，不要混在一起。 */}
+      {bill?.binding?.bound === false && bill.binding.reason === 'no_contract' && (
+        <WorkbenchAlert
+          testId="no-contract-warning"
+          text={translate('energy.review.noContractWarn', {
+            station: bill.binding.stationName ?? bill.binding.customerNumber ?? '',
+            from: bill.binding.billingPeriodStart ?? '—',
+            to: bill.binding.billingPeriodEnd ?? '—',
+          })}
+          action={bill?.canEditSubject ? (
+            <Button size="small" data-testid="bill-rematch" sx={{ color: jvTokens.warn, whiteSpace: 'nowrap', height: 26 }} onClick={rematch}>
+              {translate('energy.review.rematch')}
+            </Button>
+          ) : undefined}
+        />
+      )}
+      {bill?.binding?.bound === false && bill.binding.reason === 'no_binding' && (
+        <WorkbenchAlert
+          testId="no-binding-warning"
+          text={translate('energy.review.noBindingWarn', { station: bill.binding.stationName ?? bill.binding.customerNumber ?? '' })}
+        />
+      )}
+      {/* **這張單沒有經過重複檢查**（`LIFECYCLE.md §6.3.5`）：核准的人要知道系統沒幫他擋過。 */}
+      {!bill?.businessKey && (
+        <WorkbenchAlert testId="review-no-business-key" text={translate('energy.review.noBusinessKey')} />
+      )}
+      {/* 沒指認案場 ＝ 例外件。指認的動作**就在這裡**（§7.4）—— 只說問題不給出口，使用者只能關掉頁面。 */}
+      {!bill?.stationId && (
+        <WorkbenchAlert
+          testId="review-needs-match"
+          text={bill?.stationNameMatch?.status === 'ambiguous'
+            ? `原單未提供電號，名稱對應到 ${bill.stationNameMatch.candidates.length} 個案場，請選擇；不會自動猜測。`
+            : bill?.stationNameMatch?.status === 'unmatched'
+              ? '原單未提供電號，名稱未找到唯一對應案場。已保留辨識資料，請指定案場。'
+              : translate('energy.review.needsMatch')}
+          action={bill?.canEditSubject ? (
+            <Button size="small" startIcon={<LinkIcon />} data-testid="review-match-station" sx={{ color: jvTokens.warn, whiteSpace: 'nowrap', height: 26 }} onClick={openMatch}>
+              {translate('energy.unmatched.match')}
+            </Button>
+          ) : undefined}
+        />
+      )}
+      {/* `FRONTEND.md §2.86`：**改金額改變了審批路線** —— 多一關燒橘、少一關金色。
+          少一關比多一關更需要看見（規避大額控管最省事的辦法）；不擋、不跳確認框。 */}
+      {routeChanged && (
+        <WorkbenchAlert
+          testId="review-route-changed"
+          tone={removedRoute ? 'gold' : 'warn'}
+          data={{ direction: removedRoute ? 'removed' : 'added' }}
+          text={`${translate('energy.review.fieldRouteChanged')}：${[
+            ...(branch?.nodes ?? []).filter((n: any) => n.added).map((n: any) => translate('energy.review.branchAdded', { name: n.name })),
+            ...(branch?.removed ?? []).map((n: any) => translate('energy.review.branchRemoved', { name: n.name })),
+          ].join('、')}${removedRoute ? ` —— ${translate('energy.review.branchRemovedHint')}` : ''}`}
+          action={<Button size="small" sx={{ whiteSpace: 'nowrap', height: 26, color: 'inherit' }} onClick={() => setPane('flow')}>看路線</Button>}
+        />
+      )}
+    </>
+  );
+
+  /** 沒有原檔時的出口 —— 只說「沒有」不給補的方法，使用者唯一能做的就是關掉頁面。 */
+  const noSourceSlot = (
+    <Stack gap={1} alignItems="center" data-testid="review-no-source">
+      <Typography variant="body2" color="text.secondary">{translate('energy.review.noSource')}</Typography>
+      {/* `canAddAttachment` 比 `canEditSubject` **寬**：`act` 不能改欄位，但補得了件。 */}
+      {bill?.canAddAttachment && execution && (
+        <>
+          <input
+            ref={sourceInputRef}
+            type="file"
+            hidden
+            data-testid="review-source-input"
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              if (f) uploadAttachment(f, 'source');
+            }}
+          />
+          <Button size="small" variant="contained" disabled={uploading} data-testid="review-upload-source" onClick={() => sourceInputRef.current?.click()}>
+            {translate('energy.review.uploadSource')}
+          </Button>
+        </>
+      )}
+    </Stack>
+  );
+
+  /**
+   * 左欄：**真的那份檔案**＋欄位高亮（`RECOGNITION.md §7/§9-5`）。五個模式都有，沒有例外
+   * （`LIFECYCLE.md §6.7.2`）—— 主管核准的動作本質上就是拿螢幕上的數字對紙上的數字。
+   */
+  const sourcePane = ({ phone }: WorkbenchLayout) => (
+    <SourcePreviewFrame
+      fill
+      label={translate('energy.review.sourceLayout')}
+      attachmentId={sourceAttachmentId}
+      boxes={boxes}
+      focusField={focusField}
+      // 框旁邊標**欄位名**：不標的話使用者看到一個框，但不知道那是哪一格的。
+      boxLabel={(f) => translate(billFieldLabelKey(f, bill?.templateId), { _: f })}
+      emptyExtra={noSourceSlot}
+      toolbarExtra={phone ? null : (
+        <>
+          <ReviewSplitToggle value={split} onChange={setSplit} />
+          {sourceHref && (
+            <Box component="span" data-testid="review-source" data-attachment={sourceAttachmentId} sx={{ display: 'inline-flex', flex: '0 0 auto' }}>
+              <Tooltip title={`${translate('energy.review.openSource')}（新分頁）`}>
+                <IconButton size="small" href={sourceHref} target="_blank" rel="noreferrer" data-testid="review-open-source" aria-label={translate('energy.review.openSource')} sx={{ width: 30, height: 30 }}>
+                  <OpenInNewIcon fontSize="small" />
+                </IconButton>
+              </Tooltip>
+            </Box>
+          )}
+        </>
+      )}
+    />
+  );
+
+  /** `review-mode-reason`：`readonly` **一定要印出原因**（`LIFECYCLE.md §6.4`），精簡成一行。 */
+  const modeReasonLine = !bill?.canEditSubject && bill?.modeReason ? (
+    <Box
+      data-testid="review-mode-reason"
+      data-mode={bill?.mode ?? ''}
+      data-code={bill?.modeReason?.code ?? ''}
+      sx={{ minWidth: 0, flex: 1, overflow: 'hidden' }}
+    >
+      <Typography
+        variant="caption"
+        data-testid="review-actions-reason"
+        data-mode={bill?.mode ?? ''}
+        data-code={bill?.modeReason?.code ?? ''}
+        title={modeText()}
+        sx={{ display: 'block', color: jvTokens.caption, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+      >
+        {modeText()}
+      </Typography>
+    </Box>
+  ) : null;
+
+  const saveButton = (phone: boolean) => (
+    <Button
+      size="small"
+      variant="contained"
+      startIcon={phone ? undefined : <SaveIcon />}
+      disabled={!dirty || !bill?.canEditSubject}
+      onClick={save}
+      data-testid="review-save"
+      sx={{ whiteSpace: 'nowrap', height: phone ? 40 : 32, ...(phone ? { flex: 1 } : { flex: '0 0 auto' }) }}
+    >
+      {translate('energy.review.save')}
+    </Button>
+  );
+  const markButton = (phone: boolean) => (
+    <Button
+      size="small"
+      variant="outlined"
+      disabled={(!bill?.canEditSubject && !(bill?.mode === 'readonly' && bill?.modeReason?.code === 'finished')) || !bill?.stationId || bill?.reviewStatus === 'reviewed'}
+      onClick={markReviewed}
+      data-testid="review-mark"
+      sx={{ whiteSpace: 'nowrap', height: phone ? 40 : 32, ...(phone ? { flex: 1 } : { flex: '0 0 auto' }) }}
+    >
+      {translate('energy.review.markReviewed')}
+    </Button>
+  );
+
+  /**
+   * (a) 校對欄位 —— 首屏直接看到全部核心欄位。
+   * 先講「這份辨識可不可信」，再講單別／組別，再講「值對不對」。
+   */
+  const fieldsBody = (phone: boolean) => (
+    <Box sx={{ containerType: 'inline-size' }}>
+      {phone && modeReasonLine && <Box mb={1}>{modeReasonLine}</Box>}
+      <RecognitionNote summary={recognition} compact />
+      {/* **單別是這張單最重要的一個辨識結果** —— 它決定要開哪些流程，必須在送審前改得動。 */}
+      <Box sx={{
+        display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: 1, mb: 1,
+        '@container (min-width: 520px)': { gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1.4fr)', alignItems: 'start' },
+      }}
+      >
+        <BillReviewGroupField compact base={base} billId={billId} value={bill?.reviewGroup ?? null}
+          editable={!!bill?.canEditSubject && (bill?.executions ?? []).length === 0} onSaved={load} />
+        <BillDocTypeField
+          compact
+          orgId={orgId}
+          billId={bill?.id ?? null}
+          docType={bill?.docType ?? null}
+          recognizedDocType={bill?.recognizedDocType ?? null}
+          binding={bill?.binding ?? null}
+          // 單別的可改與否**比其他欄位嚴**：流程一開就鎖（後端算的）。
+          editable={bill?.docTypeEditable !== false && !!bill?.canEditSubject}
+          started={(bill?.executions ?? []).length > 0}
+          onSaved={load}
+        />
+      </Box>
+      <Stack direction="row" alignItems="center" gap={0.5} sx={{ mb: 0.5, minWidth: 0 }}>
+        <Typography variant="subtitle2" sx={{ fontWeight: 700, whiteSpace: 'nowrap' }}>{translate('energy.review.compare')}</Typography>
+        <Tooltip title={translate('energy.review.compareHint')}>
+          <InfoOutlinedIcon sx={{ fontSize: 16, color: jvTokens.muted }} data-testid="review-compare-hint" />
+        </Tooltip>
+      </Stack>
+      {/* 「辨識值 vs 最終值」是**全站唯一一份**（`FieldDiffGrid`）—— 送件的就地校對 render 同一個元件。 */}
+      <FieldDiffGrid
+        key={billId}
+        fields={reviewFields}
+        templateId={bill?.templateId}
+        // 哪些欄位在紙上找得到位置 —— 色點實心／空心靠它。
+        boxedFields={boxes.map((b) => b.field)}
+        ocrExtracted={bill?.ocrExtracted}
+        ocrRaw={bill?.ocrRaw}
+        changedFields={bill?.changedFields}
+        draft={draft}
+        onChange={(f, v) => setDraft({ ...draft, [f]: v })}
+        editable={!!bill?.canEditSubject}
+        rowTestId="review-field"
+        inputTestId={(f) => `final-${f}`}
+        ocrTestId="ocr-value"
+        notExtractedLabel={translate('energy.review.notExtracted')}
+        // 增補 B-1：點這一列 → 左欄原檔把對應位置框起來、捲到中央。
+        focusedField={focusField as any}
+        onFocusField={(f) => setFocusField(f)}
+        extraMark={(f) => (
+          // `FRONTEND.md §2.86`：在**欄位那一列**也標出來 —— 正在改數字的人才看得到。
+          f === 'totalAmount' && routeChanged ? (
+            <Chip
+              size="small"
+              data-testid="field-route-changed"
+              data-direction={removedRoute ? 'removed' : 'added'}
+              label={translate('energy.review.fieldRouteChanged')}
+              sx={{
+                mb: 0.5,
+                display: 'flex',
+                background: removedRoute ? jvTokens.gold : jvTokens.warn,
+                color: removedRoute ? '#000' : '#fff',
+                fontWeight: 700,
+                height: 20,
+              }}
+            />
+          ) : null
+        )}
+      />
+      {/* 卡 B S3：電費單明細（DB-088～DB-107 加契約編號／區處），同一套「辨識值 vs 最終值」規則。 */}
+      <Box component="details" sx={{ mt: 1.5 }} data-testid="review-detail-section">
+        <Box component="summary" sx={{ cursor: 'pointer', py: 0.75, fontWeight: 600, fontSize: 14 }}>
+          {translate('energy.bills.detailTitle')}（{BILL_DETAIL_FIELD_KEYS.length}）
+        </Box>
+        <FieldDiffGrid
+          key={billId}
+          fields={BILL_DETAIL_FIELD_KEYS}
+          ocrExtracted={bill?.ocrExtracted}
+          ocrRaw={bill?.ocrRaw}
+          changedFields={bill?.detailChangedFields}
+          draft={detailDraft as any}
+          onChange={(f, v) => setDetailDraft({ ...detailDraft, [f]: v })}
+          editable={!!bill?.canEditSubject}
+          rowTestId="review-detail-field"
+          inputTestId={(f) => `final-detail-${f}`}
+          ocrTestId="ocr-detail-value"
+          notExtractedLabel={translate('energy.review.notExtracted')}
+        />
+      </Box>
+    </Box>
+  );
+
+  const fieldsFooter = (phone: boolean) => (phone ? (
+    // 手機：底部單排兩顆主鍵，flex:1、不換行。
+    <Stack direction="row" gap={1} data-testid="review-footer">
+      {saveButton(true)}
+      {markButton(true)}
+    </Stack>
+  ) : (
+    <Stack direction="row" gap={1} alignItems="center" data-testid="review-footer" sx={{ minWidth: 0 }}>
+      {saveButton(false)}
+      {markButton(false)}
+      {modeReasonLine}
+    </Stack>
+  ));
+
+  /** (b) 流程與簽核 —— 路線預覽、流程圖、本關要求、缺項、動作列，一樣不少。 */
+  const flowBody = (
+    <Box>
           {branch?.available && (
             <Box
               data-testid="branch-preview"
@@ -942,567 +1479,96 @@ const BillDetailBody: React.FC<BillDetailBodyProps> = ({ billId, onBack, queue }
               )}
             </Box>
           )}
-          {execution ? (
-            <>
-              <Box component="details" sx={{ mt: 1 }}><Box component="summary" sx={{ cursor: 'pointer' }}>查看流程圖與目前關卡</Box><FlowGraph organizationId={orgId} executionId={execution.id} height={240} /></Box>
-              {/* 「本關要求」：這一關必傳的附件類別、必填欄位，缺的標紅（流程引擎 S1）。
-                  按鈕照常可按，缺東西按下去才擋（S2）——不在這裡就 disable 按鈕。 */}
+      {execution ? (
+        <>
+          <Box component="details" open sx={{ mt: 1 }}>
+            <Box component="summary" sx={{ cursor: 'pointer', fontWeight: 600, fontSize: 14, py: 0.5 }}>{translate('energy.review.flow')}：流程圖與目前關卡</Box>
+            <FlowGraph organizationId={orgId} executionId={execution.id} height={260} />
+          </Box>
               {requirements.length > 0 && (
-                <Box mt={2} data-testid="step-requirements">
-                  <Typography variant="caption" sx={{ fontWeight: 700, display: 'block', mb: 0.5 }}>
-                    {translate('energy.stepRequirements.title')}
+            <Box mt={2} data-testid="step-requirements">
+              <Typography variant="caption" sx={{ fontWeight: 700, display: 'block', mb: 0.5 }}>
+                {translate('energy.stepRequirements.title')}
+              </Typography>
+              <Stack direction="row" gap={0.75} flexWrap="wrap">
+                {requirements.map((r: any, i: number) => {
+                  const label = r.type === 'attachment'
+                    ? translate(`energy.attachmentCategory.${r.category}`, { _: r.category })
+                    : translate(r.labelKey, { _: r.path });
+                  return (
+                    <Chip
+                      key={`req-${r.type}-${r.type === 'attachment' ? r.category : r.path}-${i}`}
+                      size="small"
+                      data-testid="req-item"
+                      data-met={r.met ? '1' : '0'}
+                      label={`${r.met ? '✓' : '✗'} ${label}`}
+                      variant="outlined"
+                      sx={r.met
+                        ? { color: jvTokens.caption, borderColor: jvTokens.border }
+                        : { color: jvTokens.warn, borderColor: jvTokens.warn, fontWeight: 700 }}
+                    />
+                  );
+                })}
+              </Stack>
+            </Box>
+          )}
+          {/* 被擋提示（S2）：按動作被 422 step_requirements_unmet 擋下時，逐項列出缺項。 */}
+          {requirementsBlocked && (
+            <Alert
+              severity="warning"
+              data-testid="step-requirements-blocked"
+              sx={{ mt: 1.5, border: `1px solid ${jvTokens.warn}`, backgroundColor: 'transparent', color: jvTokens.warn }}
+            >
+              {translate('energy.stepRequirements.blocked')}
+              {'：'}
+              {[
+                ...requirementsBlocked.missingAttachments.map((c) => translate(`energy.attachmentCategory.${c}`, { _: c })),
+                ...requirementsBlocked.missingFields.map((p) => {
+                  const match = requirements.find((r: any) => r.type === 'field' && r.path === p);
+                  return match ? translate(match.labelKey, { _: p }) : p;
+                }),
+              ].join('、')}
+            </Alert>
+          )}
+          {/* 動作按鈕在**圖外** —— 流程圖不是操作介面（`FRONTEND.md §3`）。
+              不畫按不動的按鈕：不能做時 `ActionBar` 改印那一句原因（C7 增補 A）。 */}
+          <Box mt={2} data-testid="review-actions" data-count={openTaskId ? actions.length : 0}>
+            {execution.status === 'completed' ? (
+              <Alert severity="success" data-testid="review-completed">辨識資料已審核通過。資料齊全時已自動建立 EF 填表任務；可開啟上方 EasyFlow 表單查看進度與缺項，尚未送出 EasyFlow。</Alert>
+            ) : openTaskId ? (
+              queue ? queueActionBar() : (
+                // 還沒認領：〔認領並開始處理〕在頂部列（`review-claim`），這裡不畫按了會 403 的動作。
+                claimState?.claimable && !claimState.claimedByMe ? (
+                  <Typography variant="body2" color="text.secondary" data-testid="review-claim-hint">
+                    看完原檔與欄位後，按上方「{translate('energy.myWork.claimAndStart')}」開始處理。
                   </Typography>
-                  <Stack direction="row" gap={0.75} flexWrap="wrap">
-                    {requirements.map((r: any, i: number) => {
-                      const label = r.type === 'attachment'
-                        ? translate(`energy.attachmentCategory.${r.category}`, { _: r.category })
-                        : translate(r.labelKey, { _: r.path });
-                      return (
-                        <Chip
-                          key={`req-${r.type}-${r.type === 'attachment' ? r.category : r.path}-${i}`}
-                          size="small"
-                          data-testid="req-item"
-                          data-met={r.met ? '1' : '0'}
-                          label={`${r.met ? '✓' : '✗'} ${label}`}
-                          variant="outlined"
-                          sx={r.met
-                            ? { color: jvTokens.caption, borderColor: jvTokens.border }
-                            : { color: jvTokens.warn, borderColor: jvTokens.warn, fontWeight: 700 }}
-                        />
-                      );
-                    })}
-                  </Stack>
-                </Box>
-              )}
-              {/* 被擋提示（S2）：按動作被 422 step_requirements_unmet 擋下時，逐項列出缺項。 */}
-              {requirementsBlocked && (
-                <Alert
-                  severity="warning"
-                  data-testid="step-requirements-blocked"
-                  sx={{ mt: 1.5, border: `1px solid ${jvTokens.warn}`, backgroundColor: 'transparent', color: jvTokens.warn }}
-                >
-                  {translate('energy.stepRequirements.blocked')}
-                  {'：'}
-                  {[
-                    ...requirementsBlocked.missingAttachments.map((c) => translate(`energy.attachmentCategory.${c}`, { _: c })),
-                    ...requirementsBlocked.missingFields.map((p) => {
-                      const match = requirements.find((r: any) => r.type === 'field' && r.path === p);
-                      return match ? translate(match.labelKey, { _: p }) : p;
-                    }),
-                  ].join('、')}
-                </Alert>
-              )}
-              {/* 動作按鈕在**圖外** —— 流程圖不是操作介面（`FRONTEND.md §3`）。
-                  而且**不畫按不動的按鈕**：不能做時 `ActionBar` 會改印那一句原因
-                  （C7 增補 A —— 這是它必須出現的三個地方之一）。 */}
-              <Box mt={2} data-testid="review-actions" data-count={openTaskId ? actions.length : 0}>
-                {execution.status === 'completed' ? (
-                  <Alert severity="success" data-testid="review-completed">辨識資料已審核通過。資料齊全時已自動建立 EF 填表任務；可開啟下方表單查看進度與缺項，尚未送出 EasyFlow。</Alert>
-                ) : openTaskId ? (
-                  queue ? queueActionBar() : (
-                    /**
-                     * **還沒認領就只給「認領並開始處理」**，不畫那些按了會 403 的動作。
-                     * 與佇列抽屜同一套語意（`LIFECYCLE.md §8.5`：認領是「開始處理」的
-                     * 第一步）—— 兩邊不一致的話，同一件事在兩個入口的行為會不同。
-                     */
-                    claimState?.claimable && !claimState.claimedByMe ? (
-                      <Stack direction="row" gap={1} flexWrap="wrap">
-                        <Button
-                          variant="contained"
-                          size="small"
-                          data-testid="review-claim"
-                          onClick={claimAndStart}
-                        >
-                          {translate('energy.myWork.claimAndStart')}
-                        </Button>
-                      </Stack>
-                    ) : (
-                      <ActionBar
-                        actions={actions}
-                        blocked={blocked}
-                        onAction={(a) => {
-                          if (a.requiresReason) { setReason(''); setPendingAction(a); return; }
-                          runAction(a);
-                        }}
-                      />
-                    )
-                  )
                 ) : (
-                  // 沒有開著的關卡（走完了、或計算節點正在跑）——
-                  // 這時「為什麼沒有按鈕」是**頁面層**的問題，答案在 `modeReason`。
-                  modeSentence()
-                )}
-              </Box>
-            </>
-          ) : (
-            /**
-             * 還沒送審。`intake` 模式的人**要能直接送**（那是這一頁的出口）；
-             * 其他人看到的是 `notSubmitted` 那一句。
-             */
-            <Stack gap={1} data-testid="review-no-execution">
-              {/* `intake` 的 `modeReason` 是 null（沒有什麼要解釋的，送審鍵就在旁邊）。
-                  這裡若無條件呼叫 `modeSentence()`，還沒送審的單會印出
-                  「目前這一關沒有待處理的任務」—— 而它根本還沒有任何一關。 */}
-              {bill?.modeReason && modeSentence()}
-              {bill?.mode === 'intake' && (
-                <Box>
-                  <Button
-                    variant="contained"
-                    size="small"
-                    disabled={!bill?.stationId || submitting}
-                    data-testid="review-submit"
-                    onClick={submitBill}
-                  >
-                    核對無誤，進入審核
-                  </Button>
-                  {!bill?.stationId && (
-                    <Typography variant="caption" color="text.secondary" display="block" mt={0.5}>
-                      {translate('energy.review.needsMatch')}
-                    </Typography>
-                  )}
-                </Box>
-              )}
-            </Stack>
-          )}
-        </CardContent>
-      </Card>
-      </>}
-      {bill && !denied && <Box sx={{ mb: 2, display: 'flex', flexWrap: 'wrap', gap: 1, '& > .MuiButton-root': { ml: 0 } }}><EasyFlowApplication key={`${orgId}-${billId}`} base={base} billId={billId} autoOpen={openApprovedPreview} stationId={bill.stationId} /><RentPaymentPreview key={`rent-${orgId}-${billId}`} base={base} billId={billId} /></Box>}
-      {/* 這一頁綁在哪一條流程上 —— 看不見，但驗收指名得到。
-          多流程之後這裡是會出錯的地方（`TASKS.md #76`），而錯了的畫面
-          看起來完全正常：只是動作變少了。 */}
-      <span
-        hidden
-        data-testid="bill-detail-execution"
-        data-execution-id={execution?.id ?? ''}
-        data-workflow-key={execution?.workflowKey ?? ''}
-      />
-      {/* 窄螢幕擋板（`FRONTEND.md §8-3`）—— 這頁的雙欄在手機上沒有意義。 */}
-      <Alert severity="info" sx={{ display: { xs: 'flex', md: 'none' }, mb: 2 }}>
-        {translate('energy.review.desktopOnly')}
-      </Alert>
-
-      {/* `FRONTEND.md §2.85`：**未綁定流程的案場收不了單** ——
-          這個錯誤原本要到**送審那一刻**才爆（`no_binding_for_business_date`），
-          那時候承辦已經校對完整張單了。
-          **在人已經做完工才告訴他做不了，是最貴的失敗時機。** */}
-      {/* S2：找不到生效合約 —— 跟「尚未綁定流程」是兩種各自的提示，不要混在一起。 */}
-      {bill?.binding?.bound === false && bill.binding.reason === 'no_contract' && (
-        <Alert
-          severity="warning"
-          data-testid="no-contract-warning"
-          sx={{
-            mb: 2,
-            color: jvTokens.warn,
-            border: `1px solid ${jvTokens.warn}`,
-            backgroundColor: 'transparent',
-          }}
-        >
-          {translate('energy.review.noContractWarn', {
-            station: bill.binding.stationName ?? bill.binding.customerNumber ?? '',
-            from: bill.binding.billingPeriodStart ?? '—',
-            to: bill.binding.billingPeriodEnd ?? '—',
-          })}
-          {bill?.canEditSubject && (
-            <Button size="small" data-testid="bill-rematch" sx={{ ml: 1, color: jvTokens.warn }} onClick={rematch}>
-              {translate('energy.review.rematch')}
-            </Button>
-          )}
-        </Alert>
-      )}
-      {bill?.binding?.bound === false && bill.binding.reason === 'no_binding' && (
-        <Alert
-          severity="warning"
-          data-testid="no-binding-warning"
-          sx={{
-            mb: 2,
-            color: jvTokens.warn,
-            border: `1px solid ${jvTokens.warn}`,
-            backgroundColor: 'transparent',
-          }}
-        >
-          {translate('energy.review.noBindingWarn', {
-            station: bill.binding.stationName ?? bill.binding.customerNumber ?? '',
-          })}
-        </Alert>
-      )}
-
-      <Stack direction="row" alignItems="center" justifyContent="space-between" mb={2}>
-        <Stack direction="row" alignItems="center" gap={1}>
-          {/* 返回**由容器決定**：路由頁回清單、抽屜是關掉自己。
-              沒給 onBack 就不畫 —— 一顆不知道會去哪的返回鍵比沒有更糟。 */}
-          {onBack && (
-            <IconButton data-testid="detail-back" onClick={onBack}><ArrowBackIcon /></IconButton>
-          )}
-          <Typography variant="h6">
-            {bill?.station?.name || bill?.customerNumberRaw || `#${billId}`}
-          </Typography>
-          <StatusChip i18nKey="energy.reviewStatus" value={bill?.reviewStatus} />
-          {/* 麵包屑：單 → 案場 → 地主（`IA.md §5` 矩陣的 P3 那一列）。
-              沒有它，使用者要回選單才找得到這張單屬於誰 —— 而那正是「孤島」的定義。 */}
-          {bill?.station && (
-            <Button
-              size="small"
-              data-testid="review-open-station"
-              onClick={() => navigate(stationRoute(bill.station!.id))}
-            >
-              {bill.station.name}
-            </Button>
-          )}
-          {/* 地主**刻意不在這裡**：`getBill` 沒有回地主（單只認案場），
-              而「單 → 案場 → 地主」這條路 P11 已經接好了 ——
-              為了少一次點擊在這裡多查一次 DB 不划算。 */}
-          {/* 「這張單怎麼來的」—— 回**那一批**送件（`LIFECYCLE.md §7.6`）。
-              前一版連到的是送單紀錄的**清單頁**，等於把「回到來源」變成
-              「回到一堆來源裡自己找」。方向是不對稱的：一批送件 → 多張電費單（1:N），
-              但一張電費單**只會有一個來源送件** —— 所以這裡是一條麵包屑不是一個清單。
-              舊單／遷移進來的單沒有上游批次，這時**不顯示**（不要畫一顆點不動的按鈕）。 */}
-          {bill?.ingest?.batchId != null && (
-            <Button
-              size="small"
-              startIcon={<InboxIcon fontSize="small" />}
-              data-testid="bill-open-batch"
-              onClick={() => navigate(ingestBatchRoute(bill.ingest!.batchId, bill.ingest!.itemId))}
-            >
-              {translate('energy.review.fromBatch', {
-                file: bill.ingest.originalFilename ?? '',
-                who: bill.ingest.submittedByName ?? '—',
-                when: String(bill.ingest.submittedAt ?? '').slice(0, 10),
-              })}
-            </Button>
+                  <ActionBar actions={actions} blocked={blocked} onAction={(a) => fireAction(a)} />
+                )
+              )
+            ) : (
+              // 沒有開著的關卡（走完了、或計算節點正在跑）—— 答案在 `modeReason`。
+              modeSentence()
+            )}
+          </Box>
+        </>
+      ) : (
+        // 還沒送審：`intake` 的出口〔核對無誤，進入審核〕在頂部列；其他人看到 `notSubmitted` 那一句。
+        <Stack gap={1} data-testid="review-no-execution" mt={1}>
+          {bill?.modeReason && modeSentence()}
+          {bill?.mode === 'intake' && (
+            <Typography variant="body2" color="text.secondary">
+              {bill?.stationId ? '校對完成後，按上方「核對無誤，進入審核」送出；送出後這裡會顯示流程圖與簽核動作。' : translate('energy.review.needsMatch')}
+            </Typography>
           )}
         </Stack>
-        <Tooltip title={translate('ra.action.refresh')}>
-          <IconButton onClick={load} disabled={loading}><RefreshIcon /></IconButton>
-        </Tooltip>
-      </Stack>
-
-      {/**
-        * **這張單沒有經過重複檢查**（`LIFECYCLE.md §6.3.5`）。
-        *
-        * `businessKey` 為 null ＝ 抽不到電號或計費期間 → 去重整段**放行**。
-        * 那是刻意的（不然那張單永遠送不出去），但**核准的人也需要知道** ——
-        * 他按下去的那一刻是最後一道關，而系統在這一張上沒有幫他擋過任何東西。
-        *
-        * 只在載入完成後判斷：`bill` 還是 null 時畫出來會閃一下假警告。
-        */}
-      {bill && !bill.businessKey && (
-        <Alert
-          severity="warning"
-          icon={false}
-          data-testid="review-no-business-key"
-          sx={{
-            mb: 2,
-            color: jvTokens.warn,
-            border: '1px solid',
-            borderColor: jvTokens.warn,
-            backgroundColor: 'transparent',
-          }}
-        >
-          {translate('energy.review.noBusinessKey')}
-        </Alert>
       )}
+    </Box>
+  );
 
-      {/* ---- 雙欄：左原檔 / 右辨識值 vs 最終值 ---- */}
-      {/*
-        **`containerType` 一定要在父層。**
-        CSS 的規則是「容器只對**後代**生效」—— 元素不能用 `@container` 查詢自己。
-        第一版把 `containerType` 跟 `@container` 寫在同一個 Box 上，
-        於是查詢永遠不成立、永遠走單欄，而畫面上那張 A4 比例的示意圖
-        變全寬之後把欄位推到一千多 px 以下。
-
-        當時 crawler 是綠的（欄位「勉強」還在視窗內），
-        而那個 `top: 1056 / 視窗 1100` 的擦邊數字就是徵兆 —— 數字與畫面矛盾時以畫面為準。
-      */}
-      <Box sx={{ containerType: 'inline-size' }}>
-      {/* 原檔／欄位比例（只在夠寬時出現；選擇記在 localStorage，抽屜與整頁共用）。 */}
-      <ReviewSplitToggle value={split} onChange={setSplit} />
-      <Box
-        data-testid="review-split"
-        data-split={split}
-        /**
-         * **依容器寬度決定欄數，不是依視窗寬度**（同一塊內容會放在整頁與抽屜兩種寬度裡）。
-         *
-         * 歷史：先是 `{ xs: 'block', md: 'grid' }` 固定 360px，抽屜裡右欄被壓扁；
-         * 再改容器百分比 `minmax(260px, 34%)`，但 1920 大螢幕上原檔只剩 400 多 px，讀不出小字。
-         * 12/16 起原檔優先（58/42，可切 68/32），規則在 `reviewLayout.tsx`。
-         * 門檻 640px 以下單欄堆疊（手機）；抽屜（約 800px 以上）維持雙欄 ——
-         * 單欄時 A4 原檔會把「辨識值 vs 最終值」推到看不見的地方。
-         */
-        sx={reviewGridSx(split)}
-      >
-        {/*
-          左欄本身**一定存在**，無論這張單有沒有掛原始檔案
-          （`LIFECYCLE.md §6.7.2`：沒有原檔時這裡顯示提示與補件入口）。
-
-          `data-testid` 掛在**卡片**上不是掛在示意圖上：
-          示意圖只有「有原檔」時才畫，拿它當「左欄在不在」的探針，
-          會在 seed 沒走過收件台的環境下量到 `null` ——
-          而那會被誤讀成「版面壞了」。
-        */}
-        <Card data-testid="review-left-column" sx={reviewLeftSx}>
-          <CardContent>
-            <Typography variant="subtitle2" gutterBottom>{translate('energy.review.source')}</Typography>
-            {/* **真的那份檔案** ＋ 欄位高亮（`RECOGNITION.md §7/§9-5`）。
-                在此之前這裡是一個空的 A4 框加一組寫死的假座標 ——
-                而「每一站都能展開原文件反覆比對」是這個系統的核心工作方式：
-                主管核准的動作，本質上就是拿螢幕上的數字對紙上的數字。
-                這一格已抽進 `shared.tsx`，收件頁的就地校對用的是**同一個元件**。 */}
-            <SourcePreviewFrame
-              label={translate('energy.review.sourceLayout')}
-              attachmentId={sourceAttachmentId}
-              boxes={boxes}
-              focusField={focusField}
-              // 框旁邊標**欄位名**：不標的話使用者看到一個框，但不知道那是哪一格的。
-              boxLabel={(f) => translate(billFieldLabelKey(f, bill?.templateId), { _: f })}
-            />
-            {/* 左欄的原檔 —— **五個模式都有，沒有例外**（`LIFECYCLE.md §6.7.2`）。
-                這一格不依 `mode` 變：`readonly` 的人一樣要看得到那張紙。 */}
-            {sourceAttachmentId ? (
-              <Stack gap={1} data-testid="review-source" data-attachment={sourceAttachmentId}>
-                {/* 預覽在上面那一格。這顆是「開成新分頁看大的／存下來」的出口 ——
-                    A4 框裡讀得了數字，但真要逐字核對還是會想開全螢幕。 */}
-                <Button
-                  variant="outlined"
-                  startIcon={<DownloadIcon />}
-                  href={attachmentDownloadUrl(sourceAttachmentId, orgId)}
-                  target="_blank"
-                  rel="noreferrer"
-                  data-testid="review-open-source"
-                >
-                  {translate('energy.review.openSource')}
-                </Button>
-              </Stack>
-            ) : (
-              <Stack gap={1} data-testid="review-no-source">
-                <Typography variant="body2" color="text.secondary">
-                  {translate('energy.review.noSource')}
-                </Typography>
-                {/* 沒有原檔時給出口 —— 只說「沒有」而不給補的方法，
-                    使用者唯一能做的就是關掉頁面。
-                    `canAddAttachment` 比 `canEditSubject` **寬**：
-                    `act` 不能改欄位，但補得了件。 */}
-                {bill?.canAddAttachment && execution && (
-                  <>
-                    <input
-                      ref={sourceInputRef}
-                      type="file"
-                      hidden
-                      data-testid="review-source-input"
-                      onChange={(e) => {
-                        const f = e.target.files?.[0];
-                        if (f) uploadAttachment(f, 'source');
-                      }}
-                    />
-                    <Button
-                      size="small"
-                      variant="outlined"
-                      disabled={uploading}
-                      data-testid="review-upload-source"
-                      onClick={() => sourceInputRef.current?.click()}
-                    >
-                      {translate('energy.review.uploadSource')}
-                    </Button>
-                  </>
-                )}
-              </Stack>
-            )}
-
-            <Divider sx={{ my: 2 }} />
-            <Stack gap={0.5}>
-              <Typography variant="caption" color="text.secondary">
-                {translate('energy.bills.customerNumber')}
-              </Typography>
-              <Typography variant="body2" sx={{ fontVariantNumeric: 'tabular-nums' }}>
-                {bill?.station?.customerNumber || bill?.customerNumberRaw || '—'}
-              </Typography>
-              {/* S1：有案場有合約時，詳情要看得到比對到哪一份合約。 */}
-              {bill?.contractId != null && (
-                <>
-                  <Typography variant="caption" color="text.secondary" sx={{ mt: 1 }}>
-                    {translate('energy.bills.contractNo')}
-                  </Typography>
-                  <Typography variant="body2" data-testid="bill-contract-no" sx={{ fontVariantNumeric: 'tabular-nums' }}>
-                    {bill?.contractNo || `#${bill.contractId}`}
-                  </Typography>
-                </>
-              )}
-              {!bill?.stationId && (
-                // 沒指認案場 ＝ 例外件，不能標記為已校對（後端也擋）。
-                // 指認的動作**就在這裡**（§7.4）——
-                // 前一版那句話叫使用者「請先到『例外件』指認」，
-                // 而那一頁已經不存在了；只說問題不給出口，
-                // 使用者唯一能做的就是關掉頁面然後困惑。
-                <Alert
-                  severity="warning"
-                  data-testid="review-needs-match"
-                  sx={{
-                    mt: 1, color: jvTokens.warn, borderColor: jvTokens.warn,
-                    border: '1px solid', backgroundColor: 'transparent',
-                  }}
-                  action={bill?.canEditSubject ? (
-                    <Button
-                      size="small"
-                      startIcon={<LinkIcon />}
-                      data-testid="review-match-station"
-                      sx={{ color: jvTokens.warn }}
-                      onClick={openMatch}
-                    >
-                      {translate('energy.unmatched.match')}
-                    </Button>
-                  ) : undefined}
-                >
-                  {bill?.stationNameMatch?.status === 'ambiguous'
-                    ? `原單未提供電號，名稱對應到 ${bill.stationNameMatch.candidates.length} 個案場，請選擇；不會自動猜測。`
-                    : bill?.stationNameMatch?.status === 'unmatched'
-                      ? '原單未提供電號，名稱未找到唯一對應案場。已保留辨識資料，請指定案場。'
-                      : translate('energy.review.needsMatch')}
-                </Alert>
-              )}
-            </Stack>
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardContent>
-            <Stack direction="row" alignItems="center" justifyContent="space-between" mb={1}>
-              <Typography variant="subtitle2">{translate('energy.review.compare')}</Typography>
-              <Stack direction="row" gap={1}>
-                <Button
-                  size="small"
-                  variant="contained"
-                  startIcon={<SaveIcon />}
-                  disabled={!dirty || !bill?.canEditSubject}
-                  onClick={save}
-                  data-testid="review-save"
-                >
-                  {translate('energy.review.save')}
-                </Button>
-                <Button
-                  size="small"
-                  variant="outlined"
-                  disabled={(!bill?.canEditSubject && !(bill?.mode === 'readonly' && bill?.modeReason?.code === 'finished')) || !bill?.stationId || bill?.reviewStatus === 'reviewed'}
-                  onClick={markReviewed}
-                  data-testid="review-mark"
-                >
-                  {translate('energy.review.markReviewed')}
-                </Button>
-              </Stack>
-            </Stack>
-            {/* ②三處變之二：`readonly` **一定要印出 `modeReason`**
-                （`LIFECYCLE.md §6.4`）—— 一個什麼都不能按、又不解釋為什麼的頁面，
-                使用者只會以為它壞了。 */}
-            {!bill?.canEditSubject && bill?.modeReason && (
-              <Box
-                mb={1}
-                data-testid="review-mode-reason"
-                data-mode={bill?.mode ?? ''}
-                data-code={bill?.modeReason?.code ?? ''}
-              >
-                {modeSentence()}
-              </Box>
-            )}
-            <Typography variant="caption" color="text.secondary" display="block" mb={1}>
-              {translate('energy.review.compareHint')}
-            </Typography>
-            {/* 「辨識值 vs 最終值」是**全站唯一一份**（`FieldDiffGrid`）——
-                送件詳情頁的就地校對區 render 的是同一個元件。
-                各寫一份的話，「OCR 準不準」的答案會依你從哪一頁看而不同。 */}
-            <RecognitionNote summary={recognition} />
-            {/**
-              * **單別是這張單最重要的一個辨識結果** —— 它決定要開哪些流程。
-              *
-              * 它以前只以一句話出現（「這張單會走：電費單核可流程 v2」），
-              * 沒有任何入口可以說「不對，這是用電單」。判錯的後果不是
-              * 「有個欄位錯了」，是**整張單進到別人的流程**，
-              * 而送審那一刻流程就開了 —— 所以它必須在**送審前**改得動。
-              */}
-            <BillReviewGroupField base={base} billId={billId} value={bill?.reviewGroup ?? null}
-              editable={!!bill?.canEditSubject && (bill?.executions ?? []).length === 0} onSaved={load} />
-            <BillDocTypeField
-              orgId={orgId}
-              billId={bill?.id ?? null}
-              docType={bill?.docType ?? null}
-              recognizedDocType={bill?.recognizedDocType ?? null}
-              binding={bill?.binding ?? null}
-              // 單別的可改與否**比其他欄位嚴**：流程一開就鎖（後端算的）。
-              editable={bill?.docTypeEditable !== false && !!bill?.canEditSubject}
-              started={(bill?.executions ?? []).length > 0}
-              onSaved={load}
-            />
-            <FieldDiffGrid
-              key={billId}
-              fields={reviewFields}
-              templateId={bill?.templateId}
-              // 哪些欄位在紙上找得到位置 —— 色點實心／空心靠它。
-              boxedFields={boxes.map((b) => b.field)}
-              ocrExtracted={bill?.ocrExtracted}
-              ocrRaw={bill?.ocrRaw}
-              changedFields={bill?.changedFields}
-              draft={draft}
-              onChange={(f, v) => setDraft({ ...draft, [f]: v })}
-              editable={!!bill?.canEditSubject}
-              rowTestId="review-field"
-              inputTestId={(f) => `final-${f}`}
-              ocrTestId="ocr-value"
-              notExtractedLabel={translate('energy.review.notExtracted')}
-              // 增補 B-1：**校對的動作本質是「拿螢幕上的數字對紙上的數字」**。
-              // 點這一列 → 左欄原檔把對應位置框起來。
-              focusedField={focusField as any}
-              onFocusField={(f) => setFocusField(f)}
-              extraMark={(f) => (
-                // `FRONTEND.md §2.86`：在**欄位那一列**也標出來 ——
-                // 只在下方流程圖旁邊講的話，正在改數字的人不會看到。
-                f === 'totalAmount' && routeChanged ? (
-                  <Chip
-                    size="small"
-                    data-testid="field-route-changed"
-                    data-direction={(branch?.removed ?? []).length > 0 ? 'removed' : 'added'}
-                    label={translate('energy.review.fieldRouteChanged')}
-                    sx={{
-                      mb: 0.5,
-                      display: 'flex',
-                      background: (branch?.removed ?? []).length > 0 ? jvTokens.gold : jvTokens.warn,
-                      color: (branch?.removed ?? []).length > 0 ? '#000' : '#fff',
-                      fontWeight: 700,
-                      height: 20,
-                    }}
-                  />
-                ) : null
-              )}
-            />
-            {/* 卡 B S3：電費單明細 19 欄（整併版「電費單明細」DB-088～DB-107 加契約編號／區處），
-                可校對；跟上面 7 欄同一個元件、同一套「辨識值 vs 最終值」規則，只是 fields 換一張表。 */}
-            <Box component="details" sx={{ mt: 2 }}>
-              <Box component="summary" sx={{ cursor: 'pointer', py: 1, fontWeight: 600 }}>
-                {translate('energy.bills.detailTitle')}（{BILL_DETAIL_FIELD_KEYS.length}）
-              </Box>
-              <FieldDiffGrid
-                key={billId}
-                fields={BILL_DETAIL_FIELD_KEYS}
-                ocrExtracted={bill?.ocrExtracted}
-                ocrRaw={bill?.ocrRaw}
-                changedFields={bill?.detailChangedFields}
-                draft={detailDraft as any}
-                onChange={(f, v) => setDetailDraft({ ...detailDraft, [f]: v })}
-                editable={!!bill?.canEditSubject}
-                rowTestId="review-detail-field"
-                inputTestId={(f) => `final-detail-${f}`}
-                ocrTestId="ocr-detail-value"
-                notExtractedLabel={translate('energy.review.notExtracted')}
-              />
-            </Box>
-          </CardContent>
-        </Card>
-      </Box>
-      </Box>
-
-      {/* ---- 流程圖（C2 的元件）＋ 動作按鈕列 ---- */}
-
-
-      {/* ---- 附件 ｜ 稽核歷程 ｜ 血緣 ---- */}
-      <Card sx={{ mt: 2 }}>
-        <CardContent>
+  /** (c) 附件 ｜ 稽核歷程 ｜ 血緣 ｜ 應付紀錄 —— 原本 4 個子頁籤整段搬過來。 */
+  const extrasBody = (
+    <Box sx={{ '& .MuiTable-root': { minWidth: 420 }, '& .MuiTableContainer-root, & .eo-x': { overflowX: 'auto' } }}>
           <Tabs value={tab} onChange={(_, v) => setTab(v)} variant="scrollable">
             {/* 計數要用**列出來的那一份**（`extraAttachments`）——
                 頁籤寫 2 而點開只有 1 筆，使用者會以為有一份載不出來。 */}
@@ -1764,8 +1830,59 @@ const BillDetailBody: React.FC<BillDetailBodyProps> = ({ billId, onBack, queue }
               </TableBody>
             </Table>
           )}
-        </CardContent>
-      </Card>
+    </Box>
+  );
+
+  const flowAttention = routeChanged || !!requirementsBlocked || requirements.some((r: any) => !r.met);
+  const dot = (color: string, title: string) => (
+    <Box component="span" title={title} sx={{ width: 8, height: 8, borderRadius: '50%', background: color, display: 'inline-block', flex: '0 0 auto' }} />
+  );
+
+  const panes = ({ phone }: WorkbenchLayout): WorkbenchPane[] => [
+    { key: 'fields', label: '校對欄位', body: fieldsBody(phone), footer: fieldsFooter(phone) },
+    {
+      key: 'flow',
+      label: '流程與簽核',
+      badge: flowAttention
+        ? dot(removedRoute ? jvTokens.gold : jvTokens.warn, routeChanged ? translate('energy.review.fieldRouteChanged') : translate('energy.stepRequirements.title'))
+        : execution ? dot(execution.status === 'completed' ? jvTokens.ok : jvTokens.primary, String(execution.status)) : undefined,
+      body: flowBody,
+    },
+    {
+      key: 'extras',
+      label: '附件・稽核・應付',
+      badge: <Typography component="span" variant="caption" sx={{ color: jvTokens.muted }}>{`（${extraAttachments.length}）`}</Typography>,
+      body: extrasBody,
+    },
+  ];
+
+  return (
+    <EnergyPageFrame orgId={orgId} denied={denied} loading={loading} fullBleed>
+      <ReviewWorkbench
+        rootTestId="review-workbench"
+        leftTestId="review-left-column"
+        split={split}
+        header={header}
+        alerts={alerts}
+        source={sourcePane}
+        panes={panes}
+        pane={pane}
+        onPaneChange={setPane}
+        phoneGroups={[
+          { key: 'fields', label: '校對欄位', panes: ['fields'] },
+          { key: 'other', label: '流程與其他', panes: ['flow', 'extras'] },
+        ]}
+      />
+      {/* EasyFlow／租金預覽：對話框常駐，頂部列與「⋯」選單透過 ref 開。 */}
+      <EasyFlowApplication key={`${orgId}-${billId}`} base={base} billId={billId} autoOpen={openApprovedPreview} stationId={bill.stationId} hideTrigger triggerRef={efRef} />
+      <RentPaymentPreview key={`rent-${orgId}-${billId}`} base={base} billId={billId} hideTrigger triggerRef={rentRef} />
+      {/* 這一頁綁在哪一條流程上 —— 看不見，但驗收指名得到（`TASKS.md #76`）。 */}
+      <span
+        hidden
+        data-testid="bill-detail-execution"
+        data-execution-id={execution?.id ?? ''}
+        data-workflow-key={execution?.workflowKey ?? ''}
+      />
 
       {/* 三種重複，三句話，同一組出口（`LIFECYCLE.md §7.2`）。
           只說「被擋了」而不給出口，使用者唯一能做的就是關掉視窗然後困惑。 */}

@@ -29,7 +29,14 @@ const missingReasons:Record<string,string>={
 function download(data:BlobPart,type:string,filename:string){const u=URL.createObjectURL(new Blob([data],{type}));const a=document.createElement('a');a.href=u;a.download=filename;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),1000);}
 const esc=(v:string)=>v.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]!));
 const reviewStateText=(d:Application)=>d.applicationReview?.stale?'原單或主檔已更新，需重新確認':({confirmed_for_handoff:'申請內容已確認',needs_completion:'已確認，但仍缺交接資料',needs_recheck:'需重新確認',prepared:'草稿已儲存，尚未確認'} as Record<string,string>)[d.applicationReview?.state??'']??'尚未確認';
-export default function EasyFlowApplication({base,billId,autoOpen=false,stationId}:{base:string;billId:number;autoOpen?:boolean;stationId?:number|null}){
+/** 讓別處（例如校對工作台的「⋯」選單）開這份對話框；對話框本體常駐，不跟選單一起卸載。 */
+export type PreviewTriggerHandle={open:()=>void};
+export default function EasyFlowApplication({base,billId,autoOpen=false,stationId,compact=false,hideTrigger=false,triggerRef}:{base:string;billId:number;autoOpen?:boolean;stationId?:number|null;
+ /** 精簡觸發鈕（小、短字）——校對工作台頂部列用；其他呼叫端不傳，樣子不變。 */
+ compact?:boolean;
+ /** 不畫觸發鈕（由呼叫端自己畫，透過 triggerRef 開）。 */
+ hideTrigger?:boolean;
+ triggerRef?:React.MutableRefObject<PreviewTriggerHandle|null>;}){
  const theme=useTheme();const phone=useMediaQuery(theme.breakpoints.down('sm'));
  const [values,setValues]=React.useState<Record<string,string>>({}),[saved,setSaved]=React.useState<Record<string,string>>({}),[saving,setSaving]=React.useState(false),[dirty,setDirty]=React.useState(false),[editing,setEditing]=React.useState<FieldEditScope>(null);
  const [open,setOpen]=React.useState(false),[loading,setLoading]=React.useState(false),[data,setData]=React.useState<Application|null>(null),[error,setError]=React.useState(''),[rejected,setRejected]=React.useState<string[]>([]);
@@ -38,6 +45,7 @@ export default function EasyFlowApplication({base,billId,autoOpen=false,stationI
  const endpoint=rawEndpoint+(purpose==="primary"?"":`?purpose=${purpose}`);
  const accept=(d:Application)=>{const v=Object.fromEntries(d.fields.filter(f=>editable.includes(f.key)).map(f=>[f.key,f.value??'']));setData(d);setValues(v);setSaved(v);setDirty(false);setEditing(null);setRejected([]);};
  const load=async()=>{setOpen(true);setLoading(true);setData(null);setError('');try{accept((await energyHttp.get(endpoint)).data);}catch{setError('無法取得申請資料，請重試。');}finally{setLoading(false);}};
+ if(triggerRef)triggerRef.current={open:()=>{void load();}};
  React.useEffect(()=>{if(autoOpen)void load();},[autoOpen,billId,base]);
  const startEdit=(focusKey?:string)=>{setEditing(scope=>openField(scope,focusKey));if(focusKey)focusFieldLater(fieldDomId('ef',focusKey));};
  const cancelEdit=()=>{setValues(saved);setDirty(false);setEditing(null);setError('');};
@@ -77,7 +85,7 @@ export default function EasyFlowApplication({base,billId,autoOpen=false,stationI
  const items=(data?.paymentLineItems??data?.lineItems)??[];
  const confirmed=data?.applicationReview?.state==='confirmed_for_handoff'&&!data.applicationReview.stale;
  const nextStep=!data?'':missing.length?(canEdit?'先補齊下方缺項，再確認申請內容。':'尚有缺項；你目前只能檢視，請由承辦補齊。'):confirmed?(data.efTask?'已交給自動填表，請看下方填表狀態。':'已確認，等待交接。'):canEdit?'核對下方帶入的資料後，按「確認」。':'你目前只能檢視；由有處理權限的承辦確認。';
- return <><Button variant="contained" onClick={load} data-testid="easyflow-prepare">預覽 EasyFlow 申請表</Button><Dialog open={open} onClose={()=>{if(!saving)setOpen(false);}} fullWidth maxWidth="md" fullScreen={phone}><DialogTitle sx={{bgcolor:'#f5f0fa',py:1.5}}><Stack direction="row" justifyContent="space-between" alignItems="center" spacing={1}><span>EasyFlow {title}</span><Chip label={data?.efTask?.state==='submitted'?'已送出 EF・待主管審核':'申請資料預覽'} size="small"/></Stack></DialogTitle><DialogContent sx={{bgcolor:'#fff',pt:'16px !important'}}>{loading&&<Typography>正在查詢案場並準備表單…</Typography>}{error&&<Alert severity="error" sx={{mb:2}}>{error}</Alert>}{data&&<>
+ return <>{!hideTrigger&&(compact?<Button size="small" variant="outlined" onClick={load} data-testid="easyflow-prepare" sx={{whiteSpace:'nowrap',flex:'0 0 auto'}}>EasyFlow 申請表</Button>:<Button variant="contained" onClick={load} data-testid="easyflow-prepare">預覽 EasyFlow 申請表</Button>)}<Dialog open={open} onClose={()=>{if(!saving)setOpen(false);}} fullWidth maxWidth="md" fullScreen={phone}><DialogTitle sx={{bgcolor:'#f5f0fa',py:1.5}}><Stack direction="row" justifyContent="space-between" alignItems="center" spacing={1}><span>EasyFlow {title}</span><Chip label={data?.efTask?.state==='submitted'?'已送出 EF・待主管審核':'申請資料預覽'} size="small"/></Stack></DialogTitle><DialogContent sx={{bgcolor:'#fff',pt:'16px !important'}}>{loading&&<Typography>正在查詢案場並準備表單…</Typography>}{error&&<Alert severity="error" sx={{mb:2}}>{error}</Alert>}{data&&<>
  <Stack direction="row" spacing={1} sx={{mb:2}}>
  {(purpose!=="primary"||!!data.relatedApplications?.length)&&<>
  <Button onClick={async()=>{setPurpose("primary");accept((await energyHttp.get(rawEndpoint)).data);}}>開立發票申請</Button>

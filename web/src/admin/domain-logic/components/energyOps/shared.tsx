@@ -176,7 +176,12 @@ export const EnergyPageFrame: React.FC<{
   denied: boolean;
   loading: boolean;
   children: React.ReactNode;
-}> = ({ orgId, denied, loading, children }) => {
+  /**
+   * 滿版：不留 padding、高度吃滿父層（校對工作台用 —— 外層鎖高、裡面自己捲）。
+   * 沒給就是原本的 `p={2}` 頁面外框。
+   */
+  fullBleed?: boolean;
+}> = ({ orgId, denied, loading, children, fullBleed }) => {
   const translate = useTranslate();
   if (!orgId) {
     return <Box p={3}><Alert severity="info">{translate('energy.common.selectOrg')}</Alert></Box>;
@@ -198,7 +203,14 @@ export const EnergyPageFrame: React.FC<{
      * 抖動跟 popup 沒有關係，它們只是同時發生。
      * 這一頁改一次，所有用 `EnergyPageFrame` 的頁面一起好。
      */
-    <Box p={2} position="relative">
+    <Box
+      p={fullBleed ? 0 : 2}
+      position="relative"
+      data-full-bleed={fullBleed ? '1' : undefined}
+      sx={fullBleed ? {
+        height: '100%', minHeight: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden',
+      } : undefined}
+    >
       {loading && (
         <Box
           data-testid="page-loading"
@@ -500,6 +512,31 @@ export const stepSourceZoom = (z: number, dir: 1 | -1): number => {
 /** 預覽框預設高度：跟著視窗，大螢幕的垂直空間拿來放整張 A4。 */
 export const SOURCE_PREVIEW_MAX_HEIGHT = 'calc(100vh - 180px)';
 
+/** 全螢幕檢視原檔的彈窗（兩種模式共用；testid 不變）。 */
+const SourceZoomDialog: React.FC<{
+  open: boolean; onClose: () => void; label: string; page: number; pageCount: number;
+  pager: React.ReactNode; children: React.ReactNode;
+}> = ({ open, onClose, label, page, pageCount, pager, children }) => {
+  const translate = useTranslate();
+  return (
+    <Dialog open={open} onClose={onClose} fullWidth maxWidth="lg" data-testid="source-preview-zoom">
+      <DialogTitle sx={{ py: 1 }}>
+        {label}
+        {pageCount > 1 ? `　${page + 1} / ${pageCount}` : ''}
+      </DialogTitle>
+      <DialogContent dividers>
+        {children}
+      </DialogContent>
+      <DialogActions>
+        {pager}
+        <Button size="small" onClick={onClose} data-testid="source-preview-zoom-close">
+          {translate('ra.action.close')}
+        </Button>
+      </DialogActions>
+    </Dialog>
+  );
+};
+
 export const SourcePreviewFrame: React.FC<{
   /** 左上角的小標（呼叫端自己翻譯，這裡不綁 i18n key）。 */
   label: string;
@@ -514,8 +551,20 @@ export const SourcePreviewFrame: React.FC<{
    * 不再鎖死 720px —— 大螢幕的垂直空間要拿來放整張 A4。
    */
   maxHeight?: number | string;
+  /**
+   * **舞台模式**（校對工作台的左欄）：吃滿父層高度 ——
+   * 上面一條 40px 文件工具列（頁碼、標註開關、縮放、呼叫端插槽、全螢幕），
+   * 下面是淺灰舞台＋白紙陰影，舞台自己捲。不畫浮在紙上的標題與提示句。
+   * 沒給就是原本的「框＋上方工具列」（`maxHeight` 生效）。
+   */
+  fill?: boolean;
+  /** 工具列右側的插槽（比例切換、開新分頁原檔）—— 呼叫端自己畫，testid 由它決定。 */
+  toolbarExtra?: React.ReactNode;
+  /** 沒有原檔時，舞台中央空態下方的插槽（補傳按鈕）。 */
+  emptyExtra?: React.ReactNode;
 }> = ({
   label, attachmentId = null, boxes = [], focusField = null, boxLabel, maxHeight = SOURCE_PREVIEW_MAX_HEIGHT,
+  fill = false, toolbarExtra, emptyExtra,
 }) => {
   const translate = useTranslate();
   const orgId = useSelectedOrgId();
@@ -597,6 +646,54 @@ export const SourcePreviewFrame: React.FC<{
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [focusField]);
 
+  /** 預覽的捲動容器（`source-preview` 那一格）。 */
+  const stageRef = React.useRef<HTMLDivElement | null>(null);
+
+  /**
+   * **點右邊欄位 → 紙上那一格捲到預覽中央。**
+   *
+   * 放大到 175%～220% 之後，紙比框大好幾倍 —— 框畫對了位置、卻在視野外，
+   * 使用者看到的是「點了沒反應」（12/16 退件第 4 點）。
+   * 倍率、頁碼、畫好與否任一個變了也再對一次：放大的那一刻框會跑掉。
+   * 框是百分比座標、跟紙同一層，量 bounding rect 算差值就是要捲的量。
+   */
+  React.useEffect(() => {
+    if (!focusField || !showBoxes) return undefined;
+    let raf = 0;
+    const timer = setTimeout(() => {
+      raf = requestAnimationFrame(() => {
+        const stage = stageRef.current;
+        if (!stage || typeof stage.scrollBy !== 'function') return;
+        const box = Array.from(stage.querySelectorAll<HTMLElement>('[data-testid="source-box"]'))
+          .find((el) => el.dataset.field === focusField);
+        if (!box) return;
+        const sr = stage.getBoundingClientRect();
+        const br = box.getBoundingClientRect();
+        const dx = (br.left + br.width / 2) - (sr.left + stage.clientWidth / 2);
+        const dy = (br.top + br.height / 2) - (sr.top + stage.clientHeight / 2);
+        if (Math.abs(dx) < 2 && Math.abs(dy) < 2) return;
+        stage.scrollBy({ left: dx, top: dy, behavior: 'smooth' });
+      });
+    }, 60);
+    return () => { clearTimeout(timer); cancelAnimationFrame(raf); };
+  }, [focusField, zoom, page, painted, showBoxes]);
+
+  /**
+   * Ctrl／Cmd ＋ 滾輪 ＝ 縮放（跟瀏覽器、PDF 閱讀器同一個手勢）。
+   * 要 non-passive 才能擋掉瀏覽器自己的整頁縮放；沒按 Ctrl／Cmd 時照常捲動。
+   */
+  React.useEffect(() => {
+    const stage = stageRef.current;
+    if (!stage || !blob) return undefined;
+    const onWheel = (e: WheelEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.deltaY === 0) return;
+      e.preventDefault();
+      setZoom((z) => stepSourceZoom(z, e.deltaY < 0 ? 1 : -1));
+    };
+    stage.addEventListener('wheel', onWheel, { passive: false });
+    return () => stage.removeEventListener('wheel', onWheel);
+  }, [blob]);
+
   const doc = (
     <SourceDoc
       blob={blob}
@@ -634,10 +731,74 @@ export const SourcePreviewFrame: React.FC<{
   ) : null;
 
   /**
-   * 預覽工具列（在框**外面**上方）：−／目前倍率／＋／適寬，加一顆「放大檢視」開原本的彈窗。
+   * 預覽工具列：−／目前倍率／＋／適寬，加一顆「放大檢視」開原本的彈窗。
    * 每顆都 `stopPropagation`：工具列不能誤觸發框本身的「點一下開彈窗」。
+   *
+   * 舞台模式（`fill`）把**標註開關**也收進這一列 —— 上一版它是一顆浮在紙上的 Chip，
+   * 手機上直接蓋住紙上的字與框線（12/16 退件第 2 點）。工具列絕不換行：窄的時候橫捲。
    */
   const stop = (fn: () => void) => (e: React.MouseEvent) => { e.stopPropagation(); fn(); };
+  const iconSx = fill ? { width: 30, height: 30 } : undefined;
+  const zoomControls = (
+    <>
+      <Tooltip title="縮小（Ctrl／⌘＋滾輪）">
+        <span>
+          <IconButton size="small" aria-label="縮小" data-testid="source-zoom-out" disabled={zoom <= SOURCE_ZOOM_MIN} onClick={stop(() => setZoom((z) => stepSourceZoom(z, -1)))} sx={iconSx}>
+            <ZoomOutIcon fontSize="small" />
+          </IconButton>
+        </span>
+      </Tooltip>
+      <Tooltip title="回到 100%（適寬）">
+        <Button size="small" variant="text" data-testid="source-zoom-level" data-zoom={zoom} onClick={stop(() => setZoom(1))} sx={{ minWidth: fill ? 48 : 56, px: 0.5, height: fill ? 30 : undefined, fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
+          {`${Math.round(zoom * 100)}%`}
+        </Button>
+      </Tooltip>
+      <Tooltip title="放大（Ctrl／⌘＋滾輪）">
+        <span>
+          <IconButton size="small" aria-label="放大" data-testid="source-zoom-in" disabled={zoom >= SOURCE_ZOOM_MAX} onClick={stop(() => setZoom((z) => stepSourceZoom(z, 1)))} sx={iconSx}>
+            <ZoomInIcon fontSize="small" />
+          </IconButton>
+        </span>
+      </Tooltip>
+      {fill ? (
+        <Tooltip title="適寬（100%）">
+          <IconButton size="small" aria-label="適寬" data-testid="source-zoom-fit" onClick={stop(() => setZoom(1))} sx={iconSx}>
+            <FitScreenIcon fontSize="small" />
+          </IconButton>
+        </Tooltip>
+      ) : (
+        <Button size="small" variant="text" startIcon={<FitScreenIcon fontSize="small" />} data-testid="source-zoom-fit" onClick={stop(() => setZoom(1))}>
+          適寬
+        </Button>
+      )}
+    </>
+  );
+  /** 標註開關 —— 框會蓋在紙上，要驗被框住的那幾個字時得收得起來。只在真的有框時出現。 */
+  const boxesToggle = loaded && boxes.length > 0 ? (
+    <Chip
+      size="small"
+      data-testid="source-boxes-toggle"
+      data-on={showBoxes ? '1' : '0'}
+      label={translate(showBoxes ? 'energy.review.boxesOn' : 'energy.review.boxesOff')}
+      onClick={(e) => { e.stopPropagation(); setShowBoxes((v) => !v); }}
+      sx={fill ? {
+        height: 26,
+        flex: '0 0 auto',
+        background: showBoxes ? '#F1EEF8' : '#fff',
+        border: `1px solid ${showBoxes ? jvTokens.primary : jvTokens.border}`,
+        color: showBoxes ? jvTokens.primary : jvTokens.muted,
+        cursor: 'pointer',
+      } : {
+        position: 'absolute',
+        top: 6,
+        right: 8,
+        background: 'rgba(255,255,255,0.9)',
+        border: `1px solid ${showBoxes ? jvTokens.primary : jvTokens.border}`,
+        color: showBoxes ? jvTokens.primary : jvTokens.muted,
+        cursor: 'pointer',
+      }}
+    />
+  ) : null;
   const toolbar = loaded && !failed ? (
     <Stack
       direction="row"
@@ -647,28 +808,7 @@ export const SourcePreviewFrame: React.FC<{
       onClick={(e) => e.stopPropagation()}
       sx={{ mb: 0.75, flexWrap: 'wrap' }}
     >
-      <Tooltip title="縮小">
-        <span>
-          <IconButton size="small" aria-label="縮小" data-testid="source-zoom-out" disabled={zoom <= SOURCE_ZOOM_MIN} onClick={stop(() => setZoom((z) => stepSourceZoom(z, -1)))}>
-            <ZoomOutIcon fontSize="small" />
-          </IconButton>
-        </span>
-      </Tooltip>
-      <Tooltip title="回到 100%（適寬）">
-        <Button size="small" variant="text" data-testid="source-zoom-level" data-zoom={zoom} onClick={stop(() => setZoom(1))} sx={{ minWidth: 56, fontVariantNumeric: 'tabular-nums' }}>
-          {`${Math.round(zoom * 100)}%`}
-        </Button>
-      </Tooltip>
-      <Tooltip title="放大">
-        <span>
-          <IconButton size="small" aria-label="放大" data-testid="source-zoom-in" disabled={zoom >= SOURCE_ZOOM_MAX} onClick={stop(() => setZoom((z) => stepSourceZoom(z, 1)))}>
-            <ZoomInIcon fontSize="small" />
-          </IconButton>
-        </span>
-      </Tooltip>
-      <Button size="small" variant="text" startIcon={<FitScreenIcon fontSize="small" />} data-testid="source-zoom-fit" onClick={stop(() => setZoom(1))}>
-        適寬
-      </Button>
+      {zoomControls}
       <Box sx={{ flex: 1 }} />
       <Button size="small" variant="text" startIcon={<OpenInFullIcon fontSize="small" />} data-testid="source-preview-open-zoom" onClick={stop(() => setZoomed(true))}>
         放大檢視
@@ -676,10 +816,146 @@ export const SourcePreviewFrame: React.FC<{
     </Stack>
   ) : null;
 
+  /** 抓到檔案、還沒畫好 —— 說出來。空白框跟「這張單沒有原始檔」長得一樣。 */
+  const paintingOverlay = loaded && isPdf && !painted && !failed ? (
+    <Box
+      data-testid="source-preview-loading"
+      sx={{
+        position: 'absolute',
+        inset: 0,
+        display: 'flex',
+        flexDirection: 'column',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: 1,
+        pointerEvents: 'none',
+      }}
+    >
+      <CircularProgress size={22} />
+      <Typography variant="caption" sx={{ color: jvTokens.muted }}>
+        {translate('energy.review.sourceLoading')}
+      </Typography>
+    </Box>
+  ) : null;
+
+  if (fill) {
+    const showDocTools = loaded && !failed;
+    return (
+      <>
+        <Box sx={{ display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0, minWidth: 0 }}>
+          {/* 唯一一列文件工具列（40px）：頁碼｜標註｜縮放｜插槽｜全螢幕。絕不換行。 */}
+          <Stack
+            direction="row"
+            alignItems="center"
+            gap={0.5}
+            data-testid="source-doc-toolbar"
+            onClick={(e) => e.stopPropagation()}
+            sx={{
+              height: 40, minHeight: 40, flex: '0 0 auto', px: 1, whiteSpace: 'nowrap',
+              borderBottom: `1px solid ${jvTokens.border}`, background: '#fff',
+              overflowX: 'auto', overflowY: 'hidden', scrollbarWidth: 'none',
+              '&::-webkit-scrollbar': { display: 'none' },
+            }}
+          >
+            {pageCount > 1 && (
+              <Stack direction="row" gap={0.5} alignItems="center" sx={{ flex: '0 0 auto' }}>
+                {Array.from({ length: pageCount }, (_, i) => (
+                  <Chip
+                    key={i}
+                    size="small"
+                    label={i + 1}
+                    data-testid="source-page"
+                    data-page={i}
+                    data-active={i === page ? '1' : '0'}
+                    variant={i === page ? 'filled' : 'outlined'}
+                    onClick={(e) => { e.stopPropagation(); setPage(i); }}
+                    sx={i === page
+                      ? { background: jvTokens.primary, color: '#fff', height: 26 }
+                      : { color: jvTokens.muted, height: 26 }}
+                  />
+                ))}
+              </Stack>
+            )}
+            {boxesToggle}
+            {showDocTools && (
+              <Stack direction="row" alignItems="center" gap={0.25} data-testid="source-zoom-toolbar" sx={{ flex: '0 0 auto' }}>
+                {zoomControls}
+              </Stack>
+            )}
+            <Box sx={{ flex: 1, minWidth: 4 }} />
+            {toolbarExtra}
+            {showDocTools && (
+              <Tooltip title="全螢幕檢視">
+                <IconButton size="small" aria-label="全螢幕檢視" data-testid="source-preview-open-zoom" onClick={stop(() => setZoomed(true))} sx={iconSx}>
+                  <OpenInFullIcon fontSize="small" />
+                </IconButton>
+              </Tooltip>
+            )}
+          </Stack>
+          {/* 舞台：沉穩淺灰底＋白紙陰影，自己捲（雙向）。 */}
+          <Box
+            ref={stageRef}
+            data-testid="source-preview"
+            data-focused={focusField ?? ''}
+            data-loaded={loaded ? '1' : '0'}
+            data-page={page}
+            data-page-count={pageCount}
+            data-painted={painted ? '1' : '0'}
+            data-zoom={zoom}
+            data-fill="1"
+            onClick={() => { if (loaded && zoom === 1) setZoomed(true); }}
+            sx={{
+              position: 'relative',
+              flex: 1,
+              minHeight: 0,
+              overflow: 'auto',
+              background: '#E8E9EE',
+              p: { xs: 1, sm: 2 },
+              cursor: loaded && zoom === 1 ? 'zoom-in' : 'default',
+            }}
+          >
+            {loaded && !failed && (
+              <Box
+                data-testid="source-zoom-layer"
+                style={{ width: `${zoom * 100}%`, maxWidth: 'none' }}
+                sx={{ mx: 'auto', background: '#fff', boxShadow: '0 1px 3px rgba(30,25,50,0.18), 0 6px 18px rgba(30,25,50,0.10)' }}
+              >
+                {doc}
+              </Box>
+            )}
+            {paintingOverlay}
+            {(!loaded || failed) && (
+              <Stack
+                data-testid="source-preview-empty"
+                alignItems="center"
+                justifyContent="center"
+                gap={1.5}
+                sx={{ height: '100%', minHeight: 200, textAlign: 'center', px: 2 }}
+              >
+                {/* 沒有檔案時**不要**承諾互動（「點右邊欄位會在紙上標出位置」）——
+                    沒有紙就不會有位置可標（`FRONTEND.md §2.8`）。
+                    呼叫端給了空態插槽（說明＋補傳）就用它的，不再印第二句。 */}
+                {!attachmentId && emptyExtra ? emptyExtra : (
+                  <Typography variant="body2" sx={{ color: jvTokens.caption, maxWidth: 420 }}>
+                    {failed ? `${label}（讀不到原檔）` : attachmentId ? translate('energy.review.sourceLoading') : translate('energy.review.sourceEmpty')}
+                  </Typography>
+                )}
+              </Stack>
+            )}
+          </Box>
+        </Box>
+        <SourceZoomDialog open={zoomed} onClose={() => setZoomed(false)} label={label} page={page} pageCount={pageCount} pager={pager}>
+          {zoomed && loaded && doc}
+        </SourceZoomDialog>
+      </>
+    );
+  }
+
   return (
     <>
       {toolbar}
       <Box
+        ref={stageRef}
         data-testid="source-preview"
         data-focused={focusField ?? ''}
         data-loaded={loaded ? '1' : '0'}
@@ -708,27 +984,7 @@ export const SourcePreviewFrame: React.FC<{
             {doc}
           </Box>
         )}
-        {/* 抓到檔案、還沒畫好 —— 說出來。空白框跟「這張單沒有原始檔」長得一樣。 */}
-        {loaded && isPdf && !painted && !failed && (
-          <Box
-            data-testid="source-preview-loading"
-            sx={{
-              position: 'absolute',
-              inset: 0,
-              display: 'flex',
-              flexDirection: 'column',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: 1,
-              pointerEvents: 'none',
-            }}
-          >
-            <CircularProgress size={22} />
-            <Typography variant="caption" sx={{ color: jvTokens.muted }}>
-              {translate('energy.review.sourceLoading')}
-            </Typography>
-          </Box>
-        )}
+        {paintingOverlay}
         <Typography
           variant="caption"
           sx={{
@@ -751,26 +1007,7 @@ export const SourcePreviewFrame: React.FC<{
           return label;
         })()}
         </Typography>
-        {/* 標註開關 —— 框會蓋在紙上，要驗被框住的那幾個字時得收得起來。
-            放右上角、只在**真的有框**的時候出現（沒有框時它什麼也控制不了）。 */}
-        {loaded && boxes.length > 0 && (
-          <Chip
-            size="small"
-            data-testid="source-boxes-toggle"
-            data-on={showBoxes ? '1' : '0'}
-            label={translate(showBoxes ? 'energy.review.boxesOn' : 'energy.review.boxesOff')}
-            onClick={(e) => { e.stopPropagation(); setShowBoxes((v) => !v); }}
-            sx={{
-              position: 'absolute',
-              top: 6,
-              right: 8,
-              background: 'rgba(255,255,255,0.9)',
-              border: `1px solid ${showBoxes ? jvTokens.primary : jvTokens.border}`,
-              color: showBoxes ? jvTokens.primary : jvTokens.muted,
-              cursor: 'pointer',
-            }}
-          />
-        )}
+        {boxesToggle}
         {/* 多頁：切頁。不要只給「下一頁」——兩頁的單看完第 2 頁要回得去。 */}
         {pager && (
           <Box sx={{
@@ -781,29 +1018,10 @@ export const SourcePreviewFrame: React.FC<{
           </Box>
         )}
       </Box>
-
       {/* 放大：左欄那個寬度讀不出紙上的數字，而讀得出來是這一格唯一的用途。 */}
-      <Dialog
-        open={zoomed}
-        onClose={() => setZoomed(false)}
-        fullWidth
-        maxWidth="lg"
-        data-testid="source-preview-zoom"
-      >
-        <DialogTitle sx={{ py: 1 }}>
-          {label}
-          {pageCount > 1 ? `　${page + 1} / ${pageCount}` : ''}
-        </DialogTitle>
-        <DialogContent dividers>
-          {zoomed && loaded && doc}
-        </DialogContent>
-        <DialogActions>
-          {pager}
-          <Button size="small" onClick={() => setZoomed(false)} data-testid="source-preview-zoom-close">
-            {translate('ra.action.close')}
-          </Button>
-        </DialogActions>
-      </Dialog>
+      <SourceZoomDialog open={zoomed} onClose={() => setZoomed(false)} label={label} page={page} pageCount={pageCount} pager={pager}>
+        {zoomed && loaded && doc}
+      </SourceZoomDialog>
     </>
   );
 };

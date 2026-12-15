@@ -2,9 +2,14 @@ import * as React from 'react';
 import {intakeProgress} from './intakeProgress';
 import {
   Box, Card, CardContent, Typography, Button, Table, TableHead, TableBody, TableRow, TableCell,
-  Stack, Chip, Alert, MenuItem, TextField, Tooltip, IconButton, Collapse, Divider,
+  Stack, Chip, Alert, MenuItem, TextField, Tooltip, IconButton, Menu,
   Dialog, DialogTitle, DialogContent, DialogActions,
 } from '@mui/material';
+import CloseIcon from '@mui/icons-material/Close';
+import MoreHorizIcon from '@mui/icons-material/MoreHoriz';
+import OpenInNewIcon from '@mui/icons-material/OpenInNew';
+import ChevronLeftIcon from '@mui/icons-material/ChevronLeft';
+import ChevronRightIcon from '@mui/icons-material/ChevronRight';
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import RefreshIcon from '@mui/icons-material/Refresh';
 import DownloadIcon from '@mui/icons-material/Download';
@@ -14,7 +19,10 @@ import RemoveCircleOutlineIcon from '@mui/icons-material/RemoveCircleOutline';
 import { energyHttp, energyBase, attachmentDownloadUrl } from '@/api/energy';
 import { useNotify, useTranslate } from 'react-admin';
 import FieldDiffGrid, { billFieldLabelKey, type ReviewField } from './FieldDiffGrid';
-import { ReviewSplitToggle, reviewGridSx, reviewLeftSx, useReviewSplit } from './reviewLayout';
+import {
+  ReviewSplitToggle, ReviewWorkbench, WorkbenchAlert, WorkbenchBar, WorkbenchTitle, useReviewSplit,
+  type WorkbenchLayout, type WorkbenchPane,
+} from './reviewLayout';
 import BillDocTypeField from './BillDocTypeField';
 import BillReviewGroupField from './BillReviewGroupField';
 import RecognizingIndicator from './RecognizingIndicator';
@@ -30,7 +38,7 @@ import { useSelection } from '@/platform/selection/store';
 import { apiErrorCode, apiErrorPayload } from '../../../dataProvider/apiError';
 import { EnergyPageFrame, Money, jvTokens, SourcePreviewFrame } from './shared';
 import RecognitionNote from './RecognitionNote';
-import EasyFlowApplication from './EasyFlowApplication';
+import EasyFlowApplication, { type PreviewTriggerHandle } from './EasyFlowApplication';
 import RentPaymentPreview from './RentPaymentPreview';
 import { intakeStageMessage } from './recognitionDisplay';
 import { billRoute, executionRoute, ingestListRoute } from './routes';
@@ -443,104 +451,255 @@ const IngestBatchDetailPage: React.FC = () => {
 
 
 
-  /** 就地展開的校對工作區（左原檔 / 右辨識值‖最終值）。 */
-  const renderWorkspace = (item: IngestItem) => (
-    <Box py={2} sx={{ containerType: 'inline-size' }}>
-    <ReviewSplitToggle value={split} onChange={setSplit} />
-    <Box
-      data-testid="ingest-workspace"
-      data-item={item.id}
-      data-split={split}
-      // 原檔優先（58/42 ↔ 68/32），規則與校對台共用 `reviewLayout.tsx`；
-      // 用容器查詢 —— 斷點會在窄容器裡把欄位擠壞，手機（< 640px）單欄堆疊。
-      sx={reviewGridSx(split)}
-    >
-      {/* 左：**真的那份檔案**（`RECOGNITION.md §7`）。
-          預覽框與校對台（`BillDetailBody`）用同一個 `SourcePreviewFrame`，
-          而且**連欄位高亮也一樣** —— 第一次校對就發生在這一頁，
-          兩個入口做同一件事卻只有一邊看得到位置，使用者會以為這一頁的辨識比較差。
-          （這裡曾經刻意不做高亮，2026-09-09 收斂成兩邊一致。） */}
-      <Box sx={reviewLeftSx} data-testid="ingest-left-column">
-        <SourcePreviewFrame
-          label={translate('energy.review.sourceLayout')}
-          attachmentId={item.attachmentId ?? null}
-          boxes={ingestBoxes}
-          focusField={focusField}
-          boxLabel={(f) => translate(billFieldLabelKey(f, bill?.templateId), { _: f })}
-        />
-        {item.attachmentId ? (
-          <Stack gap={1}>
-            <Button
-              variant="outlined"
-              size="small"
-              startIcon={<DownloadIcon />}
-              href={attachmentDownloadUrl(item.attachmentId, orgId)}
-              target="_blank"
-              rel="noreferrer"
-              data-testid="ingest-open-source"
-            >
-              {translate('energy.review.openSource')}
-            </Button>
-          </Stack>
-        ) : (
-          <Typography variant="body2" color="text.secondary">
-            {translate('energy.review.noSource')}
-          </Typography>
-        )}
-        <Divider sx={{ my: 2 }} />
-        <Typography variant="caption" color="text.secondary" display="block">
-          {translate('energy.bills.customerNumber')}
-        </Typography>
-        <Typography variant="body2" sx={{ fontVariantNumeric: 'tabular-nums' }}>
-          {bill?.station?.customerNumber || bill?.customerNumberRaw
-            || item.extracted?.customerNumberRaw || '—'}
-        </Typography>
-        {bill && !bill.stationId && (
-          <Alert
-            severity="warning"
-            icon={false}
-            sx={{
-              mt: 1, color: jvTokens.warn, borderColor: jvTokens.warn,
-              border: '1px solid', backgroundColor: 'transparent',
-            }}
-          >
-            {translate('energy.ingest.needsStation')}
-          </Alert>
-        )}
-      </Box>
+  /**
+   * **全視窗就地校對工作台**（12/16 改版；`?item=<id>` 是它的鏡像，不換路由）。
+   *
+   * 上一版把校對區塞在 `intake-table` 的列縫裡，上面壓著整份檔案清單、
+   * 沒辦法全視窗專注（退件第 3 點）。現在開成**全螢幕對話框**：與校對台（`BillDetailBody`）
+   * 同一套工作台骨架 —— 左全高原檔、右獨立捲動的欄位、底部固定「儲存／送審」。
+   * Esc 或「← 返回批次清單」回到清單；草稿仍屬於這一批（不換頁）。
+   */
+  const reviewable = open.filter((i) => i.billId != null || ['extracted', 'classified'].includes(i.status));
+  const current = expandedId != null ? items.find((i) => i.id === expandedId) ?? null : null;
+  const position = current ? reviewable.findIndex((i) => i.id === current.id) : -1;
+  const gotoItem = (itemId: number | null) => {
+    const next = new URLSearchParams(searchParams);
+    if (itemId == null) next.delete('item'); else next.set('item', String(itemId));
+    // `replace` —— 切換不該在瀏覽器的上一頁堆一層。
+    setSearchParams(next, { replace: true });
+    setFocusField(null);
+  };
+  const closeWorkspace = () => gotoItem(null);
+  const efRef = React.useRef<PreviewTriggerHandle | null>(null);
+  const rentRef = React.useRef<PreviewTriggerHandle | null>(null);
+  const [menuAnchor, setMenuAnchor] = React.useState<HTMLElement | null>(null);
 
-      {/* 右：辨識值 ‖ 最終值 */}
-      <Box>
-        {item.rentPayment ? <><Alert severity="info">{item.classifyReason}</Alert><RentPaymentPreview base={base} stationId={item.rentPayment.stationId}/></> : item.billId != null ? (
+  const renderWorkbench = (item: IngestItem) => {
+    const sourceHref = item.attachmentId ? attachmentDownloadUrl(item.attachmentId, orgId) : null;
+    const customerNo = bill?.station?.customerNumber || bill?.customerNumberRaw || item.extracted?.customerNumberRaw || null;
+    const hasBill = item.billId != null && !item.rentPayment;
+    const previewHint = '本張單據的兩份預覽：已知資料自動帶入；租金依付款週期彙整，缺件不阻擋電費申請。';
+    const canSubmit = ['extracted', 'classified'].includes(item.status) && !item.duplicateOfItemId;
+
+    const statusChip = (
+      <Chip
+        size="small"
+        variant="outlined"
+        data-testid="ingest-workspace-status"
+        data-status={item.status}
+        label={intakeProgress(item)}
+        sx={{ flex: '0 0 auto', height: 24, color: STATUS_BAR[item.status] ?? jvTokens.muted, borderColor: STATUS_BAR[item.status] ?? jvTokens.border }}
+      />
+    );
+    const meta = customerNo ? (
+      <Typography component="span" variant="caption" data-testid="ingest-workspace-meta" title={`${translate('energy.bills.customerNumber')} ${customerNo}`}
+        sx={{ color: jvTokens.caption, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', minWidth: 0, flex: '0 1 auto', fontVariantNumeric: 'tabular-nums' }}>
+        {translate('energy.bills.customerNumber')} {customerNo}
+      </Typography>
+    ) : null;
+    const pager = (
+      <Stack direction="row" alignItems="center" gap={0.25} sx={{ flex: '0 0 auto' }}>
+        <Tooltip title="上一筆待校對">
+          <span><IconButton size="small" data-testid="ingest-prev" aria-label="上一筆" disabled={position <= 0} onClick={() => gotoItem(reviewable[position - 1]?.id ?? null)}><ChevronLeftIcon fontSize="small" /></IconButton></span>
+        </Tooltip>
+        <Typography variant="caption" data-testid="ingest-position" sx={{ fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap', color: jvTokens.caption }}>
+          {position >= 0 ? `${position + 1} / ${reviewable.length}` : `— / ${reviewable.length}`}
+        </Typography>
+        <Tooltip title="下一筆待校對">
+          <span><IconButton size="small" data-testid="ingest-next" aria-label="下一筆" disabled={position < 0 || position >= reviewable.length - 1} onClick={() => gotoItem(reviewable[position + 1]?.id ?? null)}><ChevronRightIcon fontSize="small" /></IconButton></span>
+        </Tooltip>
+      </Stack>
+    );
+    const title = <WorkbenchTitle title={item.originalFilename}>{item.originalFilename}</WorkbenchTitle>;
+    const moreMenu = (phone: boolean) => (
+      <>
+        <IconButton size="small" data-testid="ingest-more" aria-label="更多" onClick={(e) => setMenuAnchor(e.currentTarget)}><MoreHorizIcon fontSize="small" /></IconButton>
+        <Menu anchorEl={menuAnchor} open={!!menuAnchor} onClose={() => setMenuAnchor(null)}>
+          {hasBill && <MenuItem data-testid="easyflow-prepare" onClick={() => { setMenuAnchor(null); efRef.current?.open(); }}>預覽 EasyFlow 申請表</MenuItem>}
+          {hasBill && <MenuItem data-testid="rent-preview-open" onClick={() => { setMenuAnchor(null); rentRef.current?.open(); }}>預覽地主租金付款</MenuItem>}
+          {phone && sourceHref && (
+            <MenuItem component="a" href={sourceHref} target="_blank" rel="noreferrer" data-testid="ingest-open-source" onClick={() => setMenuAnchor(null)}>
+              {translate('energy.review.openSource')}（新分頁）
+            </MenuItem>
+          )}
+          <MenuItem onClick={() => { setMenuAnchor(null); load(); }}>{translate('ra.action.refresh')}</MenuItem>
+        </Menu>
+      </>
+    );
+    const backBtn = (phone: boolean) => (phone ? (
+      <IconButton size="small" data-testid="ingest-workspace-back" aria-label={translate('energy.ingest.backToList')} onClick={closeWorkspace}><ArrowBackIcon fontSize="small" /></IconButton>
+    ) : (
+      <Button size="small" startIcon={<ArrowBackIcon fontSize="small" />} data-testid="ingest-workspace-back" onClick={closeWorkspace} sx={{ whiteSpace: 'nowrap', flex: '0 0 auto' }}>
+        返回批次清單
+      </Button>
+    ));
+
+    const header = ({ phone, compact }: WorkbenchLayout) => (phone ? (
+      <Box data-testid="ingest-workspace-header" sx={{ flex: '0 0 auto', borderBottom: `1px solid ${jvTokens.border}` }}>
+        <WorkbenchBar bordered={false} left={<>{backBtn(true)}{title}{statusChip}</>} right={moreMenu(true)} />
+        <WorkbenchBar dense bordered={false} left={meta} right={pager} />
+      </Box>
+    ) : (
+      <Box data-testid="ingest-workspace-header" sx={{ flex: '0 0 auto' }}>
+        <WorkbenchBar
+          left={<>{backBtn(false)}{pager}{title}{statusChip}{meta}</>}
+          right={(
+            <>
+              {hasBill && !compact && (
+                <Tooltip title={previewHint}>
+                  <Stack direction="row" gap={0.5}>
+                    <Button size="small" variant="outlined" data-testid="easyflow-prepare" onClick={() => efRef.current?.open()} sx={{ whiteSpace: 'nowrap', height: 30 }}>EasyFlow 申請表</Button>
+                    <Button size="small" variant="outlined" data-testid="rent-preview-open" onClick={() => rentRef.current?.open()} sx={{ whiteSpace: 'nowrap', height: 30 }}>租金付款預覽</Button>
+                  </Stack>
+                </Tooltip>
+              )}
+              {compact && moreMenu(false)}
+              <Tooltip title="回到批次清單（Esc）">
+                <IconButton size="small" data-testid="ingest-workspace-close" aria-label="關閉" onClick={closeWorkspace}><CloseIcon fontSize="small" /></IconButton>
+              </Tooltip>
+            </>
+          )}
+        />
+      </Box>
+    ));
+
+    const alerts = (
+      <>
+        {bill && !bill.stationId && (
+          <WorkbenchAlert
+            testId="ingest-needs-station"
+            text={translate('energy.ingest.needsStation')}
+            action={(
+              <Button size="small" startIcon={<LinkIcon />} data-testid="ingest-workspace-match" sx={{ color: jvTokens.warn, whiteSpace: 'nowrap', height: 26 }} onClick={() => openMatch(item)}>
+                {translate('energy.unmatched.match')}
+              </Button>
+            )}
+          />
+        )}
+        {item.duplicateOfItemId != null && (
+          <WorkbenchAlert testId="ingest-workspace-duplicate" text={translate('energy.ingest.duplicateOf', { seq: item.duplicateOfSeq ?? '?' })} />
+        )}
+        {(item.amountMismatch || item.alreadyPaid) && (
+          <WorkbenchAlert
+            testId="ingest-workspace-flags"
+            tone="gold"
+            text={[item.amountMismatch && translate('energy.intake.amountMismatch'), item.alreadyPaid && translate('energy.intake.alreadyPaid')].filter(Boolean).join('・')}
+          />
+        )}
+        {item.errorMessage && <WorkbenchAlert testId="ingest-workspace-error" text={item.errorMessage} />}
+      </>
+    );
+
+    /* 左：**真的那份檔案**（`RECOGNITION.md §7`）—— 與校對台同一個 `SourcePreviewFrame`，
+       連欄位高亮也一樣：第一次校對就發生在這一頁（2026-09-09 收斂成兩邊一致）。 */
+    const source = ({ phone }: WorkbenchLayout) => (
+      <SourcePreviewFrame
+        fill
+        label={translate('energy.review.sourceLayout')}
+        attachmentId={item.attachmentId ?? null}
+        boxes={ingestBoxes}
+        focusField={focusField}
+        boxLabel={(f) => translate(billFieldLabelKey(f, bill?.templateId), { _: f })}
+        emptyExtra={<Typography variant="body2" color="text.secondary">{translate('energy.review.noSource')}</Typography>}
+        toolbarExtra={phone ? null : (
           <>
-            <Box sx={{mb:2}}><Typography sx={{mb:1}}>本張單據的兩份預覽：已知資料自動帶入；租金依付款週期彙整，缺件不阻擋電費申請。</Typography><EasyFlowApplication base={base} billId={item.billId}/><RentPaymentPreview base={base} billId={item.billId}/></Box>
-            {/* 「辨識值 vs 最終值」是**全站唯一一份**（`FieldDiffGrid`）——
-                單據詳情頁 render 的是同一個元件。
-                這一頁與那一頁**不合併**（送件的 item 沒有 execution／流程圖／
-                應付與血緣頁籤，那些本來就不同），但中間這一格必須共用：
-                它編碼的是規則，不是版面。 */}
-            {/* 先講「這份辨識可不可信」，再講「值對不對」——
-                順序反過來的話，人會先開始改數字才發現整份都要重看。 */}
-            <RecognitionNote summary={item.recognition} />
+            <ReviewSplitToggle value={split} onChange={setSplit} />
+            {sourceHref && (
+              <Tooltip title={`${translate('energy.review.openSource')}（新分頁）`}>
+                <IconButton size="small" href={sourceHref} target="_blank" rel="noreferrer" data-testid="ingest-open-source" aria-label={translate('energy.review.openSource')} sx={{ width: 30, height: 30 }}>
+                  <OpenInNewIcon fontSize="small" />
+                </IconButton>
+              </Tooltip>
+            )}
+          </>
+        )}
+      />
+    );
+
+    const submitBtn = (phone: boolean) => (
+      <Button
+        size="small"
+        variant="contained"
+        disabled={saving || !canSubmit}
+        data-testid="ingest-submit-from-workspace"
+        onClick={() => submitItem(item)}
+        sx={{ whiteSpace: 'nowrap', height: phone ? 40 : 32, ...(phone ? { flex: 1 } : {}) }}
+      >
+        {translate('energy.intake.submit')}
+      </Button>
+    );
+    const saveBtn = (phone: boolean) => (
+      <Button
+        size="small"
+        variant="outlined"
+        disabled={saving || !bill?.canEditSubject}
+        data-testid="ingest-save-draft"
+        onClick={() => saveDraft(item)}
+        sx={{ whiteSpace: 'nowrap', height: phone ? 40 : 32, ...(phone ? { flex: 1 } : {}) }}
+      >
+        {translate('energy.review.save')}
+      </Button>
+    );
+
+    const panes = ({ phone }: WorkbenchLayout): WorkbenchPane[] => {
+      if (item.rentPayment) {
+        // 租金計算表：不產電費單，右欄是期別的租金預覽（照舊）。
+        return [{
+          key: 'fields',
+          label: '校對欄位',
+          body: <Stack gap={1.5}><Alert severity="info">{item.classifyReason}</Alert><Box><RentPaymentPreview base={base} stationId={item.rentPayment.stationId} /></Box></Stack>,
+        }];
+      }
+      if (item.billId == null) {
+        // 保證金那類**不產新單**，它對上的是既有的期數 —— 這裡只印摘要。
+        return [{
+          key: 'fields',
+          label: '校對欄位',
+          body: (
+            <Stack gap={1}>
+              <Typography variant="body2" color="text.secondary">{translate('energy.ingest.depositSummary')}</Typography>
+              <Typography variant="body2">
+                {item.extracted?.contractNoRaw ?? '—'}
+                {item.extracted?.seq != null ? translate('energy.ingest.seqLabel', { seq: item.extracted.seq }) : ''}
+                {item.extracted?.amount ? <>　<Money value={item.extracted.amount} /></> : null}
+              </Typography>
+            </Stack>
+          ),
+          footer: <Stack direction="row" gap={1} justifyContent="flex-end">{submitBtn(phone)}</Stack>,
+        }];
+      }
+      return [{
+        key: 'fields',
+        label: '校對欄位',
+        body: (
+          <Box sx={{ containerType: 'inline-size' }}>
+            {/* 先講「這份辨識可不可信」，再講「值對不對」—— 反過來的話人會先改數字才發現整份要重看。 */}
+            <RecognitionNote summary={item.recognition} compact />
             {/* 單別要能**在送審前**改 —— 這一頁正是送審前的那一頁。 */}
-            <BillReviewGroupField base={base} billId={item.billId} value={bill?.reviewGroup ?? null}
-              editable={!!bill?.canEditSubject && (bill?.executions ?? []).length === 0}
-              onSaved={async()=>{const r=await energyHttp.get(`${base}/bills/${item.billId}`);setBill(r.data);}} />
-            <BillDocTypeField
-              orgId={orgId}
-              billId={bill?.id ?? null}
-              docType={bill?.docType ?? null}
-              recognizedDocType={bill?.recognizedDocType ?? null}
-              binding={bill?.binding ?? null}
-              editable={bill?.docTypeEditable !== false && !!bill?.canEditSubject}
-              started={(bill?.executions ?? []).length > 0}
-              onSaved={() => {
-                // 改完單別要重讀這張單（`binding.flows` 是後端算的）。
-                energyHttp.get(`${base}/bills/${item.billId}`)
-                  .then(({ data }) => setBill(data))
-                  .catch(() => undefined);
-              }}
-            />
+            <Box sx={{
+              display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: 1, mb: 1,
+              '@container (min-width: 520px)': { gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1.4fr)', alignItems: 'start' },
+            }}
+            >
+              <BillReviewGroupField compact base={base} billId={item.billId} value={bill?.reviewGroup ?? null}
+                editable={!!bill?.canEditSubject && (bill?.executions ?? []).length === 0}
+                onSaved={async () => { const r = await energyHttp.get(`${base}/bills/${item.billId}`); setBill(r.data); }} />
+              <BillDocTypeField
+                compact
+                orgId={orgId}
+                billId={bill?.id ?? null}
+                docType={bill?.docType ?? null}
+                recognizedDocType={bill?.recognizedDocType ?? null}
+                binding={bill?.binding ?? null}
+                editable={bill?.docTypeEditable !== false && !!bill?.canEditSubject}
+                started={(bill?.executions ?? []).length > 0}
+                onSaved={() => {
+                  // 改完單別要重讀這張單（`binding.flows` 是後端算的）。
+                  energyHttp.get(`${base}/bills/${item.billId}`).then(({ data }) => setBill(data)).catch(() => undefined);
+                }}
+              />
+            </Box>
+            {/* 「辨識值 vs 最終值」是**全站唯一一份**（`FieldDiffGrid`）—— 單據詳情頁 render 同一個元件。 */}
             <FieldDiffGrid
               key={item.id}
               // 並排哪幾個欄位由版型決定（高壓看繳費期限、躉購看開單日）。
@@ -557,57 +716,40 @@ const IngestBatchDetailPage: React.FC = () => {
               editable={!!bill?.canEditSubject}
               rowTestId="ingest-field-row"
               inputTestId={(f) => `ingest-field-${f}`}
-              labelWidth={150}
-              markWidth={90}
             />
-            <Stack direction="row" gap={1} mt={2} justifyContent="flex-end">
-              <Button
-                size="small"
-                disabled={saving || !bill?.canEditSubject}
-                data-testid="ingest-save-draft"
-                onClick={() => saveDraft(item)}
-              >
-                {translate('energy.review.save')}
-              </Button>
-              <Button
-                size="small"
-                variant="contained"
-                disabled={saving || !['extracted', 'classified'].includes(item.status) || !!item.duplicateOfItemId}
-                data-testid="ingest-submit-from-workspace"
-                onClick={() => submitItem(item)}
-              >
-                {translate('energy.intake.submit')}
-              </Button>
-            </Stack>
-          </>
-        ) : (
-          // 保證金那類**不產新單**，它對上的是既有的期數 —— 這裡只印摘要。
-          <Stack gap={1}>
-            <Typography variant="body2" color="text.secondary">
-              {translate('energy.ingest.depositSummary')}
-            </Typography>
-            <Typography variant="body2">
-              {item.extracted?.contractNoRaw ?? '—'}
-              {item.extracted?.seq != null ? translate('energy.ingest.seqLabel', { seq: item.extracted.seq }) : ''}
-              {item.extracted?.amount ? <>　<Money value={item.extracted.amount} /></> : null}
-            </Typography>
-            <Stack direction="row" gap={1} justifyContent="flex-end">
-              <Button
-                size="small"
-                variant="contained"
-                disabled={!['extracted', 'classified'].includes(item.status) || !!item.duplicateOfItemId}
-                data-testid="ingest-submit-from-workspace"
-                onClick={() => submitItem(item)}
-              >
-                {translate('energy.intake.submit')}
-              </Button>
-            </Stack>
+          </Box>
+        ),
+        footer: (
+          <Stack direction="row" gap={1} justifyContent={phone ? 'stretch' : 'flex-end'} data-testid="ingest-workspace-footer">
+            {saveBtn(phone)}
+            {submitBtn(phone)}
           </Stack>
+        ),
+      }];
+    };
+
+    return (
+      <>
+        <ReviewWorkbench
+          rootTestId="ingest-workbench-body"
+          splitTestId="ingest-workspace"
+          splitData={{ item: item.id }}
+          leftTestId="ingest-left-column"
+          split={split}
+          header={header}
+          alerts={alerts}
+          source={source}
+          panes={panes}
+        />
+        {hasBill && (
+          <>
+            <EasyFlowApplication key={`ef-${item.billId}`} base={base} billId={item.billId!} hideTrigger triggerRef={efRef} />
+            <RentPaymentPreview key={`rent-${item.billId}`} base={base} billId={item.billId!} hideTrigger triggerRef={rentRef} />
+          </>
         )}
-      </Box>
-    </Box>
-    </Box>
-  );
+      </>
+    );
+  };
 
   return (
     <EnergyPageFrame orgId={orgId} denied={denied} loading={loading}>
@@ -844,8 +986,9 @@ const IngestBatchDetailPage: React.FC = () => {
                             size="small"
                             data-testid="intake-review"
                             onClick={() => toggleExpand(i.id)}
+                            variant={expandedId === i.id ? 'contained' : 'text'}
                           >
-                            {translate(expandedId === i.id ? 'energy.ingest.collapse' : 'energy.intake.review')}
+                            {translate('energy.intake.review')}
                           </Button>
                         )}
                         {!i.rentalWorksheet && !i.splitDocument && ['extracted', 'classified'].includes(i.status) && (
@@ -866,13 +1009,6 @@ const IngestBatchDetailPage: React.FC = () => {
                           {translate('energy.ingest.discard')}
                         </Button>
                       </Stack>
-                    </TableCell>
-                  </TableRow>
-                  <TableRow>
-                    <TableCell colSpan={5} sx={{ py: 0, border: 0 }}>
-                      <Collapse in={expandedId === i.id} unmountOnExit>
-                        {renderWorkspace(i)}
-                      </Collapse>
                     </TableCell>
                   </TableRow>
                 </React.Fragment>
@@ -961,6 +1097,16 @@ const IngestBatchDetailPage: React.FC = () => {
           </CardContent>
         </Card>
       )}
+
+      {/* ---- 全視窗就地校對工作台（`?item=`）---- */}
+      <Dialog
+        fullScreen
+        open={!!current}
+        onClose={closeWorkspace}
+        PaperProps={{ 'data-testid': 'ingest-workbench', sx: { display: 'flex', flexDirection: 'column', overflow: 'hidden', height: '100dvh' } } as any}
+      >
+        {current && renderWorkbench(current)}
+      </Dialog>
 
       {/* ---- 指認案場（就地 dialog）---- */}
       <Dialog open={!!matchTarget} onClose={() => setMatchTarget(null)} fullWidth maxWidth="sm">
