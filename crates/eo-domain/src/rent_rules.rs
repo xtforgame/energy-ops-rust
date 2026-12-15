@@ -154,6 +154,24 @@ pub fn assess(v:&Value,input:&Value)->Value{
   else{missing.push("缺少最低額期間或試算月數 minimumUnit / periodMonths".into());None}
  },
  "percentageFloor"=>{if !["gross","untaxed"].contains(&v["minimumBasis"].as_str().unwrap_or("")){missing.push("最低額收入基底 minimumBasis 待確認".into());None}else if v["minimumBasis"].as_str().is_some_and(|b|Some(b)!=v["basis"].as_str()){missing.push("最低額與比例租金稅基不同，待確認稅務及比較方式".into());None}else{if factor(&v["minimumUnit"]).is_none(){missing.push("缺少最低額期間或試算月數 minimumUnit / periodMonths".into())}proportional.zip(minimum.zip(factor(&v["minimumUnit"]))).map(|(p,(m,f))|p.max(m*f))}},
+ "annualReference" if matches!(v["tierSchedule"].as_str(),Some("guochang-renewal-115"|"dengfa-renewal-115"))=>{
+    let guochang=v["tierSchedule"]=="guochang-renewal-115";
+    let code=if guochang {"106RLS0003"} else {"106RCY0013"};
+    if v["sourceProjectCode"]!=code || tolerance!=Some(Decimal::from(5)) || months!=Some(Decimal::from(12)) {
+        missing.push("年度級距須與專案、5% 門檻及完整年度相符".into());
+        None
+    } else if let (Some(p),Some(a))=(proportional,annual.filter(|a|*a>Decimal::ZERO)) {
+        let ratio=p*Decimal::from(100)/a;
+        // 兩份續約第五條均以未取整比值分檔；整 5% 的文字空隙及 200% 以上沿用人工核對。
+        match crate::rent_cycle::tier_percent(ratio) {
+            Ok(upper)=>{
+                let tier=if guochang && ratio>Decimal::from(105) {upper-Decimal::from(5)} else {upper};
+                Some(a*tier/Decimal::from(100))
+            }
+            Err(e)=>{missing.push(e.into());None}
+        }
+    } else {None}
+ },
  "annualReference" if v["tierSchedule"]=="shijia-115-original"=>{match (proportional,annual){(Some(p),Some(a)) if a>Decimal::ZERO=>{match crate::rent_cycle::tier_percent(p*Decimal::from(100)/a){Ok(t)=>Some(a*t/Decimal::from(100)),Err(e)=>{missing.push(e.into());None}}},_=>None}},
  "annualReference"=>{match (proportional,annual,tolerance){(Some(p),Some(a),Some(t)) if a>=Decimal::new(1,2)&&t>Decimal::ZERO&&t<=Decimal::from(100)=>{if v["rounding"]!="total"{missing.push("年度調整需確認總額取整方式".into());None}else if (p.round_dp_with_strategy(0,RoundingStrategy::MidpointAwayFromZero)*Decimal::from(100)/a-Decimal::from(100)).abs()<t{Some(a)}else{missing.push("年度調整級距及邊界適用方式待確認".into());None}},_=>None}},
  _=>{missing.push("計算類型尚未支援".into());None}};

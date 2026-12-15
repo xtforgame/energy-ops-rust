@@ -21,11 +21,15 @@ export function planEntry(entry,stations,rules){
  const common={stationId:s.id,customerNumber:entry.customerNumber,projectCode:entry.projectCode??null,name:s.name};
  if(matches.length>1)throw Error('已有重複規則：'+entry.customerNumber);
  if(!matches.length){
+  if(entry.updateOnly)throw Error("缺少原規則，不能套用增補："+entry.projectCode);
   if(rules.length)throw Error('已有其他來源規則，需先核對，未新增：'+entry.customerNumber);
   return {...common,action:'create',before:null,after:{...entry.after,leaseEvidence:{status:'missing',attachmentIds:[]}}};
  }
  const current=matches[0];
  if(current.rule.sourceSha256!==entry.after.sourceSha256)throw Error('來源版本不同：'+entry.customerNumber);
+ for(const key of entry.requireUnchanged??[]){
+  if(!sourceEqual(current.rule[key],entry.before[key]))throw Error('原規則已變更：'+entry.projectCode+' '+key);
+ }
  const after=structuredClone(current.rule),conflicts=[];
  // Only apply fields changed in this correction; keep target's other terms and attachments.
  for(const key of new Set([...Object.keys(entry.before),...Object.keys(entry.after)])){

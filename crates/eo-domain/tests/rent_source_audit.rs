@@ -134,3 +134,30 @@ fn explicitly_verified_historical_formula_is_reviewable_only_in_its_source_perio
  let mut conflicting=rule.clone();conflicting["sourceConflicts"]=json!(["原件比例衝突"]);
  assert!(eo_domain::rent_rules::preview(&conflicting,"2026-07-16",&bills)["grossRent"].is_null());
 }
+
+#[test]
+fn school_renewals_keep_individual_tier_directions() {
+ let schools:Vec<serde_json::Value>=serde_json::from_str(include_str!("../../../scripts/data-import/school-terms-20261215.json")).unwrap();
+ assert_eq!(schools.len(),8);
+ for s in schools {
+    let mut rule=json!({"calculationType":"annualReference","basis":"gross","annualRent":s["annualBase"],
+        "sourceProjectCode":s["project"],"cycleMonths":12,"tierSchedule":s["tierSchedule"],"percent":s["referenceRatePercent"],
+        "taxMode":"included","rounding":"total"});
+    if s["tierSchedule"].is_null(){
+        assert!(assess(&rule,&json!({"incomeAmount":1000000}))["grossRent"].is_null());
+        continue;
+    }
+    rule["tolerancePercent"]=json!(5);
+    let (income,amount)=if s["id"]==7 {(3558720,"458645")} else {(1739652,"143971")};
+    assert_eq!(assess(&rule,&json!({"incomeAmount":income}))["grossRent"],amount);
+    assert!(assess(&rule,&json!({"incomeAmount":income,"periodMonths":1}))["grossRent"].is_null());
+    rule["annualRent"]=json!(100000);
+    rule["percent"]=json!(10);
+    for x in [0,950000,1050000,1150000,2000000] {
+        assert!(assess(&rule,&json!({"incomeAmount":x}))["grossRent"].is_null());
+    }
+    for (x,y) in [(910000,"95000"),(1010000,"100000"),(1160000,if s["id"]==7 {"115000"} else {"120000"})] {
+        assert_eq!(assess(&rule,&json!({"incomeAmount":x}))["grossRent"],y);
+    }
+ }
+}

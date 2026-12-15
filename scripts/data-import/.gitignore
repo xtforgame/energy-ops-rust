@@ -5,3 +5,4 @@ data.sql
 *.xlsx
 *.pdf
 *.zip
+!school-terms-20261215.json
