@@ -165,6 +165,33 @@ pub async fn resolve_session(core: &CoreRef, token: &str) -> ApiResult<Option<Cu
     }))
 }
 
+// 安全入口啟用時，只接受經入口驗證的身分，忽略既有 cookie / bearer。
+fn gateway_actor(req: &HttpRequest, key: &[u8; 32]) -> Option<i64> {
+    use hmac::{Hmac, Mac};
+    let value = req.headers().get("x-eo-proof")?.to_str().ok()?;
+    let (time, rest) = value.split_once('.')?;
+    let (actor, signature) = rest.split_once('.')?;
+    if chrono::Utc::now().timestamp().abs_diff(time.parse::<i64>().ok()?) > 30 { return None; }
+    let mut mac = Hmac::<Sha256>::new_from_slice(key).ok()?;
+    mac.update(format!("{time}\n{actor}\n{}\n{}", req.method(), req.uri()).as_bytes());
+    mac.verify_slice(&hex::decode(signature).ok()?).ok()?;
+    actor.parse().ok()
+}
+
+async fn identify(core: &CoreRef, actor: Option<i64>, token: Option<String>) -> ApiResult<Option<CurrentUser>> {
+    if core.gateway_key.is_some() {
+        let Some(id) = actor else { return Ok(None) };
+        let row: Option<(String, Option<String>, Option<String>)> = sqlx::query_as(
+            "SELECT name, email, privilege FROM tbl_user WHERE id=$1 AND NOT disabled AND deleted_at IS NULL",
+        ).bind(id).fetch_optional(&core.pool).await?;
+        return Ok(row.map(|(name,email,privilege)| CurrentUser { id, name, email, privilege, session_id: 0 }));
+    }
+    match token {
+        Some(t) => resolve_session(core, &t).await,
+        None => Ok(None),
+    }
+}
+
 /// handler 參數寫 `user: CurrentUser` 就等於「必須登入」。
 impl FromRequest for CurrentUser {
     type Error = ApiError;
@@ -172,11 +199,11 @@ impl FromRequest for CurrentUser {
 
     fn from_request(req: &HttpRequest, _: &mut Payload) -> Self::Future {
         let core = req.app_data::<web::Data<CoreRef>>().cloned();
+        let actor = core.as_ref().and_then(|c| c.gateway_key.as_ref()).and_then(|key| gateway_actor(req, key));
         let token = token_from_request(req);
         Box::pin(async move {
             let core = core.ok_or_else(|| ApiError::internal("core not configured"))?;
-            let token = token.ok_or_else(ApiError::unauthorized)?;
-            resolve_session(core.get_ref(), &token).await?.ok_or_else(ApiError::unauthorized)
+            identify(core.get_ref(), actor, token).await?.ok_or_else(ApiError::unauthorized)
         })
     }
 }
@@ -190,10 +217,11 @@ impl FromRequest for MaybeUser {
 
     fn from_request(req: &HttpRequest, _: &mut Payload) -> Self::Future {
         let core = req.app_data::<web::Data<CoreRef>>().cloned();
+        let actor = core.as_ref().and_then(|c| c.gateway_key.as_ref()).and_then(|key| gateway_actor(req, key));
         let token = token_from_request(req);
         Box::pin(async move {
-            let (Some(core), Some(token)) = (core, token) else { return Ok(MaybeUser(None)) };
-            Ok(MaybeUser(resolve_session(core.get_ref(), &token).await?))
+            let Some(core) = core else { return Ok(MaybeUser(None)) };
+            Ok(MaybeUser(identify(core.get_ref(), actor, token).await?))
         })
     }
 }

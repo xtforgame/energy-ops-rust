@@ -1,4 +1,4 @@
-param([switch]$Watch)
+﻿param([switch]$Watch)
 $ErrorActionPreference='Stop'
 $configPath=Join-Path $PSScriptRoot 'pipeline-config.json'
 if(!(Test-Path -LiteralPath $configPath)){throw '請先執行整合更新，建立原工具路徑設定。'}
@@ -14,7 +14,15 @@ if(!$Watch){
 }
 $node=Join-Path $config.collectorDirectory 'runtime\node.exe'
 switch($mode){
- '3' {Start-Process $config.baseUrl;return}
+ '3' {
+   $file=Join-Path $PSScriptRoot 'service-config.json'
+   if(Test-Path -LiteralPath $file){
+     $url=[uri](Get-Content -LiteralPath $file -Raw -Encoding UTF8 | ConvertFrom-Json).webOrigin
+     if($url.Scheme -ne 'https' -or !$url.IsAbsoluteUri){throw '平台網址必須是 HTTPS'}
+     Start-Process $url.AbsoluteUri
+   }else{Start-Process $config.baseUrl}
+   return
+ }
  '4' {Get-Content -LiteralPath (Join-Path $config.stateDirectory 'pipeline-last-run.txt') -Encoding UTF8;return}
  '5' {& $node (Join-Path $config.collectorDirectory 'cli.mjs') login;return}
  '6' {& $node (Join-Path $config.collectorDirectory 'cli.mjs') diagnose;return}

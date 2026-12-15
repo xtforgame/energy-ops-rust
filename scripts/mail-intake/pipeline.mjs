@@ -8,6 +8,7 @@ export async function runCycle(config,deps={}){
  const mailConfig=json(await read(path.join(config.collectorDirectory,'config.json')));
  const file=path.join(mailConfig.outputDirectory,'last-run.json'),before=await read(file);
  const report={at:new Date().toISOString(),status:'complete',mail:{skipped:!!deps.importOnly,downloaded:null,messages:null,pendingRetries:null},platform:{completed:0,alreadyPresent:0,pending:0},platformUrl:config.baseUrl};
+ if(config.serviceFile)report.platformUrl=json(await read(config.serviceFile)).webOrigin;
  if(!deps.importOnly){
   try{report.mail.exitCode=await (deps.collect??collect)(config.collectorDirectory);}catch(e){report.mail.exitCode=1;report.mail.error=e.message;}
   const after=await read(file);
@@ -16,7 +17,7 @@ export async function runCycle(config,deps={}){
  }
  if(stopping)return {...report,status:'stopped'};
  try{
-  const rows=await (deps.ingest??ingestFolder)({folder:path.join(mailConfig.outputDirectory,'ready'),metadataDirectory:path.join(mailConfig.outputDirectory,'metadata'),stateDir:config.stateDirectory,baseUrl:config.baseUrl,orgId:config.orgId,username:process.env.EO_INTAKE_USER,password:process.env.EO_INTAKE_PASSWORD});
+  const rows=await (deps.ingest??ingestFolder)({folder:path.join(mailConfig.outputDirectory,'ready'),metadataDirectory:path.join(mailConfig.outputDirectory,'metadata'),stateDir:config.stateDirectory,baseUrl:config.baseUrl,orgId:config.orgId,serviceFile:config.serviceFile,username:process.env.EO_INTAKE_USER,password:process.env.EO_INTAKE_PASSWORD});
   const business=rows.filter(x=>!x.status.startsWith('archive_'));
   report.platform.completed=business.filter(x=>['prepared','rental_prepared'].includes(x.status)).length;
   report.platform.alreadyPresent=business.filter(x=>x.status==='already_prepared').length;

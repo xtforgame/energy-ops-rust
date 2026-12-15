@@ -106,3 +106,52 @@ async fn finance_inbox_keeps_old_pending_batches_beyond_recent_history_limit(){
  for _ in 0..51{app.post(&owner,&route,json!({"fileCount":1})).await;}
  let r=app.get(&owner,&format!("{route}?pendingOnly=true")).await;assert_eq!(r.0.as_u16(),200);assert!(r.1["items"].as_array().unwrap().iter().any(|x|x["id"]==first["id"]));
 }
+
+/// 需獨立 PostgreSQL、MinIO、Node 和 OpenSSL，使用本機模擬 Entra 簽章。
+#[actix_web::test]
+#[ignore = "run with scripts/secure-access/test-local.sh"]
+async fn secure_gateway_approved_task() {
+    use std::sync::Arc;
+    use actix_web::{App, HttpServer};
+    let app = TestApp::new().await;
+    let (owner, org) = app.energy_org("secure-demo").await;
+    let mail = app.member(org, "service-intake", None).await;
+    let ef = app.member(org, "service-ef", None).await;
+    for (actor, name, perms) in [
+        (mail.id,"intake",vec!["energy:flow:act","energy:flow:view-all","energy:flow:admin","energy:attachment:upload","energy:attachment:download"]),
+        (ef.id,"ef",vec!["energy:flow:admin","energy:attachment:download"]),
+    ] {
+        let role=expect_status!(app.post(&owner,&format!("/api/v1/orgs/{org}/rbac/roles"),json!({
+            "scope":"organization","uniqueName":format!("custom:{name}"),"name":name,"permissions":perms
+        })).await,201);
+        expect_status!(app.post(&owner,&format!("/api/v1/orgs/{org}/rbac/grants"),
+            json!({"userId":actor,"roleId":role["id"]})).await,201);
+    }
+    let bill = app.bill(org,None,"2026-10-01","2026-10-31",Some("100"),Some("20")).await;
+    prepare_confirmed(&app,&owner,org,bill).await;
+    sqlx::query("UPDATE tbl_energy_bill SET approval_state='approved' WHERE id=$1").bind(bill).execute(&app.core.pool).await.unwrap();
+    let mut tx=app.core.pool.begin().await.unwrap();
+    ef_tasks::enqueue_bill(&mut tx,&app.ctx(&owner,org).await,bill).await.unwrap();
+    tx.commit().await.unwrap();
+
+    let mut core=eo_platform::core::Core::new(app.core.config.clone(),app.clock.clone()).unwrap();
+    let key: [u8;32] = rand::random();
+    core.gateway_key=Some(key);
+    let core=Arc::new(core);
+    let system=energy_ops::build_system(&core);
+    system.digest().unwrap();
+    let system=Arc::new(system);
+    let server=HttpServer::new(move || App::new().configure(|cfg| energy_ops::configure_app(cfg,&system,&core)))
+        .workers(1).bind(("127.0.0.1",0)).unwrap();
+    let base=format!("http://127.0.0.1:{}",server.addrs()[0].port());
+    actix_web::rt::spawn(server.run());
+    assert_eq!(app.http.get(format!("{base}/api/v1/auth/session")).bearer_auth(&owner.token).send().await.unwrap().status(),401);
+    assert_eq!(app.http.post(format!("{base}/api/v1/auth/login")).json(&json!({"username":owner.email,"password":"password123"})).send().await.unwrap().status(),403);
+    let status=tokio::process::Command::new("node").arg("--experimental-global-webcrypto")
+        .arg("scripts/secure-access/test/access.test.mjs")
+        .env("EO_REAL_FIXTURE",json!({"org":org,"upstream":base,"human":owner.id,"ef":ef.id,"intake":mail.id,
+            "key":key.iter().map(|b|format!("{b:02x}")).collect::<String>()}).to_string())
+        .status().await.unwrap();
+    assert!(status.success());
+    assert_eq!(app.scalar_i64("SELECT COUNT(*) FROM tbl_energy_ef_task WHERE state='awaiting_manual_submit'").await,1);
+}

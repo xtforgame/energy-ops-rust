@@ -11,6 +11,7 @@ if(!(Test-Path -LiteralPath $node)){throw '找不到 EF 採集工具的 runtime\
 $old=@{}
 try{
  foreach($kind in @('platform','payment','invoice')){
+  if($kind -eq 'platform' -and (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'service-config.json'))){continue}
   $file=Join-Path $PSScriptRoot ('ef-'+$kind+'.credential.xml')
   if(!(Test-Path -LiteralPath $file)){
    if($Unattended){throw "Missing existing credential: $kind. Background service never prompts for credentials."}

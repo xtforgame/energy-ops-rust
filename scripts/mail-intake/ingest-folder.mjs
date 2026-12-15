@@ -38,7 +38,12 @@ export async function ingestFolder(config, fetcher = fetch) {
   if (base.protocol!=='https:' && !(base.protocol==='http:'&&['127.0.0.1','localhost','[::1]'].includes(base.hostname))) throw Error('請使用 HTTPS；只有本機允許 HTTP');
   if (base.username || base.password || base.search || base.hash || base.pathname!=='/') throw Error('base-url 必須是平台根網址');
   if (!Number.isSafeInteger(config.orgId)||config.orgId<1) throw Error('org-id 必須指定正確組織');
-  if (!config.username||!config.password) throw Error('請設定 EO_INTAKE_USER 與 EO_INTAKE_PASSWORD');
+  let reviewOrigin=base.origin;
+  if(config.serviceFile){
+    const {serviceClient}=await import('../secure-access/service-client.mjs');
+    const service=serviceClient(config.serviceFile,'intake',base.origin,config.orgId);
+    fetcher=service.send; reviewOrigin=service.webOrigin;
+  }else if (!config.username||!config.password) throw Error('請設定 EO_INTAKE_USER 與 EO_INTAKE_PASSWORD');
   await fs.mkdir(config.stateDir,{recursive:true});
   const lockPath=path.join(config.stateDir,'scan.lock');
   const releaseLock=await acquireLock(lockPath);
@@ -49,12 +54,15 @@ export async function ingestFolder(config, fetcher = fetch) {
     catch(e) { if(e.code==='ENOENT')state={version:1,target:`${base.origin}/org/${config.orgId}`,files:{}};else throw e; }
     if(state.target!==`${base.origin}/org/${config.orgId}`)throw Error('此狀態資料屬於其他平台或組織，請使用另一個 state 目錄');
     const persist=async()=>{await fs.writeFile(statePath+'.tmp',JSON.stringify(state,null,2));await fs.rename(statePath+'.tmp',statePath);};
+    let cookie;
+    if(!config.serviceFile){
     const login=await fetcher(base.origin+'/api/v1/auth/login',{method:'POST',redirect:'error',headers:{'content-type':'application/json'},body:JSON.stringify({username:config.username,password:config.password}),signal:AbortSignal.timeout(30000)});
     if(!login.ok)throw Error(`平台登入失敗：${login.status}`);
-    const cookie=login.headers.get('set-cookie')?.split(';')[0];if(!cookie)throw Error('登入沒有取得 session');
+    cookie=login.headers.get('set-cookie')?.split(';')[0];if(!cookie)throw Error('登入沒有取得 session');
+    }
     const prefix=`/api/v1/orgs/${config.orgId}/energy`;
     const request=async(method,url,body)=>{
-      const r=await fetcher(base.origin+prefix+url,{method,redirect:'error',headers:{cookie,...(body instanceof FormData?{}:{'content-type':'application/json'})},body:body===undefined?undefined:body instanceof FormData?body:JSON.stringify(body),signal:AbortSignal.timeout(60000)});
+      const r=await fetcher(base.origin+prefix+url,{method,redirect:'error',headers:{...(cookie?{cookie}:{}),...(body instanceof FormData?{}:{'content-type':'application/json'})},body:body===undefined?undefined:body instanceof FormData?body:JSON.stringify(body),signal:AbortSignal.timeout(60000)});
       if(!r.ok)throw Error(`平台 ${method} ${url} 回應 ${r.status}`);
       return r.json();
     };
@@ -122,7 +130,7 @@ export async function ingestFolder(config, fetcher = fetch) {
         const billItems=batch.items.filter(i=>i.billId);
         if(!billItems.length && item.rentalWorksheet){
           entry.status=item.rentPayment?'ready':'needs_rule';entry.formsVersion=2;
-          entry.reviewUrl=`${base.origin}/admin/#/energyIngestConsole/${entry.batchId}?item=${item.id}&org=${config.orgId}`;
+          entry.reviewUrl=`${reviewOrigin}/admin/#/energyIngestConsole/${entry.batchId}?item=${item.id}&org=${config.orgId}`;
           const rentForms=[];
           if(item.rentPayment){
             const rent=await request('GET',`/stations/${item.rentPayment.stationId}/rent-payment`);
@@ -142,7 +150,7 @@ export async function ingestFolder(config, fetcher = fetch) {
           const application=await request('GET',`/bills/${billItem.billId}/easyflow-application`);
           const html=path.join(output,`${hash}-bill-${billItem.billId}.html`);
           await fs.writeFile(html,readableForm(application));
-          const reviewUrl=`${base.origin}/admin/#/energyIngestConsole/${entry.batchId}?item=${billItem.id}&org=${config.orgId}`;
+          const reviewUrl=`${reviewOrigin}/admin/#/energyIngestConsole/${entry.batchId}?item=${billItem.id}&org=${config.orgId}`;
           bills.push({billId:billItem.billId,html,reviewUrl});
           const rent=await request('GET',`/bills/${billItem.billId}/rent-payment`);
           const station=application.fields.find(f=>f.key==='siteName')?.value??'未對應案場';
@@ -168,7 +176,7 @@ export async function ingestFolder(config, fetcher = fetch) {
     if(!config.skipPlatformArchive){
       try{
         const download=async id=>{
-          const r=await fetcher(base.origin+prefix+`/attachments/${id}/download`,{headers:{cookie},redirect:'error',signal:AbortSignal.timeout(60000)});
+          const r=await fetcher(base.origin+prefix+`/attachments/${id}/download`,{headers:cookie?{cookie}:{},redirect:'error',signal:AbortSignal.timeout(60000)});
           if(!r.ok)throw Error(`attachment_download_${r.status}`);
           const reader=r.body.getReader(),chunks=[];let size=0;
           try{for(;;){const {done,value}=await reader.read();if(done)break;size+=value.byteLength;if(size>100*1024*1024)throw Error('source_too_large');chunks.push(value);}}finally{await reader.cancel();}

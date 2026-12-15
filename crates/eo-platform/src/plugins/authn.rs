@@ -58,6 +58,9 @@ async fn session_response(core: &CoreRef, req: &HttpRequest, user_id: i64, accou
 
 /// POST /api/v1/auth/login。帳號錯與密碼錯回同一個錯誤，不洩漏帳號是否存在。
 async fn login(core: web::Data<CoreRef>, req: HttpRequest, body: web::Json<LoginBody>) -> ApiResult<HttpResponse> {
+    if core.gateway_key.is_some() {
+        return Err(ApiError::forbidden("entra_required", "Use Microsoft Entra ID"));
+    }
     let row: Option<LoginRow> = sqlx::query_as(
         "SELECT a.id AS account_link_id, a.provider_user_access_info->>'password' AS password_hash, u.id AS user_id, u.disabled
            FROM tbl_account_link a JOIN tbl_user u ON u.id = a.user_id AND u.deleted_at IS NULL
@@ -107,6 +110,9 @@ struct RegisterBody {
 /// 註冊。必須帶有效的邀請 token（email 要和邀請相同），除非開了 EO_ALLOW_SIGNUP。
 /// 註冊不等於接受邀請：前端接著呼叫 accept。
 async fn register(core: web::Data<CoreRef>, req: HttpRequest, body: web::Json<RegisterBody>) -> ApiResult<HttpResponse> {
+    if core.gateway_key.is_some() {
+        return Err(ApiError::forbidden("entra_required", "Use Microsoft Entra ID"));
+    }
     let allow_signup = std::env::var("EO_ALLOW_SIGNUP").map(|v| v == "1" || v == "true").unwrap_or(false);
     let mut tx = core.pool.begin().await?;
     if !allow_signup {

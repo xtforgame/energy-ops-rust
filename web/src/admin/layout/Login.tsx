@@ -28,6 +28,25 @@ const Login = () => {
   const login = useLogin();
   const location = useLocation();
 
+  const [mode, setMode] = useState<'loading' | 'local' | 'entra'>('loading');
+  React.useEffect(() => {
+    const controller = new AbortController();
+    fetch('/auth/mode', { signal: controller.signal, cache: 'no-store' })
+      .then(r => r.ok && r.headers.get('content-type')?.includes('application/json') ? r.json() : {})
+      .then(d => setMode('mode' in d && d.mode === 'entra' ? 'entra' : 'local'))
+      .catch(() => { if (!controller.signal.aborted) setMode('local'); });
+    return () => controller.abort();
+  }, []);
+  if (mode === 'loading') return <CircularProgress />;
+  if (mode === 'entra') return (
+    <Box sx={{ display: 'grid', minHeight: '100vh', placeItems: 'center' }}>
+      <Card sx={{ p: 4, textAlign: 'center' }}>
+        <h2>EnergyOps</h2>
+        <Button variant="contained" href="/auth/entra/login">使用 Microsoft 公司帳號登入</Button>
+      </Card>
+    </Box>
+  );
+
   const handleSubmit = (auth: FormValues) => {
     setLoading(true);
     login(

@@ -6,3 +6,11 @@ node_modules/
 /web/dist
 .DS_Store
 .claude/settings.local.json
+
+# Local service identities, gateway certificates and credentials
+/scripts/*/service-config.json
+/scripts/secure-access/gateway.json
+/scripts/secure-access/*.key
+/scripts/secure-access/*.pem
+/scripts/secure-access/*.pfx
+/scripts/secure-access/*.p12

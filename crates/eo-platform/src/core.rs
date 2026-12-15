@@ -13,6 +13,7 @@ pub struct Core {
     pub storage: Storage,
     pub clock: Arc<dyn Clock>,
     pub rbac: Rbac,
+    pub gateway_key: Option<[u8; 32]>,
 }
 
 pub type CoreRef = Arc<Core>;
@@ -26,6 +27,10 @@ impl Core {
             .map_err(|e| format!("invalid database url: {e}"))?;
         let storage = Storage::new(config.s3.clone());
         let rbac = Rbac::new(pool.clone());
-        Ok(Self { config, pool, storage, clock, rbac })
+        let gateway_key = std::env::var_os("EO_GATEWAY_KEY").map(|v| {
+            hex::decode(v.to_string_lossy().as_bytes()).ok().and_then(|bytes| bytes.try_into().ok())
+                .ok_or_else(|| "EO_GATEWAY_KEY must contain 32 random bytes in hex".to_string())
+        }).transpose()?;
+        Ok(Self { config, pool, storage, clock, rbac, gateway_key })
     }
 }

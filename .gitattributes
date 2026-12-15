@@ -4,3 +4,4 @@ integrations/ocr-updates/**/*.patch text eol=lf -whitespace
 # across Windows/Linux checkouts. 109/111 shipped variants have a strict allowlist.
 migrations/*.sql text eol=crlf
 scripts/offline-update/*.sh text eol=lf
+scripts/secure-access/*.sh text eol=lf

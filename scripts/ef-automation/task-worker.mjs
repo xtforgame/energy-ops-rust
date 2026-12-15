@@ -38,12 +38,18 @@ export function taskFields(p){
 }
 export class Platform {
  constructor(config,fetcher=fetch){this.config=config;this.fetch=fetcher;const u=new URL(config.url);if(!['http:','https:'].includes(u.protocol)||u.username||u.password||u.pathname!=='/')throw Error('invalid_platform_url');if(!Number.isSafeInteger(config.org)||config.org<1)throw Error('invalid_org');this.base=u.origin;}
- async login(){const r=await this.fetch(this.base+'/api/v1/auth/login',{method:'POST',redirect:'error',headers:{'content-type':'application/json'},body:JSON.stringify({username:process.env.EF_PLATFORM_USER,password:process.env.EF_PLATFORM_PASSWORD}),signal:AbortSignal.timeout(30000)});if(!r.ok)throw Error('platform_login_failed');this.cookie=r.headers.get('set-cookie')?.split(';')[0];if(!this.cookie)throw Error('platform_session_missing');}
- async post(route,body){if(!this.cookie)await this.login();const r=await this.fetch(this.base+`/api/v1/orgs/${this.config.org}/energy/ef-tasks`+route,{method:'POST',redirect:'error',headers:{'content-type':'application/json',cookie:this.cookie},body:JSON.stringify(body),signal:AbortSignal.timeout(30000)});if(r.status===401){this.cookie=null;throw Error('platform_session_expired');}if(!r.ok)throw Error('platform_http_'+r.status);return r.json();}
+ async login(){
+  if(this.config.serviceFile){
+   const {serviceClient}=await import('../secure-access/service-client.mjs');
+   this.fetch=serviceClient(this.config.serviceFile,'ef',this.base,this.config.org).send;
+   this.service=true;return;
+  }
+  const r=await this.fetch(this.base+'/api/v1/auth/login',{method:'POST',redirect:'error',headers:{'content-type':'application/json'},body:JSON.stringify({username:process.env.EF_PLATFORM_USER,password:process.env.EF_PLATFORM_PASSWORD}),signal:AbortSignal.timeout(30000)});if(!r.ok)throw Error('platform_login_failed');this.cookie=r.headers.get('set-cookie')?.split(';')[0];if(!this.cookie)throw Error('platform_session_missing');}
+ async post(route,body){if(!this.service&&!this.cookie)await this.login();const r=await this.fetch(this.base+`/api/v1/orgs/${this.config.org}/energy/ef-tasks`+route,{method:'POST',redirect:'error',headers:{'content-type':'application/json',...(this.cookie?{cookie:this.cookie}:{})},body:JSON.stringify(body),signal:AbortSignal.timeout(30000)});if(r.status===401){this.cookie=null;throw Error('platform_session_expired');}if(!r.ok)throw Error('platform_http_'+r.status);return r.json();}
  claim(worker){return this.post('/claim',{worker});}
  async preflight(){
-  if(!this.cookie)await this.login();
-  const r=await this.fetch(this.base+`/api/v1/orgs/${this.config.org}/energy/ef-tasks`,{redirect:'error',headers:{cookie:this.cookie},signal:AbortSignal.timeout(30000)});
+  if(!this.service&&!this.cookie)await this.login();
+  const r=await this.fetch(this.base+`/api/v1/orgs/${this.config.org}/energy/ef-tasks`,{redirect:'error',headers:this.cookie?{cookie:this.cookie}:{},signal:AbortSignal.timeout(30000)});
   if(r.status===404||r.status===405)throw Error('PLATFORM_UPDATE_REQUIRED: 平台尚無自動任務API，請先更新平台後端；沒有領取或送出任何任務。');
   if(!r.ok)throw Error('平台任務檢查失敗 HTTP '+r.status);
   const data=await r.json().catch(()=>{throw Error('PLATFORM_UPDATE_REQUIRED: 平台未回傳任務JSON');});
@@ -52,8 +58,8 @@ export class Platform {
  }
  async download(id){
   if(!Number.isSafeInteger(id)||id<1)throw Error('invalid_attachment_id');
-  if(!this.cookie)await this.login();
-  const r=await this.fetch(this.base+`/api/v1/orgs/${this.config.org}/energy/attachments/${id}/download`,{redirect:'error',headers:{cookie:this.cookie},signal:AbortSignal.timeout(60000)});
+  if(!this.service&&!this.cookie)await this.login();
+  const r=await this.fetch(this.base+`/api/v1/orgs/${this.config.org}/energy/attachments/${id}/download`,{redirect:'error',headers:this.cookie?{cookie:this.cookie}:{},signal:AbortSignal.timeout(60000)});
   if(!r.ok)throw Error('attachment_download_'+r.status);
   const chunks=[];let length=0;for await(const chunk of r.body){length+=chunk.length;if(length>100*1024*1024)throw Error('attachment_too_large');chunks.push(chunk);}return Buffer.concat(chunks);
  }
@@ -170,6 +176,8 @@ export async function runApprovedJob({chromium,api,task,dir,config,credentials=p
 }
 async function main(){
  const root=path.dirname(fileURLToPath(import.meta.url)),config=JSON.parse((await fs.readFile(path.join(root,'worker-config.json'),'utf8')).replace(/^\ufeff/,''));
+ const serviceFile=path.join(root,'service-config.json');
+ try{await fs.access(serviceFile);config.serviceFile=serviceFile;}catch(e){if(e.code!=='ENOENT')throw e;}
  const api=new Platform(config);await api.preflight();const dir=path.resolve(root,config.stateDir||'worker-state');await fs.mkdir(dir,{recursive:true});const releaseLock=await acquireWorkerLock(dir);
  const {chromium}=await import(pathToFileURL(path.join(config.collector,'node_modules/playwright-core/index.mjs')));const worker=os.hostname()+':'+process.pid;
  try{while(true){try{
