@@ -612,12 +612,14 @@ async fn spv_code_of(tx: &mut Tx<'_>, org_id: i64, spv_payee_id: i64) -> ApiResu
     Ok(code)
 }
 
-/// 手動建檔須有電號，特殊無電號案場須明確記錄原因；既有匯入資料不追溯阻擋。
+/// 手動新增案場一律要有電號（正規化後至少一個 ASCII 英數字元）。
+///
+/// 無正式台電電號的特殊案場也要自訂唯一英數代號（例 `NO-METER-01`）——
+/// 不再接受 `noMeterException`／`noMeterReason` 放行（12/16 方案 A）。
+/// 只擋**新增**：既有缺電號的舊案場（`customer_number IS NULL`）照樣可看、可改，匯入流程不走這裡。
 fn validate_station_entry(b: &Value) -> ApiResult<()> {
     let meter = vstr(b, "customerNumber").and_then(|s| eo_domain::business_key::normalize_customer_number(Some(&s)));
-    let exception = b.get("noMeterException").and_then(Value::as_bool) == Some(true);
-    if exception && meter.is_some() { return Err(err(400, "meter_exception_conflict")); }
-    if meter.is_none() && (!exception || vstr(b, "noMeterReason").is_none()) {
+    if meter.is_none() {
         return Err(err(400, "station_meter_required"));
     }
     Ok(())
@@ -685,10 +687,6 @@ pub async fn create_station(tx: &mut Tx<'_>, ctx: &Ctx, b: &Value) -> ApiResult<
     .fetch_one(&mut **tx)
     .await?;
 
-    if b.get("noMeterException").and_then(Value::as_bool) == Some(true) {
-        sqlx::query("UPDATE tbl_energy_station SET data = COALESCE(data, '{}'::jsonb) || $2 WHERE id=$1")
-            .bind(id).bind(json!({"noMeterException":true,"noMeterReason":vstr(b,"noMeterReason")})).execute(&mut **tx).await?;
-    }
     // 主電號（躉購）—— 有帶電號才建，收件比對靠這一列，與主檔的 customer_number 永遠同步建立。
     if let Some(cn) = &customer_number {
         sqlx::query("INSERT INTO tbl_energy_station_meter (organization_id, station_id, customer_number, usage) VALUES ($1, $2, $3, 'wholesale')")
@@ -1111,13 +1109,34 @@ async fn geocode_apply(core: Core, user: CurrentUser, meta: RequestMeta, path: w
 #[cfg(test)]
 mod station_entry_tests {
     use super::*;
+    fn code(b: Value) -> Option<String> {
+        validate_station_entry(&b).err().map(|e| format!("{e:?}"))
+    }
+
     #[test]
-    fn manual_station_requires_meter_or_documented_exception() {
-        assert!(validate_station_entry(&json!({})).is_err());
-        assert!(validate_station_entry(&json!({"customerNumber":" -- "})).is_err());
-        assert!(validate_station_entry(&json!({"noMeterException":true})).is_err());
-        assert!(validate_station_entry(&json!({"noMeterException":true,"noMeterReason":"原始轉供單無電號"})).is_ok());
+    fn manual_station_always_requires_meter() {
+        for bad in [
+            json!({}),
+            json!({"customerNumber":""}),
+            json!({"customerNumber":"   "}),
+            json!({"customerNumber":" -- "}),
+            json!({"customerNumber":"無電號"}),
+            json!({"customerNumber":"＃＄％"}),
+            // 例外旗標不再放行（方案 A）。
+            json!({"noMeterException":true}),
+            json!({"noMeterException":true,"noMeterReason":"原始轉供單無電號"}),
+        ] {
+            let c = code(bad.clone()).unwrap_or_else(|| panic!("should reject {bad}"));
+            assert!(c.contains("station_meter_required"), "{bad} → {c}");
+        }
+    }
+
+    #[test]
+    fn manual_station_accepts_alnum_meter_or_custom_code() {
         assert!(validate_station_entry(&json!({"customerNumber":"20-72-7017-93-7"})).is_ok());
-        assert!(validate_station_entry(&json!({"customerNumber":"20-72-7017-93-7","noMeterException":true,"noMeterReason":"矛盾"})).is_err());
+        assert!(validate_station_entry(&json!({"customerNumber":"NO-METER-01"})).is_ok());
+        assert!(validate_station_entry(&json!({"customerNumber":"k12 345"})).is_ok());
+        // 舊前端殘留的例外旗標不影響：有有效電號就照常建立。
+        assert!(validate_station_entry(&json!({"customerNumber":"NO-METER-02","noMeterException":true,"noMeterReason":"x"})).is_ok());
     }
 }

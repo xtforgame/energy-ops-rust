@@ -124,7 +124,7 @@ describe('首次建檔分步存與續作', () => {
     fireEvent.click(screen.getByTestId('newsite-save'));
     expect(await screen.findByTestId('task-landowner')).toBeTruthy();
     expect(changed).toHaveBeenCalled();
-    expect(energyHttp.post).toHaveBeenCalledWith('/api/test/stations', { name: '新案場', customerNumber: '20-72-7017-93-7', noMeterException: false });
+    expect(energyHttp.post).toHaveBeenCalledWith('/api/test/stations', { name: '新案場', customerNumber: '20-72-7017-93-7' });
   });
 });
 

@@ -14,6 +14,7 @@ import RemoveCircleOutlineIcon from '@mui/icons-material/RemoveCircleOutline';
 import { energyHttp, energyBase, attachmentDownloadUrl } from '@/api/energy';
 import { useNotify, useTranslate } from 'react-admin';
 import FieldDiffGrid, { billFieldLabelKey, type ReviewField } from './FieldDiffGrid';
+import { ReviewSplitToggle, reviewGridSx, reviewLeftSx, useReviewSplit } from './reviewLayout';
 import BillDocTypeField from './BillDocTypeField';
 import BillReviewGroupField from './BillReviewGroupField';
 import RecognizingIndicator from './RecognizingIndicator';
@@ -177,6 +178,8 @@ const IngestBatchDetailPage: React.FC = () => {
    * 使用者會以為這一頁的辨識比較差。
    */
   const [focusField, setFocusField] = React.useState<string | null>(null);
+  /** 原檔／欄位比例（與校對台同一個設定）。 */
+  const [split, setSplit] = useReviewSplit();
 
   // 指認案場 dialog
   const [matchTarget, setMatchTarget] = React.useState<IngestItem | null>(null);
@@ -442,24 +445,22 @@ const IngestBatchDetailPage: React.FC = () => {
 
   /** 就地展開的校對工作區（左原檔 / 右辨識值‖最終值）。 */
   const renderWorkspace = (item: IngestItem) => (
+    <Box py={2} sx={{ containerType: 'inline-size' }}>
+    <ReviewSplitToggle value={split} onChange={setSplit} />
     <Box
-      py={2}
       data-testid="ingest-workspace"
       data-item={item.id}
-      sx={{
-        display: { xs: 'block', md: 'grid' },
-        // 左欄要一開始就夠大 —— 260px 的 A4 讀不出紙上的數字（同校對台）。
-        // 同校對台：用容器百分比，斷點會在抽屜／窄容器裡把欄位擠成上下堆疊。
-        gridTemplateColumns: 'minmax(260px, 34%) 1fr',
-        gap: 2,
-      }}
+      data-split={split}
+      // 原檔優先（58/42 ↔ 68/32），規則與校對台共用 `reviewLayout.tsx`；
+      // 用容器查詢 —— 斷點會在窄容器裡把欄位擠壞，手機（< 640px）單欄堆疊。
+      sx={reviewGridSx(split)}
     >
       {/* 左：**真的那份檔案**（`RECOGNITION.md §7`）。
           預覽框與校對台（`BillDetailBody`）用同一個 `SourcePreviewFrame`，
           而且**連欄位高亮也一樣** —— 第一次校對就發生在這一頁，
           兩個入口做同一件事卻只有一邊看得到位置，使用者會以為這一頁的辨識比較差。
           （這裡曾經刻意不做高亮，2026-09-09 收斂成兩邊一致。） */}
-      <Box>
+      <Box sx={reviewLeftSx} data-testid="ingest-left-column">
         <SourcePreviewFrame
           label={translate('energy.review.sourceLayout')}
           attachmentId={item.attachmentId ?? null}
@@ -604,6 +605,7 @@ const IngestBatchDetailPage: React.FC = () => {
           </Stack>
         )}
       </Box>
+    </Box>
     </Box>
   );
 
