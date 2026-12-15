@@ -368,6 +368,57 @@ async fn master_data_writes() {
     assert_eq!(hit.map(|s| s.id), Some(station_id), "第二個電號的單也對得到案場");
     drop(tx);
 
+    // 更正主電號連動流程，原單不回寫，非主電號不影響主檔。
+    let primary = meters["items"][0]["id"].as_i64().unwrap();
+    let secondary = meters["items"][1]["id"].as_i64().unwrap();
+    let path = format!("{base}/meters/{primary}");
+    let bill = app.bill(org, Some(station_id), "2026-01-01", "2026-01-31", Some("100"), None).await;
+    app.exec_sql(&format!("UPDATE tbl_energy_bill SET customer_number_raw='99-9000-0001-00', station_meter_id={primary} WHERE id={bill}")).await;
+    app.exec_sql(&format!("UPDATE tbl_energy_station_meter SET note='備註', green_rate=2, feed_in_rate=3, taipower_contract_no='CT1', valid_from='2025-01-01' WHERE id={primary}")).await;
+    let def: i64 = sqlx::query_scalar("INSERT INTO tbl_energy_workflow_definition (organization_id,key,version,name,subject_type) VALUES ($1,'meter-test',1,'電費','bill') RETURNING id")
+        .bind(org).fetch_one(&app.core.pool).await.unwrap();
+    let binding = app.wf_binding(org, Some("99-9000-0001-00"), None, None, def, "2025-01-01", None).await;
+    expect_status!(app.patch(&viewer, &path, json!({"customerNumber":"999000000300"})).await, 403);
+    expect_status!(app.patch(&owner, &path, json!({"customerNumber":"  "})).await, 400);
+    expect_status!(app.patch(&owner, &path, json!({"customerNumber":"999000000200"})).await, 409);
+    app.station(org, landowner_id, "88-0001", "舊主檔").await;
+    expect_status!(app.patch(&owner, &path, json!({"customerNumber":"880001"})).await, 409);
+    let edit = json!({"customerNumber":"99-9000-0003-00","expectedCustomerNumber":"99-9000-0001-00"});
+    expect_status!(app.patch(&owner, &path, edit.clone()).await, 200);
+    expect_status!(app.patch(&owner, &path, edit).await, 409);
+    expect_status!(app.patch(&owner, &format!("{base}/meters/{secondary}"), json!({"customerNumber":"99-9000-0004-00"})).await, 200);
+    let list = expect_status!(app.get(&owner, &format!("{base}/stations/{station_id}/meters")).await, 200);
+    let m = list["items"].as_array().unwrap().iter().find(|v| v["id"]==primary).unwrap();
+    assert_eq!(m["numberHistory"].as_array().unwrap().len(), 1);
+    assert_eq!(m["numberHistory"][0]["before"], "99-9000-0001-00");
+    assert_eq!(m["numberHistory"][0]["to"], "99-9000-0003-00");
+    assert_eq!(m["note"], "備註");
+    assert_eq!(m["greenRate"], "2");
+    assert_eq!(m["feedInRate"], "3");
+    assert_eq!(m["taipowerContractNo"], "CT1");
+    assert_eq!(m["validFrom"], "2025-01-01");
+    let snapshot: (String,String,String) = sqlx::query_as("SELECT s.customer_number,w.station_key,b.customer_number_raw
+        FROM tbl_energy_station s JOIN tbl_energy_bill b ON b.station_id=s.id JOIN tbl_energy_workflow_binding w ON w.organization_id=s.organization_id
+        WHERE s.id=$1 AND b.id=$2 AND w.id=$3")
+        .bind(station_id).bind(bill).bind(binding).fetch_one(&app.core.pool).await.unwrap();
+    assert_eq!(snapshot, ("99-9000-0003-00".into(),"99-9000-0003-00".into(),"99-9000-0001-00".into()));
+    let duplicate = expect_status!(app.post(&owner, &format!("{base}/stations"),
+        json!({"name":"不可重複建檔","customerNumber":"999000000300"})).await, 409);
+    assert_eq!(duplicate["code"], "station_meter_duplicate");
+    let mut tx = app.core.pool.begin().await.unwrap();
+    for (number, expected) in [("999000000100",None),("999000000300",Some(station_id)),("999000000400",Some(station_id))] {
+        let hit = eo_energy::ingest::bills::find_station_by_customer_number(&mut tx, org, number).await.unwrap();
+        assert_eq!(hit.map(|s| s.id), expected);
+    }
+    drop(tx);
+
+    let intake = expect_status!(app.post(&owner, &format!("{base}/bills/ingest"),
+        json!({"ocrJson":{"bills":[{"customerNumber":"999000000300","計費起":"2026/07/01","計費訖":"2026/07/31","totalAmount":2000}]}})).await, 200);
+    assert_eq!(intake["matched"], 1, "{intake}");
+    let new_bill = intake["billIds"][0].as_i64().unwrap();
+    let detail = expect_status!(app.get(&owner, &format!("{base}/bills/{new_bill}")).await, 200);
+    assert_eq!(detail["stationId"], station_id, "{detail}");
+
     // S4：地主分配 — 兩位地主 60/40，結束一位要留異動紀錄；每次寫入都有稽核。
     let lo2 = expect_status!(app.post(&owner, &format!("{base}/landowners"), json!({ "name": "測試地主二" })).await, 200);
     let landowner2_id = lo2["id"].as_i64().unwrap();
@@ -897,8 +948,12 @@ async fn masters_independent_unknown_meter() {
     let (owner, org) = app.energy_org("mim-org").await;
     let base = app.e(org, "");
 
-    // ── S1：不帶電號、不帶地主也能建案場 ──
-    let s1 = expect_status!(app.post(&owner, &format!("{base}/stations"), json!({ "name": "S1 無電號案場" })).await, 200);
+    // 無電號必須明確選擇例外且說明原因，仍可稍後補地主。
+    for body in [json!({"name":"未填電號"}), json!({"name":"未填原因", "noMeterException":true})] {
+        let bad = expect_status!(app.post(&owner, &format!("{base}/stations"), body).await, 400);
+        assert_eq!(bad["code"], "station_meter_required");
+    }
+    let s1 = expect_status!(app.post(&owner, &format!("{base}/stations"), json!({ "name": "S1 無電號案場", "noMeterException":true, "noMeterReason":"來源文件僅有案場名稱" })).await, 200);
     let s1_id = s1["id"].as_i64().unwrap();
     assert!(s1["landownerId"].is_null(), "{s1}");
     let list = expect_status!(app.get(&owner, &format!("{base}/station-list")).await, 200);
@@ -956,7 +1011,7 @@ async fn masters_independent_unknown_meter() {
             &owner,
             &format!("{base}/onboard"),
             json!({
-                "station": { "name": "S3 路竹三爺二期（示範）" },
+                "station": { "name": "S3 路竹三爺二期（示範）", "noMeterException": true, "noMeterReason": "來源文件只列案場名稱" },
                 "landowners": [ { "id": lo1, "ratio": 60 }, { "name": "S3 新地主", "ratio": 40 } ],
                 "contract": { "contractNo": "CT-MIM-S3", "validFrom": "2026-01-01" },
             }),
@@ -1159,7 +1214,7 @@ async fn contract_codes_workflow_bind() {
     expect_status!(app.post(&owner, &cycle_path, share_plan).await, 200);
 
     // ── S3：沒有電號先回 noMeter，後補電號自動補綁；案場已有主電號不覆蓋 ──
-    let no_meter_station = expect_status!(app.post(&owner, &format!("{base}/stations"), json!({ "name": "S3 無電號案場" })).await, 200);
+    let no_meter_station = expect_status!(app.post(&owner, &format!("{base}/stations"), json!({ "name": "S3 無電號案場", "noMeterException":true, "noMeterReason":"來源文件僅有案場名稱" })).await, 200);
     let no_meter_id = no_meter_station["id"].as_i64().unwrap();
     let s3_contract = expect_status!(
         app.post(
@@ -1215,7 +1270,7 @@ async fn contract_first_landowner_later() {
     let app = TestApp::new().await;
     let (owner, org) = app.energy_org("cfl-org").await;
     let base = app.e(org, "");
-    let station = expect_status!(app.post(&owner, &format!("{base}/stations"), json!({ "name": "先建案場" })).await, 200);
+    let station = expect_status!(app.post(&owner, &format!("{base}/stations"), json!({ "name": "先建案場", "customerNumber":"99-9000-0010-00" })).await, 200);
     let station_id = station["id"].as_i64().unwrap();
 
     // 不帶 landownerIds／landownerId：200，landowners 是空清單。

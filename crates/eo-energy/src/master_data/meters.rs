@@ -3,6 +3,7 @@
 
 use super::station_in_org;
 use crate::common::{day_opt, err, err_d, parse_day, Ctx, RequestMeta, Tx};
+use crate::audit::{self, AuditInput};
 use crate::gates;
 use actix_web::{web, HttpResponse};
 use chrono::NaiveDate;
@@ -63,7 +64,19 @@ pub async fn list_meters(tx: &mut Tx<'_>, access: &eo_platform::rbac::OrgAccess,
     .bind(st.id)
     .fetch_all(&mut **tx)
     .await?;
-    Ok(rows.iter().map(meter_view).collect())
+    let history: Vec<(String, Value)> = sqlx::query_as(
+        "SELECT target_id, jsonb_agg(jsonb_build_object('at', occurred_at, 'actor', actor_label,
+                'before', payload->>'before', 'to', payload->>'to') ORDER BY occurred_at DESC, id DESC)
+         FROM tbl_energy_audit_event WHERE organization_id = $1 AND type = 'meter.number_changed'
+         AND payload->>'stationId' = $2 AND deleted_at IS NULL GROUP BY target_id",
+    )
+    .bind(access.org_id()).bind(st.id.to_string()).fetch_all(&mut **tx).await?;
+    let mut history: std::collections::HashMap<_, _> = history.into_iter().collect();
+    Ok(rows.iter().map(|row| {
+        let mut view = meter_view(row);
+        view["numberHistory"] = history.remove(&row.id.to_string()).unwrap_or_else(|| json!([]));
+        view
+    }).collect())
 }
 
 fn vstr(b: &Value, k: &str) -> Option<String> {
@@ -112,6 +125,17 @@ pub(super) async fn lock_meter_writes(tx: &mut Tx<'_>, org: i64) -> ApiResult<()
     Ok(())
 }
 
+// 舊主檔可能只有主電號、沒有電號明細，收件仍會用主檔比對。
+async fn check_other_primary(tx: &mut Tx<'_>, org: i64, station: i64, key: &str) -> ApiResult<()> {
+    let taken: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM tbl_energy_station
+         WHERE organization_id=$1 AND id<>$2 AND customer_number_key=$3 AND deleted_at IS NULL)",
+    )
+    .bind(org).bind(station).bind(key).fetch_one(&mut **tx).await?;
+    if taken { return Err(err(409, "station_meter_duplicate")); }
+    Ok(())
+}
+
 pub async fn create_meter(tx: &mut Tx<'_>, ctx: &Ctx, station_id: i64, b: &Value) -> ApiResult<i64> {
     lock_meter_writes(tx, ctx.org_id()).await?;
     let st = station_in_org(tx, &ctx.access, station_id).await?;
@@ -127,6 +151,7 @@ pub async fn create_meter(tx: &mut Tx<'_>, ctx: &Ctx, station_id: i64, b: &Value
     if existing.iter().any(|(_, f, t)| overlaps(valid_from, valid_to, *f, *t)) {
         return Err(err(409, "meter_overlap"));
     }
+    check_other_primary(tx, ctx.org_id(), st.id, &key).await?;
     let id: i64 = sqlx::query_scalar(
         "INSERT INTO tbl_energy_station_meter
            (organization_id, station_id, customer_number, usage, taipower_contract_no, feed_in_rate, green_rate, valid_from, valid_to, note)
@@ -209,7 +234,7 @@ pub async fn record_match_meter(tx: &mut Tx<'_>, ctx: &Ctx, station_id: i64, cus
 
 pub async fn update_meter(tx: &mut Tx<'_>, ctx: &Ctx, meter_id: i64, b: &Value) -> ApiResult<()> {
     lock_meter_writes(tx, ctx.org_id()).await?;
-    let row: Option<MeterRow> = sqlx::query_as(&format!("SELECT {METER_COLS} FROM tbl_energy_station_meter WHERE id = $1 AND deleted_at IS NULL"))
+    let row: Option<MeterRow> = sqlx::query_as(&format!("SELECT {METER_COLS} FROM tbl_energy_station_meter WHERE id = $1 AND deleted_at IS NULL FOR UPDATE"))
         .bind(meter_id)
         .fetch_optional(&mut **tx)
         .await?;
@@ -217,7 +242,14 @@ pub async fn update_meter(tx: &mut Tx<'_>, ctx: &Ctx, meter_id: i64, b: &Value) 
     if row.organization_id != ctx.org_id() {
         return Err(err(403, "meter_not_in_org"));
     }
-    let customer_number = vstr(b, "customerNumber").unwrap_or(row.customer_number.clone());
+    if b.get("expectedCustomerNumber").is_some_and(|v| v.as_str() != Some(row.customer_number.as_str())) {
+        return Err(err(409, "meter_changed"));
+    }
+    // PATCH 只更正電號時保留原效期、契約、費率與備註。
+    let mut fields = meter_view(&row);
+    fields.as_object_mut().unwrap().extend(b.as_object().ok_or_else(|| err(400, "invalid_meter"))?.clone());
+    let b = &fields;
+    let customer_number = vstr(b, "customerNumber").ok_or_else(|| err(400, "customer_number_required"))?;
     let usage = vstr(b, "usage").unwrap_or(row.usage.clone());
     if usage != "wholesale" && usage != "consumption" {
         return Err(err(400, "invalid_usage"));
@@ -229,10 +261,43 @@ pub async fn update_meter(tx: &mut Tx<'_>, ctx: &Ctx, meter_id: i64, b: &Value) 
     if existing.iter().any(|(_, f, t)| overlaps(valid_from, valid_to, *f, *t)) {
         return Err(err(409, "meter_overlap"));
     }
+    if customer_number != row.customer_number {
+        check_other_primary(tx, ctx.org_id(), row.station_id, &key).await?;
+        let st = station_in_org(tx, &ctx.access, row.station_id).await?;
+        let old = st.customer_number.as_deref();
+        let primary = old.is_some() && normalize_customer_number(old) == normalize_customer_number(Some(&row.customer_number));
+        if primary {
+            // 流程查詢用原始主電號。保留既有執行紀錄和電費單，只改此案場的流程綁定。
+            let conflict: bool = sqlx::query_scalar(
+                "SELECT EXISTS(SELECT 1 FROM tbl_energy_workflow_binding
+                 WHERE organization_id=$1 AND deleted_at IS NULL AND
+                 ((station_key=$2 AND station_id IS NOT NULL AND station_id<>$3)
+                   OR (station_key=$4 AND station_key<>$2)))",
+            )
+            .bind(ctx.org_id()).bind(old).bind(st.id).bind(&customer_number).fetch_one(&mut **tx).await?;
+            if conflict { return Err(err(409, "meter_binding_conflict")); }
+            let result = sqlx::query(
+                "UPDATE tbl_energy_station SET customer_number=$1, updated_at=clock_timestamp()
+                 WHERE organization_id=$2 AND id=$3 AND customer_number=$4 AND deleted_at IS NULL",
+            )
+            .bind(&customer_number).bind(ctx.org_id()).bind(st.id).bind(old).execute(&mut **tx).await?;
+            if result.rows_affected() != 1 { return Err(err(409, "meter_changed")); }
+            sqlx::query(
+                "UPDATE tbl_energy_workflow_binding SET station_key=$1, updated_at=clock_timestamp()
+                 WHERE organization_id=$2 AND station_key=$3 AND (station_id=$4 OR station_id IS NULL) AND deleted_at IS NULL",
+            )
+            .bind(&customer_number).bind(ctx.org_id()).bind(old).bind(st.id).execute(&mut **tx).await?;
+        }
+        audit::record(tx, ctx, AuditInput::new("meter.number_changed", meter_id,
+            format!("{} 電號更正：{} → {}", st.name, row.customer_number, customer_number))
+            .label(st.name)
+            .payload(json!({"stationId": st.id, "before": row.customer_number, "to": customer_number, "primary": primary})),
+        ).await?;
+    }
     sqlx::query(
         "UPDATE tbl_energy_station_meter SET
            customer_number = $2, usage = $3, taipower_contract_no = $4, feed_in_rate = $5, green_rate = $6,
-           valid_from = $7, valid_to = $8, note = $9
+           valid_from = $7, valid_to = $8, note = $9, updated_at = clock_timestamp()
          WHERE id = $1 AND organization_id = $10 AND deleted_at IS NULL",
     )
     .bind(meter_id)

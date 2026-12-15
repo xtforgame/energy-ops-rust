@@ -787,6 +787,11 @@ pub static ENERGY_AUDIT_EVENTS: &[AuditEventDef] = &[
     // 「更新／建立」稽核事件可以掛，這裡各加一個最小的、只記 changes 的事件。──
     ev("station.core_table_updated", "energyStation", &[req("changes", CHANGES)], "audit.type.station.coreTableUpdated", Notable, true),
     ev("landowner.core_table_created", "energyLandowner", &[req("changes", CHANGES)], "audit.type.landowner.coreTableCreated", Info, true),
+    ev(
+        "meter.number_changed", "energyStationMeter",
+        &[req("stationId", PINT), req("before", STR1), req("to", STR1), req("primary", BOOL)],
+        "audit.type.meter.numberChanged", Notable, true,
+    ),
     ev("meter.core_table_updated", "energyStationMeter", &[req("changes", CHANGES)], "audit.type.meter.coreTableUpdated", Notable, true),
 ];
 

@@ -50,12 +50,15 @@ function localDateTime(iso: string): string {
 }
 
 /** 卡 20261118-0427-a S2：電號區（一對多，有效期重疊回 409 `meter_overlap`）。 */
-const MetersSection: React.FC<{ orgId?: number | null; stationId: number; onDone?: () => void }> = ({ orgId, stationId, onDone }) => {
+export const MetersSection: React.FC<{ orgId?: number | null; stationId: number; onDone?: () => void }> = ({ orgId, stationId, onDone }) => {
   // 卡 20261209-0450：寫入要主檔維護權限；沒有的人不畫按鈕（按了只會 403）。
   const canManage = useCanManageMasters();
   const notify = useNotify();
   const translate = useTranslate();
   const base = energyBase(orgId);
+  const [editing, setEditing] = React.useState<{id: number; customerNumber: string} | null>(null);
+  const [number, setNumber] = React.useState('');
+  const [editError, setEditError] = React.useState('');
   const [meters, setMeters] = React.useState<any[]>([]);
   const [open, setOpen] = React.useState(false);
   const [form, setForm] = React.useState({
@@ -74,6 +77,33 @@ const MetersSection: React.FC<{ orgId?: number | null; stationId: number; onDone
   }, [orgId, base, stationId]);
   React.useEffect(() => { load(); }, [load]);
 
+  const correctNumber = async () => {
+    if (!editing || saving || !number.trim() || number.trim() === editing.customerNumber) return;
+    setSaving(true);
+    try {
+      await energyHttp.patch(`${base}/meters/${editing.id}`, {
+        expectedCustomerNumber: editing.customerNumber, customerNumber: number.trim(),
+      });
+      setEditing(null);
+      notify('電號已更正，歷史單據維持原電號。', { type: 'info' });
+      await load();
+      onDone?.();
+    } catch (e) {
+      const messages: Record<string, string> = {
+        meter_overlap: '這個電號已登記，使用期間重疊，請核對電號。',
+        station_meter_duplicate: '這個電號已登記在其他案場，請核對電號。',
+        meter_changed: '電號已由其他人修改，請取消後重新開啟編輯。',
+        meter_binding_conflict: '此電號已有其他審核流程，請先核對流程設定。',
+        customer_number_required: '請輸入有效電號。',
+      };
+      const code = apiErrorCode(e) || '';
+      setEditError(messages[code] || '電號未能儲存，請重新整理後確認。');
+      if (code === 'meter_changed') await load();
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const save = async () => {
     setSaving(true);
     try {
@@ -88,6 +118,8 @@ const MetersSection: React.FC<{ orgId?: number | null; stationId: number; onDone
       if (apiErrorCode(e) === 'meter_overlap') {
         setOverlap(true);
         notify(translate('energy.meters.overlap'), { type: 'warning' });
+      } else if (apiErrorCode(e) === 'station_meter_duplicate') {
+        notify('這個電號已登記在其他案場，請核對電號。', { type: 'warning' });
       } else {
         notify(apiErrorCode(e) || e?.message || 'save failed', { type: 'error' });
       }
@@ -116,22 +148,52 @@ const MetersSection: React.FC<{ orgId?: number | null; stationId: number; onDone
               <TableCell align="right">{translate('energy.meters.feedInRate')}</TableCell>
               <TableCell>{translate('energy.stations.validFrom')}</TableCell>
               <TableCell>{translate('energy.stations.validTo')}</TableCell>
+              {canManage && <TableCell>操作</TableCell>}
             </TableRow>
           </TableHead>
           <TableBody>
             {meters.length ? meters.map((m) => (
               <TableRow key={m.id} data-testid="meter-row">
-                <TableCell sx={{ fontVariantNumeric: 'tabular-nums' }}>{m.customerNumber}</TableCell>
+                <TableCell sx={{ fontVariantNumeric: 'tabular-nums' }}>
+                  {m.customerNumber}
+                  {!!m.numberHistory?.length && <details>
+                    <summary style={{ cursor: 'pointer' }}>異動紀錄（{m.numberHistory.length}）</summary>
+                    {m.numberHistory.map((h: {at: string; actor?: string; before: string; to: string}, i: number) => (
+                      <Typography key={i} variant="body2">{localDateTime(h.at)} {h.actor}　{h.before} → {h.to}</Typography>
+                    ))}
+                  </details>}
+                </TableCell>
                 <TableCell>{translate(`energy.meters.usageType.${m.usage}`)}</TableCell>
                 <TableCell>{m.taipowerContractNo ?? '—'}</TableCell>
                 <TableCell align="right">{m.feedInRate ?? '—'}</TableCell>
                 <TableCell>{m.validFrom ?? '—'}</TableCell>
                 <TableCell>{m.validTo ?? translate('energy.stations.openEnded')}</TableCell>
+                {canManage && <TableCell>
+                  <Button size="small" onClick={() => {
+                    setEditing(m); setNumber(m.customerNumber); setEditError('');
+                  }}>編輯電號</Button>
+                </TableCell>}
               </TableRow>
-            )) : <EmptyRow colSpan={6} />}
+            )) : <EmptyRow colSpan={canManage ? 7 : 6} />}
           </TableBody>
         </Table>
       </CardContent>
+      <Dialog open={!!editing} onClose={() => { if (!saving) setEditing(null); }} fullWidth maxWidth="xs">
+        <DialogTitle>編輯電號</DialogTitle>
+        <DialogContent>
+          <Stack gap={2} mt={1}>
+            <Typography>原電號　{editing?.customerNumber}</Typography>
+            <TextField required autoFocus label="新電號" value={number} disabled={saving}
+              inputProps={{ maxLength: 60 }} onChange={e => { setNumber(e.target.value); setEditError(''); }} />
+            <Typography variant="body2">用於更正誤填的電號。之後收件依新電號配對，歷史單據保留原電號。如需保留兩個電號，請改用「新增電號」。</Typography>
+            {editError && <Alert severity="error">{editError}</Alert>}
+          </Stack>
+        </DialogContent>
+        <DialogActions>
+          <Button disabled={saving} onClick={() => setEditing(null)}>取消</Button>
+          <Button variant="contained" disabled={saving || !number.trim() || number.trim() === editing?.customerNumber} onClick={correctNumber}>儲存更正</Button>
+        </DialogActions>
+      </Dialog>
       <Dialog open={open} onClose={() => setOpen(false)} fullWidth maxWidth="xs" data-testid="meter-form-dialog">
         <DialogTitle>{translate('energy.meters.add')}</DialogTitle>
         <DialogContent>
