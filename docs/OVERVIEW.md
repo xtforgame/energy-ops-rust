@@ -1,10 +1,17 @@
 # energy-ops-rust 說明文件
 
 雲豹能源的營運租戶後台：把散在 Excel 的地主、案場、合約、台電電費單、分潤收進系統，
-每張電費單走「上傳 → 辨識 → 校對 → 逐關核可 → 算應付 → 付款」。
-這個 repo 是它的 Rust 版：後端單一 binary，外部只依賴 Postgres 與 MinIO；前端沿用原本的 react-admin 頁面。
+兩條主線：
+- 電費：收信或上傳 → 辨識 → 校對 → 財務審核 → EasyFlow（EF）付款申請／開票 → 歸檔；
+- 租金：主檔與租金規則 → 週期試算 → 租金審核組確認 → EF 付款申請。
 
-狀態（2026-11-04）：功能完整、測試全綠，在 branch `rust-port`，尚未 push、尚未併 master。
+這個 repo 是 Rust 版：後端是單一 binary，外部只依賴 Postgres 與 MinIO；前端是 Vite＋React（react-admin＋MUI）。
+另外有三個 Windows 端工具：Outlook 收信、EF 自動化、安全入口；還有離線更新整合包。
+
+狀態（2026-12-15，`master`＝`origin/master`＝`d0e73ca`）：已交付客戶主機，用整合更新包持續更新。migration 到 `0118`。
+最新一輪的變更見 [2026-12-15-系統架構與規則更新總覽.md](2026-12-15-系統架構與規則更新總覽.md)；端點見 [API-ENERGY.md](API-ENERGY.md)。
+
+> 下面第 1～8 節中，沒有另外標日期的內容寫於 2026-11-04 移植完成時，架構部分仍然有效。2026-12 的增量集中在第 3-1 節、第 5 節增補、第 10 節導覽。
 
 ---
 
@@ -27,11 +34,7 @@ docker compose up -d            # Postgres 18（56432）＋MinIO（56900，conso
 cargo run -- fake-tpr 18080     # （另開）假的辨識服務；再以 EO_TPR_URL=http://127.0.0.1:18080 起後端
 ```
 
-| 帳號 | 密碼 | 用途 |
-|---|---|---|
-| `admin@example.com` | `admin12345` | 超級使用者（`EO_BOOTSTRAP_ADMIN_*`） |
-| `admin@demo.energy` | `demo12345` | 示範組織的系統管理員 |
-| `operator@`／`manager@`／`cxo@`／`finance@`／`accounting@`／`viewer@demo.energy` | `demo12345` | 承辦、主管、高層、財務、會計、唯讀 |
+本機開發帳號：超級使用者由 `EO_BOOTSTRAP_ADMIN_USER`／`EO_BOOTSTRAP_ADMIN_PASSWORD` 建立；`--demo` 會建一個示範組織，裡面有管理員、承辦、主管、高層、財務、會計、唯讀等角色帳號（定義在 `crates/eo-energy/src/demo_seed.rs`）。本文件不列密碼。
 
 正式部署：`cargo build --release`，設定 `.env.example` 列的環境變數，`EO_WEB_DIR` 指到 `web/dist`（`cd web && npm run build`），
 啟動時自動套 migration、寫 RBAC seed、建 bucket。
@@ -46,7 +49,27 @@ crates/eo-energy     能源 plugin
 migrations/          sqlx migration（編進 binary）
 web/                 前端（Vite＋React 19＋react-admin＋MUI）
 tests/               整合測試（每條自己開一個資料庫）
+scripts/             交付與維運工具（見 3-1）
+integrations/        OCR 與遠端更新的整合資料
 ```
+
+## 3-1. 2026-12 現行部署架構
+
+```
+使用者瀏覽器 ──HTTPS 443──▶ 安全入口（scripts/secure-access，Entra 登入）──▶ Rust 後端（只聽本機）──▶ Postgres／MinIO
+                                  ▲ mTLS（本機）                                   │
+             收信工具（scripts/mail-intake）／EF 自動化（scripts/ef-automation）        └─▶ 外部辨識服務（EO_TPR_URL）
+```
+
+| 元件 | 位置 | 說明 |
+|---|---|---|
+| 安全入口（12-15 起） | `scripts/secure-access/` | HTTPS 入口與 Microsoft Entra OIDC 登入。後端設 `EO_GATEWAY_KEY` 後只信任入口簽的 `x-eo-proof`，舊帳密登入停用。收信與 EF 兩個工具各用一張 mTLS 服務憑證，入口依路由白名單限縮可呼叫的端點。沒設這把金鑰時沿用帳密 session。 |
+| 收信工具 | `scripts/mail-intake/` | Outlook 收信 → 建收件批次、上傳原檔、送辨識；回報 `mail-source`（郵件 id 與收信日），供租金付款日與天能預計收款日使用。 |
+| EF 自動化 | `scripts/ef-automation/` | 領取 `ef-tasks`，用瀏覽器填 EasyFlow 付款申請或開票單，已核准的可以自動送出（12-11 起）。送出結果分成 `submitted`／`submission_unknown`／`needs_attention` 等狀態保存。 |
+| 歸檔 | `ingest/archive.rs`＋工具端 | 依通知月份與公司資料夾把 PDF 歸到公槽；受保護的 PDF 存加註副本並回報雜湊。 |
+| 離線更新整合包 | `scripts/offline-update/`、`scripts/release/`、`scripts/windows/` | 客戶主機離線升級：預檢、套用、核對租金匯入結果、失敗回復。 |
+| 資料匯入與核對 | `scripts/data-import/` | 核心大表、租金資料包、公司代碼、原件核對腳本。原件與快照只放本地，不進 repo。 |
+
 
 - **plugin**：照 ryxis-core 的 azldi。每個 plugin 實作 `AppPlugin`：`configure_routes`、`on_start`、`on_destroy`、`rbac_seeds`。
   依賴與順序用 `deps`／`run_before` 宣告，開機時拓撲排序。`/health` 列出實際註冊的全部路由。
@@ -75,12 +98,13 @@ tests/               整合測試（每條自己開一個資料庫）
 |---|---|
 | audit | 56 種事件 registry（payload 白名單、severity）、寫入與查詢 |
 | org | 部門與部門成員、能源成員清單、角色指派（五角色；指派管理者要特權、最後一位治理者防呆） |
-| master_data | 地主、案場、總覽頁資料、地理編碼（mock） |
+| master_data | 地主、案場、合約（多對多、效期）、電號（一對多、更正與異動歷程，12-15）、核心大表匯入、案場兩條線狀態（`station-readiness`）、總覽頁資料、地理編碼（mock） |
 | bindings／rating | 流程與計費的效期綁定（綁、換版、解除、預覽）；計費策略與定點數計算、不可變的應付紀錄 |
 | workflow | 流程引擎：人工關卡、計算節點、五種動作（推進／回退／設狀態／副作用／中斷）、並行、回退鎖、中斷核可、代理、轉移、強制推進、終止、血緣；可視度、模式判定、清單、流程圖；`setup/install-defaults` 安裝內建流程 |
 | workbench | 工作台、登入落點、儀表板、行事曆 |
 | attachments | 先存 MinIO 驗過才寫 DB、sha256、上限、換版、只解除連結不刪、RFC 5987 檔名、presign 直傳 |
-| ingest | 收件批次、電費單三層值（辨識原始／抽取／最終）、校對、去重、送審開流程、例外件、辨識驅動（背景任務、租約、分批、時間預算） |
+| ingest | 收件批次、電費單三層值（辨識原始／抽取／最終）、校對、去重、送審開流程、例外件、辨識驅動（背景任務、租約、分批、時間預算）；**2026-12 增補**：EF 申請草稿與匯出（`easyflow-application`，主單＋代付副單）、`ef-tasks` 任務佇列與自動送出、歸檔任務、收信日回報（`mail-source`）、天能開票附件配對、租金規則（`rent-rules`）、租金付款預覽與申請（`rent-payment`，含分戶合併、歷史重送防護、收款人異動歷程、恩富代付）|
+| reminders | 提醒規則、假日表、系統內通知、合約到期與未收單檢查 |
 | demo_seed | `EO_DEMO_SEED=1` 建示範組織；`EO_DEMO_SAMPLE_BILLS=1` 另灌四份範本電費單 |
 
 能源五角色：系統管理員、高階主管、業務承辦、財務、唯讀（`energy:admin|cxo|operator|finance|viewer`）。
@@ -123,3 +147,45 @@ crawler 每支在重建的專用資料庫 `eo_e2e` 上跑，自起假辨識服�
 - 主檔（地主、案場、合約）與流程定義、計費策略沒有建立／編輯畫面，與原版相同（靠匯入或 seed）。
 - 多個流程綁在同一案場時，分支預覽取第一條（照 App 5）。
 - 解說影片腳本沒有移植（使用者決定不需要）。
+
+## 10. `docs/` 文件導覽（2026-12-15）
+
+日期前綴或後綴是寫作日；同一主題有好幾份時，以較新的為準。舊文件開頭若註明「已被取代」，照它指的那一份讀。
+
+**入口與契約**
+- [OVERVIEW.md](OVERVIEW.md)（本文）、[API-ENERGY.md](API-ENERGY.md)（端點契約，對齊 `d0e73ca`）、[PLAN.md](PLAN.md)（移植當初的調研）
+- [2026-12-15-系統架構與規則更新總覽.md](2026-12-15-系統架構與規則更新總覽.md)（12-14～12-15 六筆 commit）
+
+**交付、部署與整合更新包**
+- [2026-12-03-交付完成計畫.md](2026-12-03-交付完成計畫.md)、[2026-12-03-交付部署與驗證.md](2026-12-03-交付部署與驗證.md)、[2026-12-03-本地交付補強與驗證.md](2026-12-03-本地交付補強與驗證.md)
+- [2026-12-04-交付部署與驗證.md](2026-12-04-交付部署與驗證.md)、[2026-12-04-本地交付驗證結果.md](2026-12-04-本地交付驗證結果.md)
+- [finance-delivery-20261208.md](finance-delivery-20261208.md)、[rent-archive-delivery-20261209.md](rent-archive-delivery-20261209.md)、[invoice-pairing-delivery-20261210.md](invoice-pairing-delivery-20261210.md)、[archive-month-20261210.md](archive-month-20261210.md)
+- [delivery-recheck-20261211.md](delivery-recheck-20261211.md)、[source-r6-delivery-20261211.md](source-r6-delivery-20261211.md)、[ledger-delivery-20261212.md](ledger-delivery-20261212.md)
+- 安全入口設定：`scripts/secure-access/README.md`
+
+**電費：收信、辨識、財務審核、EF、歸檔**
+- 收信與單一入口：[2026-12-02-收信到EasyFlow完整流程與遠端交接.md](2026-12-02-收信到EasyFlow完整流程與遠端交接.md)、[mail-pipeline-verification-20261208.md](mail-pipeline-verification-20261208.md)
+- 財務審核：[finance-verification-20261208.md](finance-verification-20261208.md)、[finance-review-20261210.md](finance-review-20261210.md)
+- EF：[EASYFLOW-APPLICATION-EXPORT.md](EASYFLOW-APPLICATION-EXPORT.md)、[EF自動交接-20261203.md](EF自動交接-20261203.md)、[payment-hotfix-20261208.md](payment-hotfix-20261208.md)、[automatic-submission-20261211.md](automatic-submission-20261211.md)
+- 天能開票：[tianneng-invoice-sop-20261209.md](tianneng-invoice-sop-20261209.md)（含 12-15 預計收款日）、[invoice-pairing-verification-20261210.md](invoice-pairing-verification-20261210.md)
+- 歸檔：[platform-archive-verification-20261207.md](platform-archive-verification-20261207.md)、[share-archive-verification-20261207.md](share-archive-verification-20261207.md)
+- 全流程：[full-journey-20261210.md](full-journey-20261210.md)、[task-regression-20261212.md](task-regression-20261212.md)
+- 發電量來源：[2026-12-04-發電量報表來源核對.md](2026-12-04-發電量報表來源核對.md)
+
+**租金：規則、原件核對、付款**
+- 規則：[CONTRACT-RULES-20261119.md](CONTRACT-RULES-20261119.md)、[2026-11-25-station-rent-rules.md](2026-11-25-station-rent-rules.md)、[RENT-REQUIREMENTS-20261122.md](RENT-REQUIREMENTS-20261122.md)
+- 人工建檔與資料包：[rental-manual-entry-20261204.md](rental-manual-entry-20261204.md)、[rent-import-package.md](rent-import-package.md)、[rent-canonical-reconciliation.md](rent-canonical-reconciliation.md)
+- 收信日與付款日：[mail-date-payment-20261211.md](mail-date-payment-20261211.md)
+- 原件核對：[source-crosscheck-20261211.md](source-crosscheck-20261211.md)、[source-r5-delivery-20261211.md](source-r5-delivery-20261211.md)、[source-r6-verification-20261211.md](source-r6-verification-20261211.md)
+- 地主與付款紀錄複核（目前以這份為準）：[owner-ledger-20261212.md](owner-ledger-20261212.md)；舊輪：[conditional-readiness-20261211.md](conditional-readiness-20261211.md)、[rick035-reconciliation-20261212.md](rick035-reconciliation-20261212.md)
+
+**主檔與前端畫面**
+- 公司主檔盤點：[company-master-audit-20261211.md](company-master-audit-20261211.md)；案場電號建檔：[station-entry-20261211.md](station-entry-20261211.md)
+- 畫面：[2026-12-08-前端欄位分級準則.md](2026-12-08-前端欄位分級準則.md)、[2026-12-09-案場兩條線與建檔任務.md](2026-12-09-案場兩條線與建檔任務.md)、[2026-12-09-案場列表與租金規則頁.md](2026-12-09-案場列表與租金規則頁.md)
+
+**較早的交接與審查（11 月）**
+- `REVIEW-2026-11-*`、`RENT-CYCLE-HANDOFF-20261119.md`、`RENT-PREVIEW-20261120.md`、`LOCAL-DEMO-20261120.md`、`2026-11-2x-*`、`bill-rent-separation-20261123.md`、`inverter-reconciliation-20261122.md`、`offline-update-r2-20261127.md`、`20261130-r3-s6-integration.md`
+- `docs/<日期>-<卡名>/`：free-work 早期的卡資料夾（11-18～11-26）。
+
+**規格快照**
+- `docs/spec/`：本地規格網頁，`docs/spec/src/` 已停止更新；正本是線上規格書。`docs/spec/online/` 放線上規格的匯出快照。
