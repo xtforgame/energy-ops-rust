@@ -3,7 +3,7 @@ import { Box, Stack, Typography } from '@mui/material';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { energyHttp } from '@/api/energy';
 import type { Lane, SiteAction, SiteReadiness } from '../SiteLanes';
-import { RentRuleTask } from './RentRuleTask';
+import { RentRuleWizardStep } from './RentRuleTask';
 import { ContractTask } from './ContractTask';
 import { BillCodeTask } from './BillCodeTask';
 import { LandownerTask } from './LandownerTask';
@@ -162,7 +162,7 @@ export const SiteTaskPanel: React.FC<{
     } else if (item?.context?.ruleStatus === 'confirmed' && !forceForm) {
       body = <StepDoneSummary testId="wizard-rule-done" title="租金規則（已確認）" purpose="這個案場的租金規則已確認，系統會依規則排出租金期。要修改請到詳情頁「租金規則與付款」。"
         rows={[known('lane', '租金線', item.rent.label), known('text', '說明', item.rent.text, true)]} onNext={() => goto(5)} />;
-    } else body = <RentRuleTask {...common} />;
+    } else body = <RentRuleWizardStep item={item!} onDone={done} onClose={close} />;
   } else if (step === 5 && common && item) {
     body = <EasyFlowTask {...common} summary={(
       <Box data-testid="wizard-readiness">

@@ -1,5 +1,8 @@
 import * as React from 'react';
-import { Box, MenuItem, TextField, Typography } from '@mui/material';
+import { Alert, Box, MenuItem, TextField, Typography } from '@mui/material';
+import { GROUPS, needsEvidence, totalMissing } from '../rentRule/groups';
+import { GroupPanel, ReviewList, WARN, canSaveDraft, checkGroup, confirmLimit, focusField, saveRule, useRentRuleSource, useSessionAnswers } from '../rentRule/RentRuleParts';
+import { RENT_STAGES } from '../rentRule/routes';
 import { energyHttp } from '@/api/energy';
 import { confirmBlockers } from '../StationRentRules';
 import { TaskShell, apiMessage, known } from './TaskShell';
@@ -164,6 +167,96 @@ export const RentRuleTask: React.FC<{ base: string; item: SiteReadiness; open: b
       buttons={[
         { label: '先存待確認', variant: 'outlined', onClick: () => save('pending'), disabled: saving, testId: 'rule-save-pending', wizardLabel: '先存待確認 →' },
         { label: '確認規則', onClick: () => save('confirmed'), disabled: saving || blockers.length > 0, testId: 'rule-save-confirmed', wizardLabel: '確認規則並下一步 →' },
+      ]}
+    />
+  );
+};
+
+/**
+ * 卡 20261216-0630 審查第 1 次：Wizard 第 4 步改用「租金規則頁同一套表單」，不用上面的精簡版。
+ *
+ * 和交辦任務頁（`rentRule/RentRuleTaskPage.tsx`）共用：
+ * - 讀取 `useRentRuleSource`、草稿暫存 `useSessionAnswers`；
+ * - 欄位與分組 `GROUPS`／`GroupPanel`／`ReviewList`；
+ * - 分階段擋關 `checkGroup`、確認限制 `confirmLimit`、租約備件與附件擋關 `needsEvidence`；
+ * - 寫入 `saveRule`。
+ * 因此稅額處理 taxMode、租約備件狀態、租約附件與合約帶入、分階段擋關都和原頁面一致。
+ * 差別只有：階段切換用元件狀態（不寫網址），存完交給 Wizard 接下一步。
+ * 上面精簡版 `RentRuleTask` 留著（既有單元測試仍覆蓋它），Wizard 不再使用。
+ */
+export const RentRuleWizardStep: React.FC<{ item: SiteReadiness; onDone: () => void; onClose: () => void }> = ({ item, onDone, onClose }) => {
+  const stationId = item.stationId;
+  const { loading, error, denied, src } = useRentRuleSource(stationId, null);
+  const { answers: a, set, clear } = useSessionAnswers(stationId, src);
+  const [stage, setStage] = React.useState<number | 'review'>(1);
+  const [msg, setMsg] = React.useState<string | null>(null);
+  const [errors, setErrors] = React.useState<Record<string, string>>({});
+  const [saving, setSaving] = React.useState(false);
+  React.useEffect(() => { setMsg(null); setErrors({}); }, [stage]);
+
+  if (denied || (src && !src.canManage)) {
+    return <TaskShell open onClose={onClose} testId="task-rent-rule" title="租金規則" site={item.name} purpose="設定租金規則要有主檔維護權限（目前是系統管理員）。" buttons={[]} />;
+  }
+  if (loading || !a || !src) {
+    return <TaskShell open onClose={onClose} testId="task-rent-rule" title="租金規則" site={item.name} purpose={error ?? '載入中…'} buttons={[]} />;
+  }
+  const ctx = src.ctx;
+  const review = stage === 'review';
+  const s = review ? RENT_STAGES : (stage as number);
+  const g = GROUPS[s - 1];
+  const missing = totalMissing(a, ctx);
+  const limit = confirmLimit(src, a);
+  const unsupported = !!limit;
+  const draftOk = canSaveDraft(src);
+  const onChange = (k: string, v: any) => { set(k, v); setErrors((e) => { const n = { ...e }; delete n[k]; return n; }); setMsg(null); };
+  const next = () => {
+    const c = checkGroup(g, a, ctx);
+    if (c) { setErrors(c.errors); setMsg(c.message); focusField(c.first); return; }
+    setStage(s >= RENT_STAGES ? 'review' : s + 1);
+  };
+  const prev = () => setStage(review ? RENT_STAGES : Math.max(1, s - 1));
+  const save = async (status: 'pending' | 'confirmed') => {
+    // 與交辦任務頁相同：後端連草稿都不收「有備件狀態、沒附件」，先說明並定位。
+    if (needsEvidence(a)) { setStage(RENT_STAGES); setMsg('租約備件選了「摘錄」或「完整合約」，要勾選至少一個附件；還沒有附件就把狀態改回「合約尚缺」。這次沒有存。'); setTimeout(() => focusField('leaseAttachmentIds'), 300); return; }
+    if (status === 'confirmed' && (missing > 0 || unsupported)) return;
+    if (status === 'pending' && !draftOk) return;
+    setSaving(true); setMsg(null);
+    const err = await saveRule(src, a, status);
+    setSaving(false);
+    if (err) { setMsg(err); return; }
+    clear();
+    onDone();
+  };
+  return (
+    <TaskShell
+      open onClose={onClose} testId="task-rent-rule" title={src.entry ? '續作租金規則' : '租金規則'} site={item.name}
+      purpose="承接上一步合約的租金類型；和「租金規則頁」是同一套表單（稅額處理、租約備件與附件、分階段檢查）。條款還沒核對完就先存待確認；確認後系統才排租金期。"
+      required={(
+        <Box data-testid="rr-wizard">
+          <Typography variant="body2" color="text.secondary" data-testid="rr-progress" sx={{ mb: 1 }}>{review ? '最後核對' : `第 ${s} 階段，共 ${RENT_STAGES} 階段：${g.title}`}</Typography>
+          {limit && !msg && <Alert severity="info" sx={{ mb: 1.25 }} data-testid="rr-limit">{limit}</Alert>}
+          {msg && <Alert severity="warning" role="alert" sx={{ mb: 1.25 }} data-testid="rr-msg">{msg}</Alert>}
+          {review ? (
+            <>
+              <ReviewList a={a} ctx={ctx} src={src} onChangeGroup={(gr) => setStage(GROUPS.indexOf(gr) + 1)} />
+              {(missing > 0 || unsupported) && (
+                <Typography variant="body2" sx={{ color: WARN, fontWeight: 600, mt: 1 }} data-testid="rr-confirm-blocked">
+                  {limit ?? `還有 ${missing} 項待填，補齊後才能確認${draftOk ? '；也可以先存待確認' : ''}。`}
+                </Typography>
+              )}
+            </>
+          ) : (
+            <GroupPanel g={g} a={a} ctx={ctx} open onChange={onChange} errors={errors} />
+          )}
+        </Box>
+      )}
+      error={null}
+      buttons={[
+        ...(s > 1 || review ? [{ label: '上一階段', variant: 'outlined' as const, onClick: prev, testId: 'rr-prev', saves: false }] : []),
+        ...(draftOk ? [{ label: '存草稿', variant: 'outlined' as const, onClick: () => save('pending'), disabled: saving, testId: 'rr-save-draft', wizardLabel: '先存待確認 →' }] : []),
+        review
+          ? { label: '確認規則並儲存', onClick: () => save('confirmed'), disabled: saving || missing > 0 || unsupported, testId: 'rr-save-confirmed', wizardLabel: '確認規則並下一步 →' }
+          : { label: '下一階段', onClick: next, testId: 'rr-next', wizardLabel: s < RENT_STAGES ? '下一階段' : '核對設定', saves: false },
       ]}
     />
   );

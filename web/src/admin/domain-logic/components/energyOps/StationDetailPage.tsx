@@ -18,7 +18,8 @@ import { apiErrorCode } from '../../../dataProvider/apiError';
 import {
   EnergyPageFrame, EmptyRow, StatusChip, Money, Period, jvTokens, useCanManageMasters,
 } from './shared';
-import { billListRoute, billRoute, executionListRoute, landownerRoute, myWorkRoute } from './routes';
+import { billListRoute, billRoute, executionListRoute, landownerRoute, myWorkRoute, stationRoute } from './routes';
+import { rentRuleManageRoute } from './rentRule/routes';
 // 綁定的三個具名動作（`FRONTEND.md §2.84`）——這一頁是動作的家。
 import BindingActions, { type BindingKind } from './BindingActions';
 import RentCycle from './RentCycle';
@@ -749,10 +750,14 @@ const StationDetailPage: React.FC = () => {
 
   /** 這一區（電費／租金）我能做的動作；建檔進度那一步算在租金區（缺地主、缺合約都是租金那條線）。 */
   const laneActions = (lane: 'bill' | 'rent') => (it ? myActions(it, perms).filter((a) => (lane === 'bill' ? a.lane === 'bill' : a.lane !== 'bill')) : []);
-  /** 卡 20261216-0630：建檔任務（含建立／續作租金規則）一律開同一套 5 步 Wizard 並直達該步；待指認仍到電費單頁。 */
+  /**
+   * 雙線卡上的按鈕：待指認到電費單頁；「建立／續作租金規則」照舊到案場租金規則管理頁（審查第 1 次：維持原頁面）；
+   * 其他建檔任務開 5 步 Wizard 並直達該步（卡 20261216-0630）。
+   */
   const openAction = (a: SiteAction) => {
     if (!it) return;
     if (a.task === 'pendingMatch') navigate(billListRoute({ tab: 'pendingMatch' }));
+    else if (a.task === 'rentRule') navigate(rentRuleManageRoute(it.stationId, stationRoute(it.stationId)));
     else setTask({ item: it, action: a });
   };
   const openStep = (step: number) => {

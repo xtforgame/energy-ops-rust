@@ -26,7 +26,7 @@ import {
   type SiteAction, type SiteFilter, type SiteReadiness,
 } from './SiteLanes';
 import { SiteMobileRow, SiteTableRow } from './SiteRow';
-import { restoreListScroll } from './rentRule/routes';
+import { rentRuleTaskRoute, rememberListScroll, restoreListScroll } from './rentRule/routes';
 import { FilterPills, OutlinedFields, PageHeader } from './uiKit';
 
 interface StationRow {
@@ -101,9 +101,17 @@ const StationsPage: React.FC = () => {
   // 列表順序照 station-list（含型別篩選）；每列的狀態取 station-readiness。
   const allItems = rows.map((r) => laneOf(r.id)).filter((it): it is SiteReadiness => !!it && matchQ(it));
   const shownItems = allItems.filter((it) => matchFilter(it, filter, perms));
-  /** 卡 20261216-0630：建檔任務（含建立／續作租金規則）一律開同一套 5 步 Wizard 並直達該步（不再跳頁）。 */
+  /**
+   * 建檔任務開 5 步 Wizard 並直達該步（卡 20261216-0630）。
+   * 「設定／續作租金」照舊導到租金規則交辦任務頁（審查第 1 次：那一頁有稅額處理、租約備件與附件、分階段擋關，不能被較簡的表單取代）。
+   */
   const openTask = (item: SiteReadiness, action: SiteAction) => {
     if (action.task === 'pendingMatch') { navigate(billListRoute({ tab: 'pendingMatch' })); return; }
+    if (action.task === 'rentRule') {
+      rememberListScroll(location.pathname + location.search);
+      navigate(rentRuleTaskRoute(item.stationId, location.pathname + location.search));
+      return;
+    }
     setTask({ item, action });
   };
   const load = React.useCallback(async () => {

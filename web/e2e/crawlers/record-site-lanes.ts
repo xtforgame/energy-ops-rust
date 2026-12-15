@@ -188,13 +188,16 @@ export async function run() {
 
     // ── 5. Step 4 就地設租金規則，Step 5 總覽 ──
     await need('[data-testid="task-rent-rule"]');
-    await titleCard(page, '第 5 段', 'Step 4 租金規則：在 Wizard 裡就地填', '直接承接 Step 3 選的 R-A，不再跳到另一頁迷路。<br>條款還沒核對完，就「先存待確認」；確認後系統才排租金期。', 3800);
-    await point('[data-testid="task-known"]', '已帶入：案場、合約、R-A 固定金額、受款對象');
-    await point('[data-testid="rule-fixedAmount"]', '固定租金金額（示範值）');
-    await slowType(page, '[data-testid="rule-fixedAmount"]', '12000');
-    await select(page, '金額是每', '每月', n++, '金額是每月');
+    await titleCard(page, '第 5 段', 'Step 4 租金規則：在 Wizard 裡就地填', '直接承接 Step 3 選的 R-A；和「租金規則頁」是同一套表單（稅額處理、租約備件與附件、分階段檢查）。<br>條款還沒核對完，就「先存待確認」；確認後系統才排租金期。', 4200);
+    await point('[data-testid="rr-progress"]', '和租金規則頁一樣分 3 階段：計算方式 → 付款安排 → 生效與依據');
+    await point('[data-testid="rr-type-source"]', 'R-A 帶入：固定租金（可選哪些類型來自合約代號）');
+    await point('[data-testid="rr-input-fixedAmount"]', '固定租金金額（示範值）');
+    await slowType(page, '[data-testid="rr-input-fixedAmount"]', '12000');
+    await point('[data-testid="rr-field-fixedUnit"] [role="combobox"]', '金額是每月');
+    if (!await openSelect(page, '[data-testid="rr-field-fixedUnit"] [role="combobox"]', '每月', '金額是每')) throw new Error('金額是每 選不到');
+    await point('[data-testid="rr-field-taxMode"]', '稅額處理（外加／內含）也在這一步，和租金規則頁相同');
     await shot('V-5a-Step4租金規則.png');
-    await click('[data-testid="rule-save-pending"]', '先存待確認 →（草稿，之後從列表接著做）');
+    await click('[data-testid="rr-save-draft"]', '先存待確認 →（草稿，之後從列表接著做）');
     await need('[data-testid="task-easyflow"]');
     await point('[data-testid="wizard-readiness"]', 'Step 5：本案場電費線、租金線的最新就緒摘要');
     await point('[data-testid="wizard-skip"]', 'EasyFlow 預設是選填，可以先略過');

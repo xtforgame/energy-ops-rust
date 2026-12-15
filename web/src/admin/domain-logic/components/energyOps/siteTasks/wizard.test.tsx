@@ -8,6 +8,7 @@ import { RentCodeCards } from './ContractTask';
 import { nextOpenStep, progressCount, stepForTask, stepsDone } from './wizardSteps';
 
 vi.mock('@/api/energy', () => ({ energyHttp: { get: vi.fn(), post: vi.fn(), patch: vi.fn(), put: vi.fn() }, energyBase: () => '/api/test' }));
+vi.mock('@/platform/selection/store', () => ({ useSelection: () => ({ organizationId: 2 }) }));
 beforeEach(() => vi.resetAllMocks());
 afterEach(cleanup);
 
@@ -100,6 +101,25 @@ describe('5 步直線 Wizard', () => {
     openPanel(site({ contract: { id: 3 } }), 'billCode');
     expect(screen.queryByTestId('wizard-stepper')).toBeNull();
     expect(screen.getByTestId('task-bill-code')).toBeTruthy();
+  });
+});
+
+describe('第 4 步用租金規則頁同一套表單（審查第 1 次）', () => {
+  it('分 3 階段、有稅額處理與存草稿；未填就下一階段會被擋下', async () => {
+    sessionStorage.clear();
+    const it0 = site({ allocationOwnerIds: [7], owners: [{ id: 7, name: '甲' }], contract: { id: 3, contractNo: 'DEMO-1', validFrom: '2026-12-01', rentCalcCode: 'R-B', landownerIds: [7] } });
+    vi.mocked(energyHttp.get).mockImplementation(async (url: string) => (url.endsWith('/station-readiness')
+      ? { data: { canManage: true, items: [it0] } }
+      : url.endsWith('/rent-rules') ? { data: { canManage: true, items: [] } } : { data: [] }) as any);
+    openPanel(it0, 'rentRule');
+    expect((await screen.findByTestId('rr-progress')).textContent).toContain('共 3 階段');
+    expect(screen.getByTestId('rr-field-taxMode')).toBeTruthy();
+    expect(screen.getByTestId('rr-save-draft').textContent).toBe('先存待確認 →');
+    expect(screen.getByTestId('wizard-step-4').getAttribute('data-state')).toBe('current');
+    fireEvent.click(screen.getByTestId('rr-next'));
+    expect(await screen.findByTestId('rr-msg')).toBeTruthy();
+    expect(screen.getByTestId('rr-progress').textContent).toContain('第 1 階段');
+    expect(energyHttp.post).not.toHaveBeenCalled();
   });
 });
 
