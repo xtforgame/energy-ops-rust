@@ -1,7 +1,11 @@
 export type InvoiceTiming = 'unknown' | 'before' | 'later';
 type Source = {source:string;attachmentId:number;page:number;sourceRow?:string;billId?:number};
-type Draft = {payeeKind?:string;paymentEvidencePatterns?:string[];requiredEvidenceKinds?:string[];sourceContributions?:Partial<Source>[];application?:{voucherAttachmentIds?:number[];state?:string;draftRevision?:number};grossRent:string|null;issues:string[];lines:Source[];inputMethod?:string;evidenceStatus?:string;leaseEvidence?:{status:string;attachmentIds:number[]}};
+type Draft = {agencyProject?:string;ownerDetails?:unknown[];payeeKind?:string;paymentEvidencePatterns?:string[];requiredEvidenceKinds?:string[];sourceContributions?:Partial<Source>[];application?:{voucherAttachmentIds?:number[];state?:string;draftRevision?:number};grossRent:string|null;issues:string[];lines:Source[];inputMethod?:string;evidenceStatus?:string;leaseEvidence?:{status:string;attachmentIds:number[]}};
 export function rentDocumentChecklist(r:Draft, invoiceTiming:InvoiceTiming) {
+ if(r.agencyProject)return [
+  {key:'calculation',label:'全案地主租金計算表',status:r.ownerDetails?.length?'已整理 '+r.ownerDetails.length+' 筆，EF 工具將產生 PDF':'缺全案地主明細',references:[] as Source[]},
+  {key:'invoice',label:'雲豹開給恩富的 ERP 發票',status:r.application?.voucherAttachmentIds?.length===1?'已關聯，請核對發票金額':'確認前請上傳本期發票 PDF',references:(r.application?.voucherAttachmentIds??[]).map(attachmentId=>({source:'voucher',attachmentId,page:0}))}
+ ];
  const refs=(source:string)=>{const rows=r.lines.filter(l=>l.source===source);return rows.length?rows:(r.sourceContributions??[]).filter(l=>l.source===source&&l.attachmentId).map(l=>({source,attachmentId:l.attachmentId!,page:l.page??0,billId:l.billId}));};
  const sourceStatus=(source:string,empty:string)=>{
   const rows=refs(source);if(!rows.length)return empty;

@@ -146,3 +146,17 @@ it('待補清單、讀值與編輯欄位用同一個欄名（沒有只在一處�
  expect(screen.getByLabelText('公司代碼')).toBeTruthy();expect(screen.getByLabelText('指定付款日')).toBeTruthy();expect(screen.getByLabelText('發票方式')).toBeTruthy();
 });
 it('confirmed amount with missing payment date does not claim to wait for EF',()=>{const r=rental();r.application.state='dataConfirmed';r.application.missingFields=['paymentDate'];r.application.fields.paymentDate='';render(<RentalApplicationPanel base="/energy" r={r} onSaved={()=>{}} onDirty={()=>{}}/>);expect(screen.queryByText('已確認，等待 EF 交接。')).toBeNull();expect(screen.getByText(/租金金額已確認；補齊指定付款日後才能交接 EF。/)).toBeTruthy();});
+it('恩富須附本期 ERP 發票，明細保留地主與指定收款人',async()=>{
+ const item=rental();
+ Object.assign(item.application,{canReview:true,canConfirm:true,invoiceTiming:'before',voucherAttachmentIds:[]});
+ const r={...item,agencyProject:'112BNF0003',payee:'雲豹能源科技股份有限公司',ownerDetails:[{parcel:'S2',owner:'甲',payee:'乙',area:'1',amount:'300000'}]};
+ vi.mocked(energyHttp.post).mockResolvedValueOnce({data:{id:77}} as any).mockResolvedValueOnce({data:r} as any);
+ const view=render(<RentalApplicationPanel base="/energy" r={r} onSaved={()=>{}} onDirty={()=>{}}/>);
+ expect(screen.getByText(/地主 甲 → 收款 乙/)).toBeTruthy();
+ const confirm=screen.getByRole('button',{name:'確認本期租金並自動填入 EF'});
+ expect(confirm).toBeDisabled();
+ fireEvent.change(view.container.querySelector('input[type=file]')!,{target:{files:[new File(['%PDF-'], 'erp.pdf',{type:'application/pdf'})]}});
+ await waitFor(()=>expect(confirm).toBeEnabled());
+ fireEvent.click(confirm);
+ await waitFor(()=>expect(energyHttp.post).toHaveBeenLastCalledWith('/energy/stations/70/rent-payment/application',expect.objectContaining({action:'confirm',invoiceTiming:'before',voucherAttachmentIds:[77]})));
+});

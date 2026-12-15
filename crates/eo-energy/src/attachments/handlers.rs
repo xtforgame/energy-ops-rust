@@ -340,3 +340,17 @@ pub async fn sign_upload(core: Core, user: CurrentUser, meta: RequestMeta, org: 
         "expiresInSeconds": PRESIGN_TTL.as_secs(),
     })))
 }
+
+pub async fn rent_invoice(core:Core,user:CurrentUser,meta:RequestMeta,path:web::Path<(i64,i64)>,req:HttpRequest,payload:web::Payload)->ApiResult<HttpResponse>{
+    let (org,sid)=path.into_inner();
+    let ctx=gate(&core,&user,org,gates::ATTACHMENT_UPLOAD,&meta).await?;
+    core.rbac.authorize_org(&user,org,gates::FLOW_ACT).await?;
+    let found:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM tbl_energy_station WHERE id=$1 AND organization_id=$2 AND deleted_at IS NULL)").bind(sid).bind(org).fetch_one(&core.pool).await?;
+    if !found{return Err(err(404,"station_not_found"))}
+    let f=staged::read_incoming(&core,&req,payload,user.id,&format!("rent-{sid}")).await?;
+    let result=if f.content_type=="application/pdf" && f.file_name.to_lowercase().ends_with(".pdf") && f.bytes.starts_with(b"%PDF-"){
+        service::upload(&ctx,&core.storage,UploadInput{owner:Owner::RentStation(sid),bytes:f.bytes.clone(),original_filename:f.file_name.clone(),mime_type:f.content_type.clone(),task_id:None,role:None,note:Some("ERP 租金發票".into()),supersedes_attachment_id:None}).await
+    }else{Err(err(422,"invalid_invoice_pdf"))};
+    staged::finish(&core,&f).await;
+    Ok(HttpResponse::Ok().json(service::summary(&result?,ctx.now())))
+}

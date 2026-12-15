@@ -17,7 +17,10 @@ import {generateCalculationDocument} from './rent-calculation-document.mjs';
 export function rentEvidenceGaps(r){
  return (r.components?.length?r.components:[r]).flatMap(c=>{
   const gaps=[],prefix=c.payee?`${c.payee}：`:'';
-  if(!c.leaseEvidence?.attachmentIds?.length)gaps.push(prefix+'缺少已關聯的合約租金頁面附件');
+  if(c.agencyProject){
+   if(!c.ownerDetails?.length)gaps.push(prefix+'全案地主明細未齊');
+   if(c.application?.invoiceTiming!=='before'||c.application?.voucherAttachmentIds?.length!==1)gaps.push(prefix+'請先附 ERP 發票');
+  }else if(!c.leaseEvidence?.attachmentIds?.length)gaps.push(prefix+'缺少已關聯的合約租金頁面附件');
   if((c.application?.invoiceTiming??c.invoiceTiming)==='before'&&!c.application?.voucherAttachmentIds?.length)gaps.push(prefix+'先附發票／收據尚未關聯附件');
   return gaps;
  });
@@ -27,6 +30,7 @@ export function taskFields(p){
  if(p.kind==='rent'){
   if(p.rental?.historicalPayment)throw Error('historical_payment_record_no_resubmit');
   if(p.rental?.application?.state!=='dataConfirmed'||p.rental.application.stale)throw Error('rent_not_approved');
+  if(p.rental.agencyProject && (rentEvidenceGaps(p.rental).length||p.rental.application.fields.companyCode!=='016'||p.rental.payee!=='雲豹能源科技股份有限公司'||p.attachments?.length!==1||p.attachments[0].id!==p.rental.application.voucherAttachmentIds[0]))throw Error('agency_invoice_or_recipient_invalid');
   return readFields(rentalCsv(p.rental));
  }
  if(p.kind!=='bill'||p.approvalState!=='approved'||p.applicationReview?.state!=='confirmed_for_handoff'||p.applicationReview?.stale)throw Error('bill_not_approved');
@@ -124,8 +128,8 @@ export async function fillApprovedTask({chromium,context,opened,fields,task,api,
        await recheck();
        files.push(await generateCalculationDocument(chromium,task,fields,path.join(attemptDir,'generated')));
        result.completion.calculationDocument={name:files.at(-1).name,hash:files.at(-1).hash};
-       files.push(await generateCalculationDocument(chromium,task,fields,path.join(attemptDir,'generated'),'notice'));
-       result.completion.notificationDocument={name:files.at(-1).name,hash:files.at(-1).hash};
+       if(!task.payload.rental.agencyProject){files.push(await generateCalculationDocument(chromium,task,fields,path.join(attemptDir,'generated'),'notice'));
+       result.completion.notificationDocument={name:files.at(-1).name,hash:files.at(-1).hash};}
        const rent=task.payload.rental;
        result.pending.push(...rentEvidenceGaps(rent));
       }

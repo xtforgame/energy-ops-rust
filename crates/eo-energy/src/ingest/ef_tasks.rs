@@ -180,14 +180,14 @@ pub async fn enqueue_rent(tx:&mut Tx<'_>,ctx:&Ctx,sid:i64,item:Value)->ApiResult
     }
     let historical=p["rental"]["historicalPayment"].is_object();
     let components=p["rental"]["components"].as_array().cloned().unwrap_or_else(||vec![p["rental"].clone()]);
-    let gaps:Vec<String>=components.iter().flat_map(|c|{let mut g=Vec::new();let who=c["payee"].as_str().unwrap_or("案場");if !c["leaseEvidence"]["attachmentIds"].as_array().is_some_and(|a|!a.is_empty()){g.push(format!("{who}：尚未關聯合約租金頁面附件"));}if c["application"]["invoiceTiming"]=="before"&&!c["application"]["voucherAttachmentIds"].as_array().is_some_and(|a|!a.is_empty()){g.push(format!("{who}：先附憑證尚未關聯附件"));}g}).collect();
+    let gaps:Vec<String>=components.iter().flat_map(|c|{let mut g=Vec::new();let who=c["payee"].as_str().unwrap_or("案場");if !c["agencyProject"].is_string() && !c["leaseEvidence"]["attachmentIds"].as_array().is_some_and(|a|!a.is_empty()){g.push(format!("{who}：尚未關聯合約租金頁面附件"));}if c["application"]["invoiceTiming"]=="before"&&!c["application"]["voucherAttachmentIds"].as_array().is_some_and(|a|!a.is_empty()){g.push(format!("{who}：先附憑證尚未關聯附件"));}g}).collect();
     enqueue(tx,ctx,&key,p).await?;
     if historical {sqlx::query("UPDATE tbl_energy_ef_task SET state='needs_attention',result=jsonb_build_object('status','historical_payment_record','pending',jsonb_build_array('已有付款單號／付款紀錄，僅供歷史核對，不自動重送EF')),updated_at=clock_timestamp() WHERE organization_id=$1 AND subject_key=$2 AND state='queued'").bind(ctx.org_id()).bind(&key).execute(&mut **tx).await?;}
     if !historical&&!gaps.is_empty(){sqlx::query("UPDATE tbl_energy_ef_task SET state='needs_attention',result=$3,updated_at=clock_timestamp() WHERE organization_id=$1 AND subject_key=$2 AND state='queued'").bind(ctx.org_id()).bind(&key).bind(json!({"status":"rent_evidence_missing","pending":gaps})).execute(&mut **tx).await?;}
     Ok(())
 }
 pub async fn enqueue_rent_period(tx:&mut Tx<'_>,ctx:&Ctx,sid:i64,station:&Value,item:&Value)->ApiResult<Value>{
- let mut items=if item["paymentGroup"].is_object(){super::rent_groups::collect(ctx,item,Some(item)).await?}else{
+ let mut items=if item["agencyProject"].is_string(){vec![item.clone()]}else if item["paymentGroup"].is_object(){super::rent_groups::collect(ctx,item,Some(item)).await?}else{
  let from=item["periodStart"].as_str().and_then(crate::common::parse_day);let to=item["periodEnd"].as_str().and_then(crate::common::parse_day);
  let mut items=super::rent_payment::station_items(&ctx.core,ctx.org_id(),sid,station,from.zip(to)).await?;
  items.retain(|i|i["periodStart"]==item["periodStart"]&&i["periodEnd"]==item["periodEnd"]&&i["rentRequired"]!=false);
@@ -221,6 +221,7 @@ async fn current(tx:&mut Tx<'_>,ctx:&Ctx,p:&Value)->ApiResult<bool> {
     let mut items=super::rent_payment::station_items(&ctx.core,ctx.org_id(),sid,&s,period).await?;
     items.retain(|i|i["periodStart"]==p["periodStart"]&&i["periodEnd"]==p["periodEnd"]&&i["rentRequired"]!=false);
     super::rent_cases::decorate_items(ctx,sid,&s,&mut items).await?;
+    if p["rental"]["agencyProject"].is_string(){items.retain(|i|i["ruleId"]==p["ruleId"]);}
     if p["rental"]["paymentGroup"].is_object(){
      let Some(origin)=items.iter().find(|i|i["paymentGroup"]==p["rental"]["paymentGroup"])else{return Ok(false)};
      items=match super::rent_groups::collect(ctx,origin,None).await{Ok(v)=>v,Err(_)=>return Ok(false)};

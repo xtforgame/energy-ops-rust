@@ -14,6 +14,7 @@ pub mod rent_groups;
 pub mod mail_dates;
 pub mod rent_schedule;
 pub mod rent_rules;
+mod rent_recipients;
 pub mod route;
 pub mod service;
 

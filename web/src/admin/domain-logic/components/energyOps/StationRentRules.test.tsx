@@ -110,3 +110,12 @@ describe('第三輪驗收：入口不重複、空規則說明依權限',()=>{
   expect(screen.queryByText('編輯規則 #8')).toBeNull();
  });
 });
+it('收款異動只提交異動內容與版本，不重建合約',async()=>{
+ vi.mocked(energyHttp.get).mockResolvedValue({data:{items:[entry],canManage:true}} as any);
+ vi.mocked(energyHttp.post).mockResolvedValue({data:{}} as any);
+ render(<StationRentRules base="/api/test" stationId={70}/>);
+ fireEvent.click(await screen.findByText('新增／變更收款人'));
+ for(const [k,v] of [['生效日','2027-01-01'],['目前土地所有權人','乙'],['實際收款人','丙'],['異動原因或依據','指定代收']])fireEvent.change(screen.getByLabelText(new RegExp(k)),{target:{value:v}});
+ fireEvent.click(screen.getByText('儲存並保留歷史紀錄'));
+ await waitFor(()=>expect(energyHttp.post).toHaveBeenCalledWith('/api/test/stations/70/rent-rules',{id:7,expectedVersion:2,recipientChange:{effectiveFrom:'2027-01-01',owner:'乙',payee:'丙',kind:'individual',reason:'指定代收'}}));
+});

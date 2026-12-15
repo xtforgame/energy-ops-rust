@@ -54,9 +54,29 @@ pub async fn save(core:Core,user:CurrentUser,meta:RequestMeta,path:web::Path<(i6
  let(org,sid)=path.into_inner();let access=core.rbac.authorize_org(&user,org,gates::MASTER_MANAGE).await?;let ctx=Ctx::new(&core,access,&meta);
  let mut rule=body.into_inner();let id=rule["id"].as_i64();let expected=rule["expectedVersion"].as_i64();
  if let Some(o)=rule.as_object_mut(){o.remove("id");o.remove("expectedVersion");}
- eo_domain::rent_rules::validate(&rule).map_err(|m|err_d(422,"rent_rule_invalid",json!({"message":m})))?;
+
  let mut tx=core.pool.begin().await?;
  let station:Option<i64>=sqlx::query_scalar("SELECT id FROM tbl_energy_station WHERE id=$1 AND organization_id=$2 AND deleted_at IS NULL FOR UPDATE").bind(sid).bind(org).fetch_optional(&mut *tx).await?;if station.is_none(){return Err(err(404,"station_not_found"))}
+ let change=rule.get("recipientChange").cloned();
+ let prior=if let Some(id)=id{
+  sqlx::query_scalar::<_,Value>("SELECT rule FROM tbl_energy_station_rent_rule WHERE organization_id=$1 AND station_id=$2 AND id=$3 AND version=$4 FOR UPDATE")
+    .bind(org).bind(sid).bind(id).bind(expected).fetch_optional(&mut *tx).await?.ok_or_else(||err(409,"rent_rule_changed"))?
+ }else{Value::Null};
+ if let Some(change)=change{
+  if prior.is_null(){return Err(err(422,"rent_rule_required"))}
+  rule=prior;
+  let frozen:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM tbl_energy_station s CROSS JOIN LATERAL jsonb_array_elements(s.data->'rentApplications') d WHERE s.organization_id=$1 AND s.id=$2 AND d->'ruleId'=$3 AND d->>'state'='dataConfirmed' AND (d->'periodStart'=$4 OR d->>'periodEnd'>=$5))").bind(org).bind(sid).bind(json!(id)).bind(&change["periodStart"]).bind(change["effectiveFrom"].as_str()).fetch_one(&mut *tx).await?;
+  if frozen{return Err(err(409,"recipient_period_confirmed"))}
+  if let Some(code)=super::rent_recipients::project(&rule){
+   sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))").bind(format!("agency:{org}:{code}")).execute(&mut *tx).await?;
+   let duplicate:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM tbl_energy_station_rent_rule r JOIN tbl_energy_station s ON s.id=r.station_id WHERE r.organization_id=$1 AND r.rule->>'sourceProjectCode'=$2 AND s.deleted_at IS NULL AND (r.station_id<>$3 OR r.id<>$4) AND (s.project_code=$2 OR r.rule ? 'recipientHistory'))").bind(org).bind(code).bind(sid).bind(id).fetch_one(&mut *tx).await?;
+   if duplicate{return Err(err(409,"use_original_project_station"))}
+  }
+  super::rent_recipients::change(&mut rule,&change,expected.unwrap() as i32,ctx.user_id()).map_err(|m|err_d(422,"recipient_invalid",json!({"message":m})))?;
+ }else if prior["recipientHistory"]!=rule["recipientHistory"] || (!prior["recipientHistory"].is_null() && ["payee","sourceProjectCode"].iter().any(|k|prior[*k]!=rule[*k])){
+  return Err(err(409,"recipient_history_protected"))
+ }
+ eo_domain::rent_rules::validate(&rule).map_err(|m|err_d(422,"rent_rule_invalid",json!({"message":m})))?;
  for id in rule["leaseEvidence"]["attachmentIds"].as_array().unwrap(){crate::attachments::service::attachment_in_org(&mut tx,org,id.as_i64().unwrap()).await?;}
  let from=rule["validFrom"].as_str();let to=rule["validTo"].as_str();
  if rule["status"]=="confirmed"{
@@ -94,10 +114,18 @@ pub async fn append(core:&CoreRef,org:i64,sid:i64,station:&Value,items:&mut Vec<
  for source in &mut sources{source["sourceHash"]=source["attachmentId"].as_i64().and_then(|id|hashes.get(&id)).map(|h|json!(h)).unwrap_or(Value::Null);}
  let sources=unique_document_sources(sources);
  for row in &rules{
- let rule=&row["rule"];let saved_dates=station["data"]["rentApplications"].as_array().into_iter().flatten().filter(|app|app["ruleId"]==row["id"]).filter_map(|app|app["periodStart"].as_str().and_then(|day|chrono::NaiveDate::parse_from_str(day,"%Y-%m-%d").ok()));
+ let rule=&row["rule"];
+ if super::rent_recipients::project(rule).is_some() && row["relatedProject"].is_null(){
+  let agency=super::rent_recipients::agency(row,sid,station,filter);
+  if !agency.is_empty(){items.extend(agency);continue}
+  let mut item=eo_domain::rent_rules::pending("請在案場租金規則填入本期全案地主面積及收款人");
+  decorate(&mut item,row,sid,station);items.push(item);continue
+ }
+ let saved_dates=station["data"]["rentApplications"].as_array().into_iter().flatten().filter(|app|app["ruleId"]==row["id"]).filter_map(|app|app["periodStart"].as_str().and_then(|day|chrono::NaiveDate::parse_from_str(day,"%Y-%m-%d").ok()));
  let cycles=candidate_cycles(rule,bills.iter().filter_map(|bill|bill.billing_period_start).chain(saved_dates).chain(scheduled.iter().filter(|(rid,_)|Some(*rid)==row["id"].as_i64()).map(|(_,day)|*day)),filter);
  if cycles.is_empty(){let mut item=eo_domain::rent_rules::assess(rule,&json!({}));item["grossRent"]=Value::Null;item["inputMode"]=json!("autoBills");item["inputMethod"]=json!("autoBills");item["sourceBlockers"]=if ["fixed","areaRate"].contains(&rule["calculationType"].as_str().unwrap_or("")){json!([])}else{json!(["尚無可組成完整週期的來源或週期錨點待確認"])};item["sourceContributions"]=eo_domain::rent_rules::source_contributions(rule,&sources.iter().filter(|s|filter.is_none_or(|(a,b)|s["start"].as_str().is_some_and(|x|x<=b.to_string().as_str())&&s["end"].as_str().is_some_and(|x|x>=a.to_string().as_str()))).cloned().collect::<Vec<_>>());decorate(&mut item,row,sid,station);items.push(item);continue}
  for(a,b)in cycles{
+ let scoped=super::rent_recipients::scoped(row,b);let row=&scoped;let rule=&row["rule"];
  let manual=station["data"]["rentPaymentDrafts"].as_array().is_some_and(|drafts|drafts.iter().any(|d|d["periodStart"].as_str().is_some_and(|x|x<=b.to_string().as_str())&&d["periodEnd"].as_str().is_some_and(|x|x>=a.to_string().as_str())));
  let overlap=rules.iter().any(|other|other["id"]!=row["id"]&&same_payee(&other["rule"],rule)&&other["rule"]["status"]=="confirmed"&&other["rule"]["validFrom"].as_str().is_some_and(|x|x<=b.to_string().as_str())&&other["rule"]["validTo"].as_str().is_none_or(|x|x>=a.to_string().as_str()));
  let mut item=if manual{eo_domain::rent_rules::pending("此期間已有人工歷史草稿，未合併自動來源")}else if overlap{eo_domain::rent_rules::pending("同期間規則衝突") }else{eo_domain::rent_rules::preview(rule,&a.to_string(),&sources)};
@@ -206,6 +234,10 @@ pub(super) fn decorate(item:&mut Value,row:&Value,sid:i64,station:&Value){
   item["grossRent"]=Value::Null;item["paymentAllowed"]=json!(false);
   let reason=json!("同電號有不同專案租金條件；此處呈現公式試算，需確認本張單據所屬專案，不重複申請付款");
   for key in ["sourceBlockers","issues"]{let mut a=item[key].as_array().cloned().unwrap_or_default();a.push(reason.clone());item[key]=json!(a);}
+ }
+ if rule["recipient"].is_object(){
+  item["originalPayee"]=rule["originalPayee"].clone();item["recipient"]=rule["recipient"].clone();
+  item["payee"]=rule["payee"].clone();item["payeeKind"]=rule["payeeKind"].clone();
  }
  finance_summary(item,rule);
 }

@@ -53,6 +53,10 @@ pub(super) fn form_defaults(item:&mut Value,company:Option<&Value>,tax_ids:&[Opt
  item["companyCode"]=company.map(|p|p["code"].clone()).unwrap_or(Value::Null);
  item["payeeKind"]=json!(resolved_payee_kind(item["payeeKind"].as_str(),tax_ids));
  super::rent_vouchers::decorate(item);
+ if item["agencyProject"].is_string(){
+  item["invoiceTiming"]=json!("before");item["voucherStatus"]=json!("有，發票");
+  if item["companyCode"]!="016"{item["sourceBlockers"]=json!(["恩富付款公司代碼應為 016，請核對案場主檔"]);}
+ }
  let kind=item["payeeKind"].as_str().unwrap_or("unknown").to_string();
  item["contractOption"]=json!("一般付款 > 有合約／簽呈");item["paymentMethod"]=json!("匯款（請附存摺影本）");
  if let (Some(name),Some(start),Some(end))=(item["stationName"].as_str(),item["periodStart"].as_str(),item["periodEnd"].as_str()) {

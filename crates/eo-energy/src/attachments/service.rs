@@ -133,21 +133,23 @@ pub struct LinkRow {
 
 const LINK_COLS: &str = "id, role, seq, note, attachment_id, task_id";
 
-/// 附件的歸屬：execution、收件批次、或合約（DB 有 CHECK 擋三個都空）。
+/// 附件的歸屬：流程、收件批次、合約或租金案場。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Owner {
     Execution(i64),
     Batch(i64),
     Contract(i64),
+    RentStation(i64),
 }
 
-/// 三種前綴：流程進行中掛上去的、收件時的原始掃描檔（那時 execution 還不存在）、合約檔。
+/// 儲存前綴：流程進行中掛上去的、收件時的原始掃描檔（那時 execution 還不存在）、合約檔。
 pub fn build_storage_key(owner: Owner, mime_type: &str) -> String {
     let ext = ext_for_mime(mime_type);
     let id = uuid::Uuid::new_v4();
     match owner {
         Owner::Execution(e) => format!("energy/executions/{e}/{id}.{ext}"),
         Owner::Batch(b) => format!("energy/batches/{b}/{id}.{ext}"),
+        Owner::RentStation(s) => format!("energy/rent/{s}/{id}.{ext}"),
         Owner::Contract(c) => format!("energy/contracts/{c}/{id}.{ext}"),
     }
 }
@@ -196,6 +198,7 @@ pub async fn upload(ctx: &Ctx, store: &dyn AttachmentStore, input: UploadInput) 
         Owner::Execution(e) => ("execution_id", e),
         Owner::Batch(b) => ("ingest_batch_id", b),
         Owner::Contract(c) => ("contract_id", c),
+        Owner::RentStation(s) => ("rent_station_id", s),
     };
     let (count, total): (i64, Option<i64>) = sqlx::query_as(&format!(
         "SELECT COUNT(*), SUM(size)::bigint FROM tbl_energy_attachment WHERE {owner_col} = $1 AND deleted_at IS NULL"
@@ -237,14 +240,15 @@ async fn insert_rows(tx: &mut Tx<'_>, ctx: &Ctx, input: &UploadInput, storage_ke
         Owner::Execution(e) => (Some(e), None, None),
         Owner::Batch(b) => (None, Some(b), None),
         Owner::Contract(c) => (None, None, Some(c)),
+        Owner::RentStation(_) => (None,None,None),
     };
     let role = input.role.clone().filter(|r| !r.is_empty()).unwrap_or_else(|| "submitted".into());
     let (category, data) = initial_classification(&role, &input.mime_type, ctx);
     let attachment: AttachmentRow = sqlx::query_as(&format!(
         "INSERT INTO tbl_energy_attachment
            (organization_id, execution_id, ingest_batch_id, contract_id, storage_key, original_filename, mime_type, size, hash, hash_algo,
-            uploaded_by_user_id, uploaded_at, status, category, supersedes_attachment_id, data)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'sha256', $10, $11, 'active', $12, $13, $14) RETURNING {ATTACHMENT_COLS}"
+            uploaded_by_user_id, uploaded_at, status, category, supersedes_attachment_id, data, rent_station_id)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'sha256', $10, $11, 'active', $12, $13, $14, $15) RETURNING {ATTACHMENT_COLS}"
     ))
     .bind(ctx.org_id())
     .bind(execution_id)
@@ -260,6 +264,7 @@ async fn insert_rows(tx: &mut Tx<'_>, ctx: &Ctx, input: &UploadInput, storage_ke
     .bind(&category)
     .bind(input.supersedes_attachment_id)
     .bind(&data)
+    .bind(if let Owner::RentStation(s)=input.owner{Some(s)}else{None})
     .fetch_one(&mut **tx)
     .await?;
 

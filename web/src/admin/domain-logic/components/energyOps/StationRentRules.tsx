@@ -1,4 +1,5 @@
 import * as React from 'react';
+import RentRecipients from './RentRecipients';
 import RentRuleContract from './RentRuleContract';
 import {rentReferenceFields,type RentReferenceData} from './rentPreviewFields';
 import {Alert, Box, Button, Card, CardContent, Chip, Dialog, DialogActions, DialogContent, DialogTitle, MenuItem, Stack, Table, TableBody, TableCell, TableRow, TextField, Typography, useMediaQuery, useTheme} from '@mui/material';
@@ -67,6 +68,7 @@ export default function StationRentRules({base,stationId,primaryShown=false,prim
     {/* 每條規則一段摘要文字，段落間只用分隔線；細節、原表、試算收在無外框的展開區。 */}
     {items.map(entry=><Box key={entry.id} component="section" aria-label={`規則 #${entry.id}`} sx={{mt:2,pt:2,borderTop:1,borderColor:'divider'}}>
       <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap><Typography fontWeight={600}>{entry.rule.payee}｜規則 #{entry.id} · 第 {entry.version} 版</Typography><Chip size="small" label={entry.rule.status==='confirmed'?'規則已確認':'來源條件已整理'}/><Chip size="small" variant="outlined" label={evidenceLabels[entry.rule.leaseEvidence.status]??'租約待確認'}/>{canManage&&entry.id!==primaryRuleId&&<Button size="small" href={`#${manageHref(entry.id)}`} data-testid="rr-open-edit">編輯規則 #{entry.id}</Button>}</Stack>
+      <RentRecipients entry={entry} endpoint={endpoint} canManage={canManage} reload={load}/>
       <Typography sx={{mt:1}}>計算方式：{formulaText(entry.assessment?.formulaSummary||fallbackFormula(entry.rule))}</Typography>
       {rentReferenceFields({...entry.rule,...entry.assessment}).map(([label,value])=><Typography key={label} fontWeight={600}>{label}：{value}</Typography>)}
       {entry.rule.partyGroup&&<Typography variant="body2" sx={{my:.5}}>收款群組：{entry.rule.partyGroup.label}（{entry.rule.partyGroup.count??'人數待確認'} 人）；成員：{entry.rule.partyGroup.members?.length?entry.rule.partyGroup.members.map(m=>`${m.name}${m.share?`（份額 ${m.share}）`:''}`).join('、'):'姓名待補'}。分配方式：{entry.rule.partyGroup.allocationStatus==='confirmed'?'已確認':'待確認，不推定均分'}。</Typography>}

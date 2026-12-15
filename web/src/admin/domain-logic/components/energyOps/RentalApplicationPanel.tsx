@@ -5,13 +5,15 @@ import {rentalFieldName,rentalEditable,type RentalApplication} from './rentalFor
 import {changedValues,classifyRentSource,money,valueState} from './fieldTiers';
 import {EditableFieldGroup,FieldList,PendingList,fieldDomId,focusFieldLater,openField, editingFieldKeys, type FieldEditScope, type PendingItem,type TierRow} from './FieldTierViews';
 import {stationRoute} from './routes';
-type Case={efTask?:{state:string};availableVoucherAttachments?:{id:number;originalFilename:string}[];voucherAttachments?:{id:number;originalFilename:string}[];handoff?:{state:string;reason?:string;components?:number};payee?:string;paymentDeadline?:string;formulaSummary?:string;stationId:number;ruleId?:number;periodStart:string;periodEnd:string;grossRent:string|null;baseRent?:string|null;tax?:string|null;taxMode?:string|null;application?:RentalApplication;invoiceTiming?:string};
+type Case={agencyProject?:string;ownerDetails?:{parcel:string;owner:string;payee:string;area:string;amount:string}[];efTask?:{state:string};availableVoucherAttachments?:{id:number;originalFilename:string}[];voucherAttachments?:{id:number;originalFilename:string}[];handoff?:{state:string;reason?:string;components?:number};payee?:string;paymentDeadline?:string;formulaSummary?:string;stationId:number;ruleId?:number;periodStart:string;periodEnd:string;grossRent:string|null;baseRent?:string|null;tax?:string|null;taxMode?:string|null;application?:RentalApplication;invoiceTiming?:string};
 /** ③ 申請資料：依 EF 租金付款單順序；收款人、金額、幣別、小計、費用說明是計算結果，放首屏與計算說明，不做成輸入框。 */
 const appKeys=['companyName','contractOption','summary','paymentMethod','paymentDate','voucherStatus','companyCode','department','applicant','applicationDate'];
-const editableKeys=[...rentalEditable,'companyName'];
+
 const timingLabels:Record<string,string>={unknown:'待確認',before:'先附發票',later:'發票後補'};
 const stateText=(a:RentalApplication)=>a.stale?'來源已變更，需重新確認':a.state==='dataConfirmed'?'已確認資料':a.state==='confirmed_for_handoff'?'已確認，待交接':(a.draftRevision??0)>0?'草稿已儲存':'尚未確認';
 export default function RentalApplicationPanel({base,r,onSaved,onDirty}:{base:string;r:Case;onSaved:(r:any)=>void;onDirty:(dirty:boolean)=>void}){
+ const [uploaded,setUploaded]=React.useState<{id:number;originalFilename:string}[]>([]);
+ const editableKeys=[...rentalEditable,'companyName'].filter(k=>!r.agencyProject||!['companyCode','companyName','summary','voucherStatus'].includes(k));
  const initial=()=>Object.fromEntries(editableKeys.map(k=>[k,r.application?.fields?.[k]??'']));
  const [voucherDueDate,setVoucherDueDate]=React.useState(r.application?.voucherDueDate??'');
  const [values,setValues]=React.useState<Record<string,string>>(initial),[timing,setTiming]=React.useState(r.application?.invoiceTiming??'unknown'),[ids,setIds]=React.useState<number[]>(r.application?.voucherAttachmentIds??[]),[busy,setBusy]=React.useState(false),[error,setError]=React.useState(''),[editing,setEditing]=React.useState<FieldEditScope>(null);
@@ -32,7 +34,7 @@ export default function RentalApplicationPanel({base,r,onSaved,onDirty}:{base:st
  const missing=new Set(a.missingFields??[]);
  const rows:TierRow[]=appKeys.map(k=>({key:k,label:rentalFieldName(k),value:a.fields[k],state:valueState(a.fields[k],{required:missing.has(k)}),source:a.fields[k]==null||a.fields[k]===''?(a.fieldSources?.[k]==='stationDefault'?'stationDefault':undefined):classifyRentSource(a.fieldSources?.[k]),wide:k==='summary',input:k==='paymentDate'||k==='applicationDate'?'date':k==='summary'?'multiline':'text'}));
  const pending:PendingItem[]=[...(a.missingFields??[]).map(k=>({key:k,label:rentalFieldName(k),...(canEdit&&appKeys.includes(k)&&editableKeys.includes(k)?{actionLabel:'填寫',onAction:()=>startEdit(k)}:{reason:'需由承辦補上'})})),...(a.confirmationBlockers??[]).map((b,i)=>({key:`blocker-${i}`,label:b,reason:'確認前須處理'}))];
- const fileName=(id:number)=>r.voucherAttachments?.find(x=>x.id===id)?.originalFilename??r.availableVoucherAttachments?.find(x=>x.id===id)?.originalFilename??'已關聯附件（檔名暫無法讀取）';
+const fileName=(id:number)=>uploaded.find(x=>x.id===id)?.originalFilename??r.voucherAttachments?.find(x=>x.id===id)?.originalFilename??r.availableVoucherAttachments?.find(x=>x.id===id)?.originalFilename??'已關聯附件（檔名暫無法讀取）';
  const arrangeRows:TierRow[]=[
   {key:'invoiceTiming',label:'發票方式',value:timingLabels[timing]??timing,state:timing==='unknown'?'uncertain':'filled'},
   {key:'voucherDueDate',label:'發票／收據後補期限',value:voucherDueDate||null,state:valueState(voucherDueDate,{notApplicable:timing==='before'})},
@@ -43,6 +45,22 @@ export default function RentalApplicationPanel({base,r,onSaved,onDirty}:{base:st
  const next=a.state==='dataConfirmed'&&!a.stale?(missing.size?`租金金額已確認；補齊${[...missing].map(rentalFieldName).join('、')}後才能交接 EF。`:'租金金額與申請資料已確認。'):missing.size?(canEdit?'先補齊下方缺項，可先存草稿。':'尚有缺項；你目前只能檢視。'):a.canReview?'核對後按「確認本期租金」。':canEdit?'資料已齊；請租金審核人員確認。':'你目前只能檢視。';
  const stationDefaults=`#${stationRoute(r.stationId)}?focus=easyflow-defaults`;
  return <Box sx={{my:2}} data-testid="rent-application">
+ {r.agencyProject&&<Stack spacing={1} sx={{mb:2}}>
+  <Alert severity="info">恩富支付雲豹 · {r.agencyProject}。請先在 ERP 開立含稅 {money(r.grossRent)} 元的發票，核對後附上 PDF。系統會另附全案地主租金計算表。</Alert>
+  <details><summary>核對全案地主（{r.ownerDetails?.length} 筆）</summary>
+  {r.ownerDetails?.map(o=><div key={o.parcel}>{o.parcel}　地主 {o.owner} → 收款 {o.payee}　{o.area} 公頃　{o.amount} 元</div>)}</details>
+  {canEdit&&<><Button component="label" disabled={busy}>上傳本期 ERP 發票 PDF<input hidden type="file" accept="application/pdf" onChange={async e=>{
+    const file=e.target.files?.[0];e.target.value='';if(!file)return;
+    setBusy(true);setError('');
+    try{const form=new FormData();form.append('file',file);
+     const {data}=await energyHttp.post(base+'/stations/'+r.stationId+'/rent-invoice',form);
+     setUploaded(prev=>[{id:data.id,originalFilename:file.name},...prev]);setIds([data.id]);setTiming('before');touch();
+    }catch{setError('發票未上傳，請確認 PDF 檔案與上傳權限。')}finally{setBusy(false);}
+   }}/></Button>
+  <TextField select label="本期 ERP 發票" value={ids[0]??''} disabled={busy} onChange={e=>{setIds(e.target.value?[Number(e.target.value)]:[]);touch();}}>
+    <MenuItem value="">待上傳</MenuItem>{[...new Map([...uploaded,...r.availableVoucherAttachments??[]].map(x=>[x.id,x])).values()].map(x=><MenuItem key={x.id} value={x.id}>{x.originalFilename} #{x.id}</MenuItem>)}
+  </TextField></>}
+ </Stack>}
  {/* ① 工作結果 */}
  <Box component="section" aria-label="本期租金" data-testid="rent-result" sx={{mb:2}}>
   <Typography variant="body2" color="text.secondary">{r.periodStart&&r.periodEnd?`${r.periodStart} ～ ${r.periodEnd}`:'計算期間待確認'}・受款對象 {r.payee||'待確認'}</Typography>
@@ -67,15 +85,15 @@ export default function RentalApplicationPanel({base,r,onSaved,onDirty}:{base:st
   <Typography component="h3" fontWeight={700} sx={{fontSize:16,mb:1}}>付款與憑證安排</Typography>
   {editing!=='all'&&<FieldList rows={arrangeRows}/>}
   {editing==='all'&&<Box sx={{display:'grid',gridTemplateColumns:{xs:'1fr',md:'1fr 1fr'},columnGap:3,rowGap:2}}>
-   <TextField variant="standard" fullWidth size="small" select label="發票方式" helperText="儲存草稿後生效" value={timing} disabled={busy} onChange={e=>{setTiming(e.target.value as typeof timing);touch();}}><MenuItem value="unknown">待確認</MenuItem><MenuItem value="before">先附發票</MenuItem><MenuItem value="later">發票後補</MenuItem></TextField>
+   <TextField variant="standard" fullWidth size="small" select label="發票方式" helperText="儲存草稿後生效" value={timing} disabled={busy||!!r.agencyProject} onChange={e=>{setTiming(e.target.value as typeof timing);touch();}}><MenuItem value="unknown">待確認</MenuItem><MenuItem value="before">先附發票</MenuItem><MenuItem value="later">發票後補</MenuItem></TextField>
    <TextField variant="standard" fullWidth size="small" type="date" label="發票／收據後補期限" slotProps={{inputLabel:{shrink:true}}} helperText="依承辦確認日期設定；未設定不猜催收期限。" value={voucherDueDate} disabled={busy} onChange={e=>{setVoucherDueDate(e.target.value);touch();}}/>
-   <Autocomplete multiple disabled={busy} sx={{gridColumn:'1 / -1'}} options={[...new Map([...(r.availableVoucherAttachments??[]),...(r.voucherAttachments??[]),...ids.map(id=>({id,originalFilename:fileName(id)}))].map(x=>[x.id,x])).values()]} value={ids.map(id=>({id,originalFilename:fileName(id)}))} isOptionEqualToValue={(x,y)=>x.id===y.id} getOptionLabel={x=>x.originalFilename} onChange={(_,v)=>{setIds(v.map(x=>x.id));touch();}} renderInput={p=><TextField {...p} variant="standard" size="small" label="已選發票／收據" helperText="從本案場已上傳附件選擇；發票後補可留空。原始電費單與合約附件由系統另外帶入。"/>}/>
+   <Autocomplete multiple disabled={busy||!!r.agencyProject} sx={{gridColumn:'1 / -1'}} options={[...new Map([...(r.availableVoucherAttachments??[]),...(r.voucherAttachments??[]),...ids.map(id=>({id,originalFilename:fileName(id)}))].map(x=>[x.id,x])).values()]} value={ids.map(id=>({id,originalFilename:fileName(id)}))} isOptionEqualToValue={(x,y)=>x.id===y.id} getOptionLabel={x=>x.originalFilename} onChange={(_,v)=>{setIds(v.map(x=>x.id));touch();}} renderInput={p=><TextField {...p} variant="standard" size="small" label="已選發票／收據" helperText="從本案場已上傳附件選擇；發票後補可留空。原始電費單與合約附件由系統另外帶入。"/>}/>
   </Box>}
  </Box>
  {r.formulaSummary&&<Box component="details" sx={{mb:2}}><Box component="summary" sx={{cursor:'pointer',fontWeight:700,py:.5}}>計算說明（費用說明欄內容）</Box><Typography variant="body2" sx={{pt:1,whiteSpace:'pre-wrap'}}>{r.formulaSummary}</Typography></Box>}
  {(canEdit||a.canReview)&&<Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
   {canEdit&&<Button disabled={busy||!r.periodStart||!r.periodEnd} onClick={()=>save('save')}>儲存租金申請草稿</Button>}
-  {a.canReview&&<Button disabled={busy||!r.periodStart||r.grossRent==null||a.canConfirm===false} variant="contained" onClick={()=>save('confirm')}>確認本期租金並自動填入 EF</Button>}
+  {a.canReview&&<Button disabled={busy||!!r.agencyProject&&ids.length!==1||!r.periodStart||r.grossRent==null||a.canConfirm===false} variant="contained" onClick={()=>save('confirm')}>確認本期租金並自動填入 EF</Button>}
  </Stack>}
  </Box>;
 }
