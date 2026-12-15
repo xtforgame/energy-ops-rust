@@ -292,7 +292,7 @@ T-11 cross-period bills (2026-11-26): a bill whose billing period is valid but f
 
 | 方法 | 路徑 | 閘 | 異動 |
 |---|---|---|---|
-| POST | `E/stations` | MASTER_MANAGE | 電號改為必填（edee5a0）：沒有 `customerNumber` 時必須帶 `noMeterException: true` ＋ `noMeterReason`，否則 400 `station_meter_required`；同時帶電號與例外 400 `meter_exception_conflict`；電號（正規化後）已是任一案場主電號或電號明細 409 `station_meter_duplicate`。 |
+| POST | `E/stations`、`E/onboard` | MASTER_MANAGE | 電號**一律必填**（12/16 方案 A，取代 edee5a0 的無電號例外）：`customerNumber`（`onboard` 為 `station.customerNumber`）正規化後（只留 ASCII 英數、轉大寫）至少要有一個字元，否則 400 `station_meter_required` —— 空白、純符號、純中文都算沒有；**不再接受** `noMeterException`／`noMeterReason`（帶了也照電號規則判斷，`meter_exception_conflict` 已移除）。無正式台電電號的特殊案場請自訂唯一英數代號（例 `NO-METER-01`）。電號（正規化後，例 `no-meter-01` 與 `NO-METER-01` 相同）已是任一案場主電號或電號明細 409 `station_meter_duplicate`。只擋新增：既有缺電號舊案場（`customer_number IS NULL`）照常查看、`PATCH` 其他欄位，匯入流程不受影響。 |
 | POST | `E/stations/{stationId}/meters` | MASTER_MANAGE | 新增電號時另查「其他案場主電號」（舊主檔可能只有主電號沒有明細），撞到 409 `station_meter_duplicate`（既有 409 `meter_overlap` 不變）。 |
 | PATCH | `E/meters/{meterId}` | MASTER_MANAGE | 電號更正（f49724f）：body 可只帶 `customerNumber`（其餘欄位沿用原值，不再被清掉）；帶 `expectedCustomerNumber` 與現值不同 409 `meter_changed`（樂觀鎖，列以 `FOR UPDATE` 鎖住）；body 不是物件 400 `invalid_meter`；合併後沒有電號 400 `customer_number_required`。改號時：撞其他案場主電號 409 `station_meter_duplicate`；若改的是案場**主電號**，同交易改 `tbl_energy_station.customer_number` 並把此案場的工作流綁定 `station_key` 換成新號（舊電費單與執行紀錄不動），若新號已被別的綁定使用 409 `meter_binding_conflict`、主檔被同時改掉 409 `meter_changed`。每次改號寫稽核 `meter.number_changed`（payload `stationId`、`before`、`to`、`primary`）。 |
 | GET | `E/stations/{stationId}/meters` | FLOW_VIEW | 每筆電號多回 `numberHistory: [{ at, actor, before, to }]`（新到舊，讀 `meter.number_changed` 稽核）。 |
