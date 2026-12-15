@@ -258,3 +258,72 @@ Preview adds `monthlyBreakdown`, `feeKind`, and `chargeStatus`; tax and payable 
 Three additional `kind`s (2026-11-26): `fixedAnnual` requires `annualAmount` (whole-contract annual amount, no area/unit price); `annualTiered` requires `annualAmount` (經營年租金 baseline) and `sharePercent` (售電回饋%) with `months` fixed at 12, and looks up the 39-row school-roof tier table (獅甲公證書第五條第二項) to produce `referenceRent`/`ratioPercent`/`tierPercent`, returning an issue instead of `baseRent` when the ratio reaches 200%; `kwhRate` requires `ratePerKwh` and `sharePercent`, computing each bill as kwh × rate × share%.
 T-12 rounding (2026-11-26): every line — each selected bill, each month under a monthly minimum, or the single fixed-area/fixed-annual period — is rounded to a whole yuan first and then summed; `roundingPlaces` is kept only so older saved plans still deserialize and no longer affects the computed `baseRent`.
 T-11 cross-period bills (2026-11-26): a bill whose billing period is valid but falls outside the settlement period now returns the issue "計費期間跨結算期，與 PM 11/25 確認不符，請人工確認" for manual confirmation, instead of being silently rejected as incomplete.
+
+# 2026-12-09～2026-12-15 異動（5f2e0d6..d0e73ca，對齊 d0e73ca）
+
+逐筆核對 `5f2e0d6..d0e73ca` 的路由註冊（`crates/eo-energy/src/**/mod.rs` 的 `cfg.<method>(&path(..))`）、handler、閘與錯誤碼。區間內**新增 2 條路由**，沒有刪除路由；其餘是既有端點的行為與錯誤碼異動。背景說明見 [2026-12-15-系統架構與規則更新總覽.md](2026-12-15-系統架構與規則更新總覽.md)。
+
+## 新增端點
+
+| 方法 | 路徑 | 閘 | 說明 | 程式 |
+|---|---|---|---|---|
+| POST | `E/ingest-batches/{batchId}/mail-source` | FLOW_ACT | 收信工具回報這一批原檔的郵件來源。body `{ mailSources: [{ messageId, receivedDate \| receivedAt }] }`；`receivedAt` 為 RFC 3339 時換算台灣日期。與既有 `data.mailSources` 去重合併，回 `{ updated: true }`。錯誤：400 `mail_sources_required`（不是陣列）／`too_many_mail_sources`（超過 50）／`mail_message_id_required`／`invalid_mail_received_date`；批次不存在 404 `batch_not_found`、屬於別的組織 403 `batch_not_in_org`。 | `ingest/handlers.rs::set_mail_source`、`ingest/mail_dates.rs`（30ccf7f 前後、fef1d49） |
+| POST | `E/stations/{stationId}/rent-invoice` | `energy:attachment:upload` ＋ FLOW_ACT | 上傳租金代付案（恩富三案）的 ERP 發票 PDF，附件歸屬「租金案場」（`tbl_energy_attachment.rent_station_id`，migration 0118），存放前綴 `energy/rent/{stationId}/`。multipart `file` 或直傳 JSON（同 `uploads/sign` 流程）。只收 `application/pdf`、副檔名 `.pdf`、檔頭 `%PDF-`，否則 422 `invalid_invoice_pdf`；案場不存在 404 `station_not_found`；其餘上傳錯誤同附件上傳（415／413／409 配額）。回附件摘要（同 `POST E/executions/{id}/attachments`）。 | `attachments/handlers.rs::rent_invoice`（d0e73ca） |
+
+## 認證與安全入口（ac0ae5b）
+
+不新增後端路由；以環境變數切換模式。
+
+- 後端設 `EO_GATEWAY_KEY`（32 位元組、64 字 hex；格式錯則啟動失敗）後進入「安全入口模式」：
+  - `CurrentUser`／`MaybeUser` 只認入口送來的 `x-eo-proof: <unix秒>.<userId>.<HMAC-SHA256 hex>`（簽 `時間\nuserId\nmethod\nuri`，時差超過 30 秒無效），忽略 cookie 與 bearer；使用者須存在且未停用。
+  - `POST /api/v1/auth/login`、`POST /api/v1/auth/register` 回 403 `entra_required`。
+  - 未設 `EO_GATEWAY_KEY` 時行為與 12-14 以前相同（session token）。
+  - 程式：`crates/eo-platform/src/auth.rs::gateway_actor`／`identify`、`core.rs`（`gateway_key`）、`plugins/authn.rs`。
+- 入口 `scripts/secure-access/gateway.mjs`（Node）：
+  - 對使用者（HTTPS，`web`）：`GET /auth/mode` 回 `{"mode":"entra"}`；`GET /auth/entra/login` 302 到 Microsoft Entra（OIDC）；`GET /auth/entra/callback` 驗證後以 Entra Object ID 對應平台 userId（可另限群組）；`POST /api/v1/auth/logout` 清入口 session；入口擋下 `/api/v1/auth/login`、`/api/v1/auth/register`（403）；未登入打 `/api/*` 回 401。
+  - 對兩個本機工具（mTLS，`servicePort`）：以用戶端憑證指紋分辨 `intake`（收信）與 `ef`（EasyFlow 自動化），各自映射到獨立的服務帳號 userId，只放行 `/api/v1/orgs/{org}/energy/` 下的白名單：
+    - `intake`：`GET ingest-batches/{id}`、`GET bills/{id}[/easyflow-application|/rent-payment]`、`GET stations/{id}/rent-payment`、`GET archive/config|tasks`、`POST ingest-batches[/{id}/mail-source|/attachments|/recognize]`、`POST archive/tasks/{id}/claim|report`；
+    - `ef`：`GET ef-tasks`、`POST ef-tasks/claim`、`POST ef-tasks/{id}`、`POST ef-tasks/{id}/resolve`；
+    - `GET attachments/{id}/download` 只放行該工具 10 分鐘內領取（`claim` 回應）到的附件 id；其餘 403。
+  - 工具端 `scripts/secure-access/service-client.mjs`：只允許打同一 org 的 `energy/` 路徑，移除 cookie／authorization、拒絕 3xx；工具旁有 `service-config.json` 才啟用，否則沿用舊模式。
+- 設定與切換步驟見 `scripts/secure-access/README.md`；測試 `scripts/secure-access/test/access.test.mjs`、`tests/energy_ef_tasks.rs::secure_gateway_approved_task`。
+
+## 主檔：案場電號（edee5a0、f49724f）
+
+| 方法 | 路徑 | 閘 | 異動 |
+|---|---|---|---|
+| POST | `E/stations` | MASTER_MANAGE | 電號改為必填（edee5a0）：沒有 `customerNumber` 時必須帶 `noMeterException: true` ＋ `noMeterReason`，否則 400 `station_meter_required`；同時帶電號與例外 400 `meter_exception_conflict`；電號（正規化後）已是任一案場主電號或電號明細 409 `station_meter_duplicate`。 |
+| POST | `E/stations/{stationId}/meters` | MASTER_MANAGE | 新增電號時另查「其他案場主電號」（舊主檔可能只有主電號沒有明細），撞到 409 `station_meter_duplicate`（既有 409 `meter_overlap` 不變）。 |
+| PATCH | `E/meters/{meterId}` | MASTER_MANAGE | 電號更正（f49724f）：body 可只帶 `customerNumber`（其餘欄位沿用原值，不再被清掉）；帶 `expectedCustomerNumber` 與現值不同 409 `meter_changed`（樂觀鎖，列以 `FOR UPDATE` 鎖住）；body 不是物件 400 `invalid_meter`；合併後沒有電號 400 `customer_number_required`。改號時：撞其他案場主電號 409 `station_meter_duplicate`；若改的是案場**主電號**，同交易改 `tbl_energy_station.customer_number` 並把此案場的工作流綁定 `station_key` 換成新號（舊電費單與執行紀錄不動），若新號已被別的綁定使用 409 `meter_binding_conflict`、主檔被同時改掉 409 `meter_changed`。每次改號寫稽核 `meter.number_changed`（payload `stationId`、`before`、`to`、`primary`）。 |
+| GET | `E/stations/{stationId}/meters` | FLOW_VIEW | 每筆電號多回 `numberHistory: [{ at, actor, before, to }]`（新到舊，讀 `meter.number_changed` 稽核）。 |
+
+## 收件、財務審核與 EF 自動送審（8aeffdc、5a0a36e、4ebf053、0274690）
+
+| 方法 | 路徑 | 閘 | 異動 |
+|---|---|---|---|
+| POST | `E/ingest-items/{itemId}/recognition`、`E/ingest-batches/{batchId}/recognize` | FLOW_ACT | 已送審的項目不可重新辨識：409 `submitted_item_cannot_be_rerecognized`。 |
+| POST | `E/ingest-items/{itemId}/submit` | FLOW_ACT | 佐證文件（`supporting`）不是電費單，送審 409 `supporting_document_not_a_bill`；送審電費單時同交易以 `markReviewed` 補完校對確認（內部轉換失敗 400 `invalid_review`）。 |
+| GET／POST | `E/bills/{billId}/easyflow-application` | GET：FLOW_VIEW；POST：FLOW_ACT | 新增 query `purpose=primary\|payment`（其他值 400 `invalid_application_purpose`）；`payment` 取同一電費單的「代付付款」副單，沒有副單 404 `companion_payment_not_applicable`；`primary` 另回 `relatedApplications`。`format` 增 `ledger`（其他 400 `invalid_export_format`）。天能開票的預計收款日（0274690）：公司代碼 049／050（綠順／綠青）取申請當月月底，其餘取天能主單**首次收信日**（`mail-source` 回報的最早日期）加一個月、次月無同日取月底；缺收信日留空待財務填；已填日期保留。 |
+| GET | `E/ef-tasks` | FLOW_ADMIN | 回 `{ items, capabilities: { automaticSubmission: true } }`；每列含 `state`、`attempt`、`history`、`kind`（`bill`／`rent`）。 |
+| POST | `E/ef-tasks/claim` | FLOW_ADMIN | body `{ worker }`（缺 400 `worker_required`）。領取前把逾 10 分鐘的 `submitting` 轉 `submission_unknown`、逾 10 分鐘的 `claimed` 轉 `needs_attention`（不自動重排，避免重複填單）。 |
+| POST | `E/ef-tasks/{taskId}` | FLOW_ADMIN | 回報狀態。`state` 限 `claimed`／`submitting`／`submitted`／`submission_unknown`／`awaiting_manual_submit`／`needs_attention`（400 `invalid_task_state`）；必帶 `saved: false`（400 `independent_save_not_supported`）與領取 `token`（400 `claim_token_required`，非領取中 409 `claim_not_active`）；`submitted` 須 `submitted: true` 且附送出回執（422 `submission_receipt_required`）；`submission_unknown` 不可帶 `submitted`（400 `unknown_is_not_unsent`）；其餘狀態 `submitted` 須為 `false`（400 `invalid_submission_flag`）；`submitting`／`awaiting_manual_submit` 須附完整填單證據（422 `task_completion_evidence_required`）；來源單據已變 409 `task_source_changed`（任務轉 `needs_attention`）；狀態轉移不合法 409 `invalid_task_transition`。migration 0117 擴充 `tbl_energy_ef_task.state`（加 `submitting`、`submitted`、`submission_unknown`）。 |
+| POST | `E/ef-tasks/{taskId}/resolve` | FLOW_ADMIN | body `{ action: retry\|close\|cancel, reason, oldFormClosed: true }`；錯誤 400 `invalid_resolution`／`resolution_reason_required`／`confirm_previous_form_closed`。 |
+
+## 歸檔（f4ce4d1、069d4bb）
+
+| 方法 | 路徑 | 閘 | 異動 |
+|---|---|---|---|
+| POST | `E/archive/config` | FLOW_ADMIN | 新增日期依據（`noticeYearMonth`／`billingPeriodStart`／`billingPeriodEnd`／`issuedAt`）、年制（`gregorian`／`roc`）、版面（`legacy`／`finance`）與公司資料夾別名；錯誤 400 `invalid_archive_date_setting`／`invalid_archive_layout`／`invalid_archive_folder_label`。GET 另接受 `energy:flow:view-all`。 |
+| POST | `E/archive/tasks/{attachmentId}/report` | FLOW_ADMIN | 受保護 PDF 改存加註副本時，須回報原件路徑（在歸檔根目錄下、不含 `..`）與 64 字 hex 的加註檔雜湊，否則 400 `annotated_archive_evidence_required`。 |
+
+## 租金：規則、收款人異動、分戶與歷史重送防護（aac2478、8186295、10596ba、537c82d、d0e73ca）
+
+| 方法 | 路徑 | 閘 | 異動 |
+|---|---|---|---|
+| POST | `E/stations/{stationId}/rent-rules` | MASTER_MANAGE | **收款人異動**（d0e73ca）：body 帶 `id`、`expectedVersion` 與 `recipientChange`。一般案件 `recipientChange = { effectiveFrom, owner, payee, kind: individual\|company, reason }`，依結算期末日套用；恩富三案（規則 `sourceProjectCode` 為三個代付專案之一）改填 `{ periodStart, periodEnd（完整一年）, owners: [{ parcel, owner, payee, area }], reason }`，依公頃年租單價計全案金額並另加 5% 稅。異動只追加到 `rule.recipientHistory`（含 `version`、`actor`、`at`），原合約欄位不改。錯誤：版本不符 409 `rent_rule_changed`；沒有原規則 422 `rent_rule_required`；該期已「資料確認」409 `recipient_period_confirmed`；同一代付專案已在別的案場建歷程 409 `use_original_project_station`；內容不合 422 `recipient_invalid`（`details.message`）。不帶 `recipientChange` 卻改動 `recipientHistory`、或已有歷程時改 `payee`／`sourceProjectCode`：409 `recipient_history_protected`。其餘規則驗證 422 `rent_rule_invalid`。新規則型別：`annualReference` 的兩種校舍續約級距（537c82d，綁定專案、5% 門檻與 12 個月，否則列為缺項）；二期併入一期（10596ba，`settledThroughProject`，回 sourceBlocker 不重複付款）。 |
+| GET | `E/stations/{stationId}/rent-payment` | FLOW_VIEW | 每期依期末日只套用當時生效的收款人版本（`rule.recipient`、`originalPayee`）；恩富三案每個年度一列代付項目（`agencyProject`、`ownerDetails`、`taxMode: added`、`invoiceTiming: before`）；同期已有歷史付款紀錄時帶 `historicalPayment` 與 `sourceBlockers`（勿重送）；回 `mailReceivedDate`／`mailDateEvidence`（只取收入來源原件的收信日）。 |
+| POST | `E/stations/{stationId}/rent-payment/application` | 存草稿 FLOW_ACT；`action=confirm` 另須租金審核組成員（或 `energy:flow:admin`），否則 403 `rent_review_group_required` | 確認時同交易建立 EF 租金任務（`handoff`）。恩富三案：`invoiceTiming` 必須 `before`，確認時必須恰好一張 `rent-invoice` 上傳的 PDF（422 `agency_invoice_required`／`agency_invoice_invalid`），同一張發票（同雜湊）已被別期確認用過 422 `agency_invoice_already_used`。合併付款群組（共用電號分戶）重新讀全部成員：成員設定缺 422 `rent_group_meters_missing`／`rent_group_meters_invalid`、電號對不到唯一案場 422 `rent_group_station_not_unique`、成員缺同期規則 422 `rent_group_period_or_rule_missing`；歷史付款紀錄不一致或缺另一電號同期資料時不能先送一半。既有錯誤：`application_source_changed`／`application_draft_changed`（409）、`rent_sources_incomplete`（422）。 |
+
+## 前端路由數
+
+`web/src/api/energy.test.ts` 的端點數斷言（116）在本區間未變；本次為純文件同步，實跑結果見卡庫證據。
