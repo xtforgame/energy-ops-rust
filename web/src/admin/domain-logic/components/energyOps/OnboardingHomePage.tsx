@@ -1,7 +1,9 @@
 import * as React from 'react';
-import { Box, Button, Card, CardContent, Stack, Tab, Tabs, Table, TableBody, TableCell, TableHead, TableRow, Typography, useMediaQuery, useTheme } from '@mui/material';
+import { Box, Button, Card, CardContent, InputAdornment, Stack, Table, TableBody, TableCell, TableHead, TableRow, TextField, Typography, useMediaQuery, useTheme } from '@mui/material';
+import SearchIcon from '@mui/icons-material/Search';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { rentRuleTaskRoute } from './rentRule/routes';
+import { FilterPills, OutlinedFields, PageHeader } from './uiKit';
 import { energyBase } from '@/api/energy';
 import { useSelection } from '@/platform/selection/store';
 import { EnergyPageFrame, useCanViewEnergy } from './shared';
@@ -27,6 +29,7 @@ const OnboardingHomePage: React.FC = () => {
   const base = energyBase(orgId);
   const navigate = useNavigate();
   const location = useLocation();
+  const [q, setQ] = React.useState('');
   // 驗收 2：讀資料要檢視權；只有主檔維護權的人在這裡看到說明，不打會 403 的 API。
   const canView = useCanViewEnergy();
   const { data, error, reload } = useSiteReadiness(base, !!orgId && canView === true);
@@ -34,7 +37,8 @@ const OnboardingHomePage: React.FC = () => {
   const [shown, setShown] = React.useState(PAGE);
   const [task, setTask] = React.useState<{ item: SiteReadiness; action: SiteAction } | null>(null);
   const perms = { canManage: !!data?.canManage, canAct: !!data?.canAct };
-  const items = data?.items ?? [];
+  const kw = q.trim().toLowerCase();
+  const items = (data?.items ?? []).filter((it) => !kw || it.name.toLowerCase().includes(kw) || (it.projectCode ?? '').toLowerCase().includes(kw));
 
   // 卡 20261209-1202：與案場列表同一種單行列（案場名稱｜電費｜租金｜下一步）。一個案場一列，
   // 「我能處理」把排序最前的那件事放在下一步（固定租金建完就可排期，最先做）。
@@ -54,8 +58,9 @@ const OnboardingHomePage: React.FC = () => {
 
   const open = (it: SiteReadiness, a: SiteAction) => {
     if (a.task === 'pendingMatch') navigate(billListRoute({ tab: 'pendingMatch' }));
-    // 卡 20261209-1202：設定租金走交辦任務頁（真正的頁面）；其他任務第二批再改。
+    // 卡 20261209-1202：設定租金走交辦任務頁（審查第 1 次：維持原頁面，不用較簡的表單取代）。
     else if (a.task === 'rentRule') navigate(rentRuleTaskRoute(it.stationId, location.pathname + location.search));
+    // 卡 20261216-0630：其他建檔任務開 5 步 Wizard 並直達該步。
     else setTask({ item: it, action: a });
   };
 
@@ -76,14 +81,17 @@ const OnboardingHomePage: React.FC = () => {
 
   return (
     <EnergyPageFrame orgId={orgId} denied={error === 'denied'} loading={!data && !error}>
-      <Typography variant="h6" mb={0.5}>建檔工作</Typography>
-      {data && (
-        <Typography variant="body2" mb={2} data-testid="home-counts">
-          {perms.canManage
-            ? <>要你補的案場：租金 <b>{count('rent')}</b> 個、電費 <b>{count('bill')}</b> 個｜等別人 {sites(others)} 個｜等單 {sites(bills)} 個</>
-            : <>主檔事項要有主檔維護權限（目前是系統管理員）才能處理；這裡可以看每件在等誰。</>}
-        </Typography>
-      )}
+      <PageHeader
+        testId="home-page-header"
+        title="建檔工作"
+        subtitle={data ? (
+          <Typography variant="body2" component="span" data-testid="home-counts">
+            {perms.canManage
+              ? <>要你補的案場：租金 <b>{count('rent')}</b> 個、電費 <b>{count('bill')}</b> 個｜等別人 {sites(others)} 個｜等單 {sites(bills)} 個</>
+              : <>主檔事項要有主檔維護權限（目前是系統管理員）才能處理；這裡可以看每件在等誰。</>}
+          </Typography>
+        ) : '只列你能處理的建檔事項；補完就能跑的排前面。'}
+      />
       {data && !perms.canManage && perms.canAct && (
         <Card sx={{ mb: 2 }}>
           <CardContent>
@@ -95,18 +103,29 @@ const OnboardingHomePage: React.FC = () => {
         </Card>
       )}
       <Card>
-        <Tabs value={tab} onChange={(_, v) => { setTab(v); setShown(PAGE); }} variant="scrollable" sx={{ px: 1, borderBottom: 1, borderColor: 'divider' }}>
-          <Tab value="mine" label={`我能處理（${mineRows.length}）`} data-testid="home-tab-mine" />
-          <Tab value="waitOthers" label={`等別人（${others.length}）`} data-testid="home-tab-others" />
-          <Tab value="waitBill" label={`等單（${bills.length}）`} data-testid="home-tab-bills" />
-        </Tabs>
-        <CardContent>
+        <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 1.5, px: { xs: 1.5, md: 2.5 }, pt: 2, minWidth: 0 }}>
+          <Box sx={{ minWidth: 0, flex: '1 1 300px' }}>
+            <FilterPills<'mine' | 'waitOthers' | 'waitBill'>
+              testId="home-tabs" value={tab} onChange={(v) => { setTab(v); setShown(PAGE); }}
+              options={[
+                { key: 'mine', label: '我能處理', count: mineRows.length, testId: 'home-tab-mine' },
+                { key: 'waitOthers', label: '等別人', count: others.length, testId: 'home-tab-others' },
+                { key: 'waitBill', label: '等單', count: bills.length, testId: 'home-tab-bills' },
+              ]}
+            />
+          </Box>
+          <OutlinedFields><TextField size="small" fullWidth={false} placeholder="搜尋案場名稱或專案編號" value={q} onChange={(e) => setQ(e.target.value)}
+            sx={{ width: { xs: '100%', sm: 240 }, flexShrink: 0 }}
+            inputProps={{ 'data-testid': 'home-search', 'aria-label': '搜尋案場' }}
+            InputProps={{ startAdornment: <InputAdornment position="start"><SearchIcon fontSize="small" /></InputAdornment> }} /></OutlinedFields>
+        </Box>
+        <CardContent sx={{ p: { xs: 1.5, md: 2.5 } }}>
           {tab === 'mine' && mineRows.length === 0 ? (
             <Typography variant="body2" color="text.secondary" data-testid="home-mine-empty">{perms.canManage ? '目前沒有要你補的事項。' : '你目前沒有可以處理的建檔事項。'}</Typography>
           ) : wide ? (
             <Table size="small" sx={{ tableLayout: 'fixed' }} data-testid={`home-${tab}`}>
-              <TableHead><TableRow sx={{ height: 48 }}>
-                <TableCell sx={{ width: '40%' }}>案場名稱</TableCell><TableCell sx={{ width: '15%' }}>電費</TableCell><TableCell sx={{ width: '20%' }}>租金</TableCell><TableCell>下一步</TableCell>
+              <TableHead><TableRow sx={{ height: 44 }}>
+                <TableCell sx={{ width: '34%' }}>案場名稱</TableCell><TableCell sx={{ width: '24%' }}>建檔進度／電費線</TableCell><TableCell sx={{ width: '20%' }}>租金線</TableCell><TableCell>下一步</TableCell>
               </TableRow></TableHead>
               <TableBody>
                 {rows.slice(0, shown).map(({ it, acts }) => <SiteTableRow key={it.stationId} item={it} actions={acts} onAction={(a) => open(it, a)} />)}

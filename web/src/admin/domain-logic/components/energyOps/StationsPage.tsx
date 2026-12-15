@@ -3,8 +3,9 @@ import * as React from 'react';
 import {
   Box, Card, CardContent, Typography, Table, TableHead, TableBody, TableRow, TableCell,
   Stack, Tooltip, IconButton, TextField, Button, Dialog, DialogTitle, DialogContent, DialogActions,
-  MenuItem, Select, InputLabel, FormControl, FormControlLabel, Switch, ToggleButton, ToggleButtonGroup, useMediaQuery, useTheme, Menu,
+  MenuItem, Select, InputLabel, FormControl, FormControlLabel, Switch, useMediaQuery, useTheme, Menu, InputAdornment,
 } from '@mui/material';
+import SearchIcon from '@mui/icons-material/Search';
 import RefreshIcon from '@mui/icons-material/Refresh';
 import AddIcon from '@mui/icons-material/Add';
 import UploadFileIcon from '@mui/icons-material/UploadFile';
@@ -26,6 +27,7 @@ import {
 } from './SiteLanes';
 import { SiteMobileRow, SiteTableRow } from './SiteRow';
 import { rentRuleTaskRoute, rememberListScroll, restoreListScroll } from './rentRule/routes';
+import { FilterPills, OutlinedFields, PageHeader } from './uiKit';
 
 interface StationRow {
   id: number; name: string; status: string; projectCode: string | null; siteType: string | null;
@@ -93,11 +95,18 @@ const StationsPage: React.FC = () => {
   const [importMenu, setImportMenu] = React.useState<HTMLElement | null>(null);
   const [task, setTask] = React.useState<{ item: SiteReadiness; action: SiteAction } | null>(null);
   const [newSiteOpen, setNewSiteOpen] = React.useState(false);
+  // 卡 20261216-0630：關鍵字（案場名稱或專案編號）也寫在網址（?q=），從詳情返回照原樣。
+  const q = (params.get('q') ?? '').trim().toLowerCase();
+  const matchQ = (it: SiteReadiness) => !q || it.name.toLowerCase().includes(q) || (it.projectCode ?? '').toLowerCase().includes(q);
   // 列表順序照 station-list（含型別篩選）；每列的狀態取 station-readiness。
-  const shownItems = rows.map((r) => laneOf(r.id)).filter((it): it is SiteReadiness => !!it && matchFilter(it, filter, perms));
+  const allItems = rows.map((r) => laneOf(r.id)).filter((it): it is SiteReadiness => !!it && matchQ(it));
+  const shownItems = allItems.filter((it) => matchFilter(it, filter, perms));
+  /**
+   * 建檔任務開 5 步 Wizard 並直達該步（卡 20261216-0630）。
+   * 「設定／續作租金」照舊導到租金規則交辦任務頁（審查第 1 次：那一頁有稅額處理、租約備件與附件、分階段擋關，不能被較簡的表單取代）。
+   */
   const openTask = (item: SiteReadiness, action: SiteAction) => {
     if (action.task === 'pendingMatch') { navigate(billListRoute({ tab: 'pendingMatch' })); return; }
-    // 第一批：租金規則改成獨立任務頁（真正的頁面，可返回）；其他任務第二批再改，暫時仍開原面板。
     if (action.task === 'rentRule') {
       rememberListScroll(location.pathname + location.search);
       navigate(rentRuleTaskRoute(item.stationId, location.pathname + location.search));
@@ -247,10 +256,12 @@ const StationsPage: React.FC = () => {
 
   return (
     <EnergyPageFrame orgId={orgId} denied={denied} loading={loading}>
-      <Stack direction="row" alignItems="center" justifyContent="space-between" mb={2} flexWrap="wrap" rowGap={1}>
-        <Typography variant="h6">{translate('energy.stations.listTitle')}</Typography>
-        <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap" rowGap={1} justifyContent="flex-end">
-          <FormControl size="small" sx={{ minWidth: 140 }} data-testid="station-sitetype-filter">
+      <PageHeader
+        testId="station-page-header"
+        title={translate('energy.stations.listTitle')}
+        subtitle={readiness.data ? <LaneSummaryLine summary={readiness.data.summary} /> : '每個案場分開看電費線與租金線；建檔進度 N/5 與下一步一眼可見。'}
+        actions={<OutlinedFields>
+          <FormControl size="small" fullWidth={false} sx={{ width: 140 }} data-testid="station-sitetype-filter">
             <InputLabel id="station-sitetype-filter-label">{translate('energy.stations.siteType')}</InputLabel>
             <Select labelId="station-sitetype-filter-label"
               label={translate('energy.stations.siteType')}
@@ -264,39 +275,46 @@ const StationsPage: React.FC = () => {
             </Select>
           </FormControl>
           <Tooltip title={translate('ra.action.refresh')}>
-            <IconButton onClick={load} disabled={loading}><RefreshIcon /></IconButton>
+            <IconButton onClick={() => { load(); readiness.reload(); }} disabled={loading} aria-label="刷新" data-testid="station-refresh"><RefreshIcon /></IconButton>
           </Tooltip>
           {perms.canManage && (
             <>
               <Button variant="outlined" startIcon={<UploadFileIcon />} onClick={(e) => setImportMenu(e.currentTarget)} data-testid="station-import-menu"
-                aria-haspopup="menu" aria-expanded={!!importMenu} sx={{ whiteSpace: 'nowrap' }}>
+                aria-haspopup="menu" aria-expanded={!!importMenu}>
                 匯入
               </Button>
               <Menu anchorEl={importMenu} open={!!importMenu} onClose={() => setImportMenu(null)}>
                 <MenuItem onClick={() => { setImportMenu(null); openImport(); }} data-testid="station-import-open">{translate('energy.stations.importExcel')}</MenuItem>
                 <MenuItem onClick={() => { setImportMenu(null); setCoreTableImportOpen(true); }} data-testid="core-table-import-open">{translate('energy.coreTableImport.title')}</MenuItem>
               </Menu>
-              <Button variant="contained" startIcon={<AddIcon />} onClick={() => setNewSiteOpen(true)} data-testid="station-new" sx={{ whiteSpace: 'nowrap' }}>
+              <Button variant="contained" startIcon={<AddIcon />} onClick={() => setNewSiteOpen(true)} data-testid="station-new">
                 新增案場
               </Button>
             </>
           )}
-        </Stack>
-      </Stack>
+        </OutlinedFields>}
+      />
 
       <Card>
-        <CardContent>
+        <CardContent sx={{ p: { xs: 1.5, md: 2.5 } }}>
           {readiness.data && (
-            <Stack direction={{ xs: 'column', md: 'row' }} justifyContent="space-between" alignItems={{ md: 'center' }} gap={1} mb={1.5}>
-              <LaneSummaryLine summary={readiness.data.summary} />
-              <ToggleButtonGroup size="small" exclusive value={filter} onChange={(_, v) => v && setFilter(v)} data-testid="site-filter" sx={{ flexWrap: 'wrap' }}>
-                {(Object.keys(FILTER_LABEL) as SiteFilter[]).map((k) => (
-                  <ToggleButton key={k} value={k} data-testid={`site-filter-${k}`} sx={{ whiteSpace: 'nowrap', px: 1.25 }}>
-                    {FILTER_LABEL[k]}{k !== 'all' && readiness.data ? `（${readiness.data.items.filter((it) => matchFilter(it, k, perms)).length}）` : ''}
-                  </ToggleButton>
-                ))}
-              </ToggleButtonGroup>
-            </Stack>
+            <OutlinedFields><Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 1.5, mb: 1.5, minWidth: 0 }}>
+              <TextField fullWidth={false}
+                size="small" placeholder="搜尋案場名稱或專案編號" value={params.get('q') ?? ''} onChange={(e) => setParam('q', e.target.value)}
+                sx={{ width: { xs: '100%', sm: 260 }, flexShrink: 0 }}
+                inputProps={{ 'data-testid': 'station-search', 'aria-label': '搜尋案場' }}
+                InputProps={{ startAdornment: <InputAdornment position="start"><SearchIcon fontSize="small" /></InputAdornment> }}
+              />
+              <Box sx={{ minWidth: 0, flex: '1 1 320px' }}>
+                <FilterPills<SiteFilter>
+                  testId="site-filter" value={filter} onChange={setFilter}
+                  options={(Object.keys(FILTER_LABEL) as SiteFilter[]).map((k) => ({
+                    key: k, label: FILTER_LABEL[k], testId: `site-filter-${k}`,
+                    count: k !== 'all' ? allItems.filter((it) => matchFilter(it, k, perms)).length : allItems.length,
+                  }))}
+                />
+              </Box>
+            </Box></OutlinedFields>
           )}
           {!perms.canManage && readiness.data && (
             <Typography variant="body2" color="text.secondary" mb={1} data-testid="site-no-manage-note">
@@ -306,10 +324,10 @@ const StationsPage: React.FC = () => {
           {wide ? (
             <Table size="small" data-testid="station-list-table" sx={{ tableLayout: 'fixed' }}>
               <TableHead>
-                <TableRow sx={{ height: 48 }}>
-                  <TableCell sx={{ width: '40%' }}>案場名稱</TableCell>
-                  <TableCell sx={{ width: '15%' }}>電費</TableCell>
-                  <TableCell sx={{ width: '20%' }}>租金</TableCell>
+                <TableRow sx={{ height: 44 }}>
+                  <TableCell sx={{ width: '34%' }}>案場名稱</TableCell>
+                  <TableCell sx={{ width: '24%' }}>建檔進度／電費線</TableCell>
+                  <TableCell sx={{ width: '20%' }}>租金線</TableCell>
                   <TableCell>下一步</TableCell>
                 </TableRow>
               </TableHead>

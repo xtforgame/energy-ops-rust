@@ -4,6 +4,8 @@ import type { SiteAction, SiteReadiness } from './SiteLanes';
 import { billShort, nextStep, rentShort, type ShortStatus, type Tone } from './siteStatus';
 import { jvTokens } from './shared';
 import { stationRoute } from './routes';
+import { StepProgressChip } from './uiKit';
+import { progressCount } from './siteTasks/wizardSteps';
 
 /**
  * 卡 20261209-1202：案場列表的一列（照使用者確認的示意「案場流程示意.png」）。
@@ -50,25 +52,35 @@ const NextLink: React.FC<{ item: SiteReadiness; actions: SiteAction[]; onAction:
   );
 };
 
-/** 桌面一列：四格，一行。 */
+/** 桌面一列：四格，一行（卡 20261216-0630：第二格＝建檔進度 N/5＋電費線短字）。 */
 export const SiteTableRow: React.FC<{ item: SiteReadiness; actions: SiteAction[]; onAction: (a: SiteAction) => void }> = ({ item, actions, onAction }) => (
-  <TableRow hover data-testid="station-row" data-station-id={item.stationId} sx={{ height: 48, '& td': { py: 0, typography: 'body2' } }}>
+  <TableRow hover data-testid="station-row" data-station-id={item.stationId} sx={{ height: 52, '& td': { py: 0.75, typography: 'body2' } }}>
     <TableCell sx={{ maxWidth: 0 }}><NameLink item={item} /></TableCell>
-    <TableCell><ShortCell s={billShort(item.bill, item.context)} testId="lane-bill-short" /></TableCell>
-    <TableCell><ShortCell s={rentShort(item.rent, item.context)} testId="lane-rent-short" /></TableCell>
+    <TableCell sx={{ maxWidth: 0 }}>
+      <Stack direction="row" alignItems="center" gap={1.25} sx={{ minWidth: 0, overflow: 'hidden' }}>
+        <StepProgressChip done={progressCount(item)} compact testId="site-progress" />
+        <ShortCell s={billShort(item.bill, item.context)} testId="lane-bill-short" />
+      </Stack>
+    </TableCell>
+    <TableCell sx={{ maxWidth: 0, overflow: 'hidden' }}><ShortCell s={rentShort(item.rent, item.context)} testId="lane-rent-short" /></TableCell>
     <TableCell><NextLink item={item} actions={actions} onAction={onAction} /></TableCell>
   </TableRow>
 );
 
-/** 手機一段：第一行名稱，第二行「電費 短字・租金 短字」與下一步。 */
+/** 手機一張卡片列：第一行名稱＋進度標章；第二行電費、租金兩個短字；第三行下一步（不縮字、不爆框）。 */
 export const SiteMobileRow: React.FC<{ item: SiteReadiness; actions: SiteAction[]; onAction: (a: SiteAction) => void }> = ({ item, actions, onAction }) => (
-  <Box component="li" data-testid="station-row" data-station-id={item.stationId} sx={{ listStyle: 'none', py: 1, px: 0.5, borderTop: 1, borderColor: 'divider', typography: 'body2' }}>
-    <NameLink item={item} />
-    {/* 第二行：兩個短字在左、下一步靠右；放不下時下一步換到下一行（不縮字、不截斷）。 */}
-    <Stack direction="row" alignItems="center" columnGap={1.5} rowGap={0.25} flexWrap="wrap" mt={0.25}>
+  <Box component="li" data-testid="station-row" data-station-id={item.stationId}
+    sx={{ listStyle: 'none', p: 1.5, mb: 1, border: `1px solid ${jvTokens.cardBorder}`, borderRadius: 2.5, bgcolor: '#fff', typography: 'body2', minWidth: 0 }}>
+    <Stack direction="row" alignItems="center" gap={1} sx={{ minWidth: 0 }}>
+      <Box sx={{ minWidth: 0, flex: 1 }}><NameLink item={item} /></Box>
+      <StepProgressChip done={progressCount(item)} compact testId="site-progress" />
+    </Stack>
+    <Stack direction="row" alignItems="center" columnGap={1.5} rowGap={0.5} flexWrap="wrap" mt={0.75}>
       <Typography component="span" variant="body2" sx={{ display: 'inline-flex', gap: 0.5, alignItems: 'center', whiteSpace: 'nowrap', color: 'text.secondary' }}>電費 <ShortCell s={billShort(item.bill, item.context)} testId="lane-bill-short" /></Typography>
       <Typography component="span" variant="body2" sx={{ display: 'inline-flex', gap: 0.5, alignItems: 'center', whiteSpace: 'nowrap', color: 'text.secondary' }}>租金 <ShortCell s={rentShort(item.rent, item.context)} testId="lane-rent-short" /></Typography>
-      <Box component="span" sx={{ ml: 'auto' }}><NextLink item={item} actions={actions} onAction={onAction} /></Box>
     </Stack>
+    <Box sx={{ mt: 0.75, pt: 0.75, borderTop: `1px dashed ${jvTokens.cardBorder}`, display: 'flex', justifyContent: 'flex-end' }}>
+      <NextLink item={item} actions={actions} onAction={onAction} />
+    </Box>
   </Box>
 );

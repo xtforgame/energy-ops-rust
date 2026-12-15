@@ -8,10 +8,10 @@
 這個 repo 是 Rust 版：後端是單一 binary，外部只依賴 Postgres 與 MinIO；前端是 Vite＋React（react-admin＋MUI）。
 另外有三個 Windows 端工具：Outlook 收信、EF 自動化、安全入口；還有離線更新整合包。
 
-狀態（2026-12-15，程式基準 `d0e73ca`）：已交付客戶主機，用整合更新包持續更新。migration 到 `0118`。
+狀態（2026-12-15，程式基準 `d0e73ca`；前端 2026-12-16 再更新，見第 6-1 節）：已交付客戶主機，用整合更新包持續更新。migration 到 `0118`。
 最新一輪的變更見 [2026-12-15-系統架構與規則更新總覽.md](2026-12-15-系統架構與規則更新總覽.md)；端點見 [API-ENERGY.md](API-ENERGY.md)。
 
-> 下面第 1～8 節中，沒有另外標日期的內容寫於 2026-11-04 移植完成時，架構部分仍然有效。2026-12 的增量集中在第 3-1 節、第 5 節增補、第 10 節導覽。
+> 下面第 1～8 節中，沒有另外標日期的內容寫於 2026-11-04 移植完成時，架構部分仍然有效。2026-12 的增量集中在第 3-1 節、第 5 節增補、第 6-1 節（12/16 前端改版）、第 10 節導覽。
 
 ---
 
@@ -119,12 +119,71 @@ integrations/        OCR 與遠端更新的整合資料
 - 新增：多組織／專案切換器（記住上次選擇、吃 `?org=`）、成員與邀請、接受邀請（公開頁）、專案、RBAC 管理（角色、permission、授權）、個人資料、超級使用者帳號管理、成員的能源角色指派。
 - 所有能源呼叫經 `web/src/api/energy.ts`（路由表＋回應轉換，頁面拿到的仍是原本的形狀）。舊→新對照在 `web/ENERGY_API_CALLS.md`。
 
+## 6-1. 2026-12-16 前端改版（MPW68、MPW70、全站 UI 重構第 1 批）
+
+**MPW68：新增案場一律必填唯一電號（方案 A，`963ec61`）**
+- 後端 `validate_station_entry`：電號正規化（只留英數、轉大寫）後是空的，回 400 `station_meter_required`；`POST E/stations` 與 `POST E/onboard` 都走這個檢查。
+- 拿掉「來源文件沒有電號」例外開關。沒有正式電號的特殊案場，自訂唯一英數代號（例：`NO-METER-01`）。
+- 重複的電號回 409 `station_meter_duplicate`，畫面上已輸入的值保留。
+- 前端提示與檢查統一放在 `energyOps/meterEntry.ts`。
+- 既有缺電號的舊案場不追溯阻擋。
+- **待辦（TODO）**：修改電號時，解除舊電號的既有綁定（流程綁定、電號表）。MPW68 沒做，12/15 的電號更正也沒做。
+
+**MPW70：OCR／電費單全視窗校對工作台（`b1153c7`）**
+- `reviewLayout.tsx` 的 `ReviewWorkbench`：外層鎖高、不捲；唯一頂部列＋只在觸發時出現的警示條＋左右兩欄各自捲動。
+- 雙欄比例可切 60/40 ↔ 70/30；右欄三個分頁用 CSS 切換，內容保持掛載。
+- 原檔舞台（`SourcePreviewFrame` 的 `fill` 模式）：
+  - 工具列只有一列、不換行；
+  - Ctrl／⌘＋滾輪縮放；
+  - 作用中的欄位框自動捲到中央。
+- 套用的地方：
+  - `BillDetailDrawer`：預設全螢幕；
+  - `ReviewConsolePage`：整頁、避開 AppBar 鎖高；
+  - `IngestBatchDetailPage`：`?item=` 開全視窗工作台，可切上一筆／下一筆。
+- 手機（容器寬 < 768）改分段：［原檔預覽｜校對欄位｜流程與其他］；`FieldDiffGrid` 窄時改成卡片列。
+
+**全站 UI 重構第 1 批（卡 20261216-0630-ui-redesign-wizard-tabs）**
+- 設計系統 `web/src/admin/themes/jvTheme.ts`：
+  - 色票不變：深紫 #5B4A96、燒橘 #B4522C、成功綠 #2F6B41。
+  - 圓角：按鈕／輸入 8px、卡片 10px、Chip 6px、膠囊 999px。
+  - 畫布 `#F6F7FA`，卡片白底＋1px `#E5E7EB`＋微陰影。
+  - `MuiButton` 全域 `white-space: nowrap`，最小高度 small 32／medium 36（中文按鈕不准換行爆框）。
+  - 表頭底色 `#F9FAFB`，數值用等寬數字。
+  - 側欄維持透明（相容 CloudTransition），選中項是圓角 8px 深紫膠囊。
+- 共用元件 `energyOps/uiKit.tsx`：`PageHeader`、`SectionCard`、`ReadinessPill`（電費線／租金線狀態膠囊）、`StepProgressChip`（建檔 N/5）、`EmptyState`、`FilterPills`（單行篩選膠囊，窄時橫捲）。
+- 左側導覽 4 群（`getMenuItems.tsx`、`layout/Menu.tsx`、`layout/SubMenu.tsx`）：
+  - 日常作業、案場與主檔：預設展開。
+  - 報表與追蹤、系統與設定：預設收合，展開狀態記在 localStorage `eo.menu.groups`。
+  - 目前頁所在的群會自動展開。
+  - 收合時項目仍掛在 DOM，`menu-*` testid 與全部路由不變。
+  - 「首頁」留在最上方；超級管理員兩項依權限放在「系統與設定」最後。
+- 案場 5 步直線 Wizard（`siteTasks/SiteTaskPanel.tsx`＋`TaskShell.tsx` 的 `WizardShell`＋`wizardSteps.ts`）：
+  - 5 步：案場與電號 → 地主與分配 → 合約與類型範本 → 租金規則 → EasyFlow 預設與總覽。
+  - 外框：桌機是置中 Dialog（820px），手機全螢幕。上方是 Stepper，底部固定操作列：左「先存檔離開」「上一步」，右「跳過此步」「儲存並下一步 →」。
+  - 存檔：每一步存完就落庫。「跳過」不寫資料，例如第 2 步的「業主自建／無地主，跳過此步 →」。
+  - 入口：清單、建檔首頁、詳情頁點任一補件任務（含建立／續作租金規則），都直接開到該步，不再跳頁；`RentRuleTaskPage` 路由保留，可以直連。
+  - 第 3 步：合約租金類型是卡片選擇器（R-A、R-B、R-C、R-D、R-0、還不知道）。
+  - 第 4 步：承接第 3 步選的類型，就地填寫；合約 R-0 時標示「不需設定」。
+  - 第 5 步：可略過；收尾畫面呈現兩條線摘要，按鈕「完成並查看案場」「返回清單」。
+  - 建檔 N/5 由前端依 `station-readiness` 計算；後端回的 `onboarding` 說還缺地主或合約時，以後端為準。
+  - 補電費代號不屬於 5 步，照舊是獨立面板。
+- 案場詳情 `StationDetailPage.tsx`：
+  - 上方：英雄卡（名稱、狀態、建檔進度；電號、專案編號、座標；編輯基本資料、繼續補齊、刷新）。
+  - 中間：電費線、租金線並排兩張卡。
+  - 下方 5 個頁籤：總覽與待辦、電費與電號、地主與合約、租金規則與付款、全部事件與紀錄。
+  - 頁籤用 CSS 切換，內容全部保持掛載，原有區塊與 testid 全部保留。
+- 清單與建檔首頁（`StationsPage.tsx`、`OnboardingHomePage.tsx`、`SiteRow.tsx`）：
+  - 套 `PageHeader`、搜尋（`?q=`），篩選是單行膠囊。
+  - 表格欄：案場名稱｜建檔進度／電費線｜租金線｜下一步。
+  - 手機改卡片列。
+- 說明版導覽腳本 `web/e2e/crawlers/record-site-lanes.ts` 改成只用自建假資料，走完新版流程（narrate 標題卡＋紅框編號＋真實點擊）。
+
 ## 7. 測試
 
 | 層 | 指令 | 數量 |
 |---|---|---|
 | Rust（純邏輯、平台、能源整合、layer guard） | `cargo test --workspace` | 266 |
-| 前端單元 | `cd web && npx vitest --run` | 173 |
+| 前端單元 | `cd web && npx vitest --run` | 463（50 檔，2026-12-16） |
 | 完整關卡 | `./scripts/gate.sh`（clippy、上兩者、前端 build；約 30 秒） | — |
 | e2e crawler（真瀏覽器，12 支，移植自 az） | `web/e2e/run-crawlers.sh [名稱…]`（全部約 14 分鐘） | 595 條斷言 |
 
@@ -146,7 +205,9 @@ crawler 每支在重建的專用資料庫 `eo_e2e` 上跑，自起假辨識服�
 - 前端主 bundle 約 1.7MB（gzip 540KB），可再拆。
 - 主檔（地主、案場、合約）與流程定義、計費策略沒有建立／編輯畫面，與原版相同（靠匯入或 seed）。
 - 多個流程綁在同一案場時，分支預覽取第一條（照 App 5）。
-- 解說影片腳本沒有移植（使用者決定不需要）。
+- 解說影片腳本沒有移植（使用者決定不需要）。之後另寫了說明版腳本（`web/e2e/crawlers/record-*.ts`，見第 6-1 節）。
+- 修改電號時解除舊電號的既有綁定，仍是待辦（見第 6-1 節 MPW68）。
+- 全站 UI 重構第 1 批只改了導覽、案場清單、建檔工作、案場 Wizard 與詳情。其他頁只套新主題，版面沒改。
 
 ## 10. `docs/` 文件導覽（2026-12-15）
 

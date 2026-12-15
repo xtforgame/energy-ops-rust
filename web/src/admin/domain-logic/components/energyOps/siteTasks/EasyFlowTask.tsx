@@ -16,8 +16,10 @@ const PAYMENT = ['paymentMethod', 'paymentTerms', 'voucherStatus', 'contractOpti
  * 補案場 EasyFlow 預設。只先問「沒有系統預設」的欄（後端 `eo_domain::easyflow::build_application`）：
  * 公司代碼、（沒有持有子公司時的）公司名稱、付款類 4 欄。申請人、部門、申請日、摘要、開票對象都有系統來源，唯讀列出並寫來源，
  * 要改才展開。這裡改的是長期預設，不是某一張單；已存的單據草稿優先、不會被覆蓋。
+ *
+ * 卡 20261216-0630：Wizard 第 5 步「EasyFlow 預設與總覽（選填）」：可填可略過，下方呈現本案場兩條線的最新就緒摘要（`summary`）。
  */
-export const EasyFlowTask: React.FC<{ base: string; item: SiteReadiness; open: boolean; onClose: () => void; onDone: () => void }> = ({ base, item, open, onClose, onDone }) => {
+export const EasyFlowTask: React.FC<{ base: string; item: SiteReadiness; open: boolean; onClose: () => void; onDone: () => void; summary?: React.ReactNode }> = ({ base, item, open, onClose, onDone, summary }) => {
   const endpoint = `${base}/stations/${item.stationId}/easyflow-defaults`;
   const [values, setValues] = React.useState<Record<string, string>>({});
   const [saving, setSaving] = React.useState(false);
@@ -66,7 +68,7 @@ export const EasyFlowTask: React.FC<{ base: string; item: SiteReadiness; open: b
   ];
   return (
     <TaskShell
-      open={open} onClose={onClose} testId="task-easyflow" title="補 EasyFlow 預設" site={item.name}
+      open={open} onClose={onClose} testId="task-easyflow" title="EasyFlow 預設與總覽（選填）" site={item.name}
       purpose="電費單審核通過後開 EasyFlow 申請，會先帶入這個案場的預設。下面只問系統沒有預設的欄；不補也能逐張填，但每張單都要填一次。"
       known={systemRows}
       required={<>
@@ -76,6 +78,7 @@ export const EasyFlowTask: React.FC<{ base: string; item: SiteReadiness; open: b
           {payGaps.map((k) => field(k))}
         </>}
         {gaps.length === 0 && <Typography variant="body2">案場預設已齊；要改其他欄位請展開下方。</Typography>}
+        {summary}
       </>}
       more={<>{KEYS.filter((k) => !gaps.includes(k)).map((k) => field(k, k === 'expectedReceiptDays' ? { type: 'number', helperText: '空白＝台電躉購單依 7 個工作天推算' } : {}))}</>}
       moreSummary={KEYS.filter((k) => !gaps.includes(k) && values[k]).map((k) => `${LABEL[k]} ${values[k]}`).join('・') || '都用系統預設'}

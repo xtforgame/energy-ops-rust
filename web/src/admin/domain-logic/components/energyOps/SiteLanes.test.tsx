@@ -6,6 +6,7 @@ import { RentRuleTask } from './siteTasks/RentRuleTask';
 import { ContractTask } from './siteTasks/ContractTask';
 import { BillCodeTask, billCodesBody } from './siteTasks/BillCodeTask';
 import { SiteTaskPanel } from './siteTasks/SiteTaskPanel';
+import { MemoryRouter } from 'react-router-dom';
 
 vi.mock('@/api/energy', () => ({ energyHttp: { get: vi.fn(), post: vi.fn(), patch: vi.fn(), put: vi.fn() }, energyBase: () => '/api/test' }));
 beforeEach(() => vi.resetAllMocks());
@@ -118,7 +119,8 @@ describe('首次建檔分步存與續作', () => {
       return { data: [] } as any;
     });
     const changed = vi.fn();
-    render(<SiteTaskPanel base="/api/test" task={null} newSite onClose={() => {}} onChanged={changed} />);
+    // 卡 20261216-0630：Wizard 收尾有「完成並查看案場」（用 router 換頁），要在 Router 裡渲染。
+    render(<MemoryRouter><SiteTaskPanel base="/api/test" task={null} newSite onClose={() => {}} onChanged={changed} /></MemoryRouter>);
     fireEvent.change(screen.getByTestId('newsite-name'), { target: { value: '新案場' } });
     fireEvent.change(screen.getByTestId('newsite-customerNumber'), { target: { value: '20-72-7017-93-7' } });
     fireEvent.click(screen.getByTestId('newsite-save'));
