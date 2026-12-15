@@ -264,15 +264,16 @@ pub fn build_application(bill: &Value, station: &Value, attachments: &Value) -> 
                 if let Some(f)=fields.iter_mut().find(|f|f["key"]=="summary") {f["value"]=json!(format!("天能綠電向{company}購買綠電({site})"));f["source"]=json!("天能綠電開票 SOP 項目說明：買方＋開票公司＋案場");}
             }
         }
-        let month_end=matches!(company.as_deref(),Some("綠青"|"綠青能源"|"綠青能源股份有限公司"|"綠順"|"綠順科技"|"綠順科技股份有限公司"));
+        let company_code=fields.iter().find(|f|f["key"]=="companyCode").and_then(|f|text(&f["value"]));
+        let month_end=matches!(company_code.as_deref(),Some("049"|"050")) || matches!(company.as_deref(),Some("綠青"|"綠青能源"|"綠青能源股份有限公司"|"綠順"|"綠順科技"|"綠順科技股份有限公司"));
         invoice_sop=json!({"key":"tianneng_invoice","source":"天能綠電電費單開立發票SOP.docx",
-          "receiptDateRule":if month_end{"applicationMonthEnd"}else{"existingValueOrConfirm"},
+          "receiptDateRule":if month_end{"applicationMonthEnd"}else{"mailPlusOneMonth"},
           "instructions":["本案只辦理開立發票；不需要付款對象、付款方式或付款申請。",
             "開立金額取再生能源電費單上的未稅電能費，不取含稅總額。",
             "申請附件：天能發電端電費單＋台電費用／轉供單清單；新案場另附購售電合約（不是地主租約）。",
             "兩份單據依同案場、同一期核對後合併，採申請表的開立發票歸檔名。附件清單需另核對，這段說明不代表已合併或備齊。",
             "開票後記錄申請單、發票開立日期與轉寄日期，保存發票電子檔，再由承辦確認寄給 GN_OD 群組。"],
-          "receiptDateNote":if month_end{"SOP：綠青／綠順預計收款日為申請當月月底；已填日期保留。"}else{"一般案場的預計收款日依申請表或既有設定；SOP 範例日期不是所有月份通用規則。"}});
+          "receiptDateNote":if month_end{"SOP：綠青／綠順預計收款日為申請當月月底；已填日期保留。"}else{"依天能主單首次收信日加一個月，次月無同日則取月底；已填日期保留。"}});
     }
     let mut pending = vec![
         json!({"key":"workflowApproval","message":"這是資料準備草稿，不代表審核通過，不可據此自動送出 EasyFlow。"}),
@@ -311,7 +312,23 @@ pub fn fill_date_defaults(result: &mut Value, today: chrono::NaiveDate, expected
     }
     let Some(application_date) = application_date else { return };
     if result["applicationType"] != "invoice" { return }
-    if expected_receipt_days.is_none() && result["invoiceSop"]["receiptDateRule"]=="applicationMonthEnd" {
+    if result["invoiceSop"]["receiptDateRule"]=="mailPlusOneMonth" {
+        let received=result["mailReceivedDate"].as_str()
+            .and_then(|d|chrono::NaiveDate::parse_from_str(d,"%Y-%m-%d").ok());
+        let receipt=received.and_then(|d|d.checked_add_months(chrono::Months::new(1)));
+        for f in result["fields"].as_array_mut().into_iter().flatten() {
+            if f["key"]!="expectedReceiptDate" || !f["value"].is_null(){continue}
+            if let (Some(base),Some(date))=(received,receipt) {
+                f["value"]=json!(date.to_string());
+                f["status"]=json!("available");
+                f["source"]=json!(format!("天能主單收信日 {base} 加一個月，次月無同日取月底"));
+            } else {
+                f["source"]=json!("缺天能主單收信日期，請補預計收款日");
+            }
+        }
+        return;
+    }
+    if result["invoiceSop"]["receiptDateRule"]=="applicationMonthEnd" {
         use chrono::Datelike;
         if let Ok(base)=chrono::NaiveDate::parse_from_str(&application_date,"%Y-%m-%d") {
             let (year,month)=if base.month()==12{(base.year()+1,1)}else{(base.year(),base.month()+1)};

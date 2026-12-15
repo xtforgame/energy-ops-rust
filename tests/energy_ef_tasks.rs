@@ -155,3 +155,45 @@ async fn secure_gateway_approved_task() {
     assert!(status.success());
     assert_eq!(app.scalar_i64("SELECT COUNT(*) FROM tbl_energy_ef_task WHERE state='awaiting_manual_submit'").await,1);
 }
+
+#[actix_web::test]
+async fn tianneng_first_mail_to_invoice_task(){
+ let app=TestApp::new().await;
+ let (owner,org)=app.energy_org("tn-mail").await;
+ let lo=app.landowner(org,"京承能源").await;
+ let sid=app.station(org,lo,"11-22-3333-44-5","天能測試案場").await;
+ sqlx::query("UPDATE tbl_energy_station SET spv_payee_id=$1,data=$2 WHERE id=$3")
+   .bind(lo).bind(json!({"easyflowDefaults":{"companyCode":"002","expectedReceiptDays":7}})).bind(sid).execute(&app.core.pool).await.unwrap();
+ let batch=app.post(&owner,&app.e(org,"/ingest-batches"),json!({"fileCount":1})).await.1;
+ let base=app.e(org,&format!("/ingest-batches/{}",batch["id"]));
+ let (_,attachment)=crate::energy_recognition::upload_as(&app,&owner,&format!("{base}/attachments"),"tn.pdf","application/pdf",b"%PDF-1.4 tn".to_vec()).await;
+ let aid=attachment["id"].as_i64().unwrap();
+ let raw=json!({"record":{"fields":{"buyerName":{"value":"天能綠電股份有限公司"}},"sourcePages":[
+   {"pageNumber":1,"text":"天能綠電股份有限公司 售電電費單 未稅電能費 11-22-3333-44-5 2026年10月"},
+   {"pageNumber":2,"text":"發電電號 發電表號 2026年10月 AB12345678 11223333445 CD12345678"}]}});
+ sqlx::query("UPDATE tbl_energy_ingest_item SET data=$1 WHERE attachment_id=$2")
+   .bind(json!({"ocrRaw":raw})).bind(aid).execute(&app.core.pool).await.unwrap();
+ let id=app.bill(org,Some(sid),"2026-10-01","2026-10-31",Some("100"),None).await;
+ sqlx::query("UPDATE tbl_energy_bill SET source_attachment_id=$1,doc_type='retailerSale',customer_number_raw='11-22-3333-44-5',detail_fields=$2,ocr_raw=$3 WHERE id=$4")
+   .bind(aid).bind(json!({"purchaseEnergyFee":100,"electricityFeeTotal":105})).bind(raw).bind(id).execute(&app.core.pool).await.unwrap();
+ let url=app.e(org,&format!("/bills/{id}/easyflow-application"));
+ let old=app.get(&owner,&url).await.1;
+ assert!(old["missingHandoffFields"].as_array().unwrap().contains(&json!("expectedReceiptDate")));
+ let r=app.post(&owner,&format!("{base}/mail-source"),json!({"mailSources":[
+   {"messageId":"forwarded","receivedDate":"2027-02-03"},{"messageId":"first","receivedAt":"2027-01-30T18:00:00Z"}]})).await;
+ assert_eq!(r.0.as_u16(),200);
+ let preview=app.get(&owner,&url).await.1;
+ assert_eq!(preview["mailReceivedDate"],"2027-01-31");
+ assert_eq!(preview["missingHandoffFields"],json!([]),"{preview}");
+ let date=|p:&serde_json::Value|p["fields"].as_array().unwrap().iter().find(|f|f["key"]=="expectedReceiptDate").unwrap()["value"].clone();
+ assert_eq!(date(&preview),"2027-02-28");
+ let ctx=app.ctx(&owner,org).await;
+ let mut tx=app.core.pool.begin().await.unwrap();
+ sqlx::query("UPDATE tbl_energy_bill SET approval_state='approved' WHERE id=$1").bind(id).execute(&mut *tx).await.unwrap();
+ ef_tasks::approve_and_enqueue_bill(&mut tx,&ctx,id).await.unwrap();
+ tx.commit().await.unwrap();
+ let task=app.post(&owner,&app.e(org,"/ef-tasks/claim"),json!({"worker":"tn-only"})).await.1;
+ assert_eq!(task["task"]["payload"]["applicationType"],"invoice","{task}");
+ assert_eq!(date(&task["task"]["payload"]),date(&preview));
+ assert_eq!(app.scalar_i64("SELECT COUNT(*) FROM tbl_energy_ef_task").await,1);
+}

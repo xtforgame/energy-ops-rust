@@ -237,6 +237,20 @@ pub(crate) async fn application_variant(tx: &mut Tx<'_>,ctx:&Ctx,bill_id:i64,pur
     }
 
     if result["invoiceSop"]["key"]=="tianneng_invoice" {
+        // 取原始天能主單首次寄達日，配對的台電費用清單、補傳與上傳日期不參與。
+        if result["invoiceSop"]["receiptDateRule"]=="mailPlusOneMonth" {
+            if let Some(id)=bill.source_attachment_id {
+                let sources:Vec<Value>=sqlx::query_scalar(
+                    "SELECT b.data->'mailSources' FROM tbl_energy_ingest_item i
+                     JOIN tbl_energy_ingest_batch b ON b.id=i.batch_id AND b.organization_id=i.organization_id
+                     WHERE i.organization_id=$1 AND i.attachment_id=$2 AND i.deleted_at IS NULL
+                       AND b.deleted_at IS NULL AND jsonb_typeof(b.data->'mailSources')='array'"
+                ).bind(org).bind(id).fetch_all(&mut **tx).await?;
+                let received=sources.iter().flat_map(|rows|rows.as_array().into_iter().flatten())
+                    .filter_map(|s|s["receivedDate"].as_str().and_then(super::mail_dates::day)).min();
+                result["mailReceivedDate"]=json!(received.map(|d|d.to_string()));
+            }
+        }
         // Include parent OCR from mixed packets, plus standalone fee-list attachments in this organization.
         let candidates:Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_object('id',a.id,'hash',a.hash,'hashAlgorithm',a.hash_algo,'mimeType',a.mime_type,'originalFilename',a.original_filename,'pages',r.pages) FROM tbl_energy_attachment a JOIN LATERAL (SELECT i.data->'ocrRaw'->'record'->'sourcePages' AS pages FROM tbl_energy_ingest_item i WHERE i.attachment_id=a.id AND i.organization_id=a.organization_id AND i.deleted_at IS NULL AND jsonb_typeof(i.data->'ocrRaw'->'record'->'sourcePages')='array' ORDER BY jsonb_array_length(i.data->'ocrRaw'->'record'->'sourcePages') DESC,i.id LIMIT 1) r ON true WHERE a.organization_id=$1 AND a.deleted_at IS NULL AND a.status='active' AND a.mime_type='application/pdf' ORDER BY a.id")
           .bind(org).fetch_all(&mut **tx).await?;

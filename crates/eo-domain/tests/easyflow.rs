@@ -307,3 +307,27 @@ fn tianneng_month_end_uses_application_month_and_keeps_explicit_dates() {
  eo_domain::easyflow::fill_date_defaults(&mut app,chrono::NaiveDate::from_ymd_opt(2028,2,9).unwrap(),None);
  assert_eq!(value(&app,"expectedReceiptDate"),"2028-03-15");assert_eq!(value(&app,"summary"),"既有摘要");
 }
+
+#[test]
+fn tianneng_receipt_calendar_month_or_application_month_end() {
+ let bill=json!({"docType":"retailerSale","ocrRaw":{"record":{"fields":{"buyerName":{"value":"天能綠電"}}}}});
+ let today=chrono::NaiveDate::from_ymd_opt(2026,9,1).unwrap();
+ for (name,code,received,expected) in [
+    ("綠青","050","2026-07-12","2026-09-30"),("綠順科技","049","2026-12-12","2026-09-30"),
+    ("京承能源","002","2026-12-15","2027-01-15"),("辰宇能源","003","2027-01-31","2027-02-28"),
+    ("京承能源","002","2028-01-31","2028-02-29"),("京承能源","002","2026-11-30","2026-12-30"),
+ ]{
+   let mut p=build_application(&bill,&json!({"companyName":name,"easyflowDefaults":{"companyCode":code}}),&json!([]));
+   p["mailReceivedDate"]=json!(received);
+   eo_domain::easyflow::fill_date_defaults(&mut p,today,Some(7));
+   assert_eq!(value(&p,"expectedReceiptDate"),expected);
+ }
+ let mut p=build_application(&bill,&json!({"companyName":"京承能源"}),&json!([]));
+ p["mailReceivedDate"]=json!("2026-02-30");
+ eo_domain::easyflow::fill_date_defaults(&mut p,today,Some(7));
+ assert!(value(&p,"expectedReceiptDate").is_null());
+ eo_domain::easyflow::apply_saved_values(&mut p,&json!({"values":{"expectedReceiptDate":"2027-01-19"}}));
+ p["mailReceivedDate"]=json!("2026-12-15");
+ eo_domain::easyflow::fill_date_defaults(&mut p,today,None);
+ assert_eq!(value(&p,"expectedReceiptDate"),"2027-01-19");
+}
