@@ -2,14 +2,24 @@ import * as React from 'react';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { energyHttp } from '@/api/energy';
-import { REVIEW_SPLIT_KEY, ReviewSplitToggle, reviewGridSx, useReviewSplit } from './reviewLayout';
+import { REVIEW_SPLIT_KEY, REVIEW_SPLITS, ReviewSplitToggle, useReviewSplit } from './reviewLayout';
 import { SourcePreviewFrame, stepSourceZoom, SOURCE_PREVIEW_MAX_HEIGHT } from './shared';
 import BillDetailDrawer, { DRAWER_WIDTH_KEY, drawerPaperSx } from './BillDetailDrawer';
 
 vi.mock('react-admin', async (importOriginal) => ({ ...(await importOriginal<any>()), useTranslate: () => (k: string) => k, usePermissions: () => ({ permissions: [] }) }));
 vi.mock('@/api/energy', () => ({ energyHttp: { get: vi.fn() }, attachmentDownloadUrl: (id: number) => `/att/${id}` }));
 vi.mock('@/platform/selection/store', () => ({ useSelectedOrgId: () => 1 }));
-vi.mock('./BillDetailBody', () => ({ default: ({ billId }: any) => <div data-testid="body">{billId}</div> }));
+// 抽屜不再自己畫 header：佇列進度、寬度切換、關閉都交給 body 的唯一頂部列（chrome）。
+vi.mock('./BillDetailBody', () => ({
+  default: ({ billId, chrome }: any) => (
+    <div data-testid="body">
+      {billId}
+      <span data-testid="drawer-progress">{chrome?.progress}</span>
+      <button type="button" data-testid="drawer-width-toggle" data-width={chrome?.width} onClick={chrome?.onToggleWidth}>w</button>
+      <button type="button" data-testid="drawer-close" onClick={chrome?.onClose}>x</button>
+    </div>
+  ),
+}));
 
 beforeEach(() => { window.localStorage.clear(); });
 afterEach(() => { cleanup(); vi.resetAllMocks(); });
@@ -34,7 +44,7 @@ describe('原檔／欄位比例', () => {
     const [split, setSplit] = useReviewSplit();
     return <><ReviewSplitToggle value={split} onChange={setSplit} /><div data-testid="split">{split}</div></>;
   };
-  it('預設原檔優先 58/42，切 68/32 記在 localStorage，重開沿用', () => {
+  it('預設原檔優先 60/40，切 70/30 記在 localStorage，重開沿用', () => {
     const { unmount } = render(<Harness />);
     expect(screen.getByTestId('split').textContent).toBe('std');
     fireEvent.click(screen.getByTestId('review-split-wide'));
@@ -49,26 +59,30 @@ describe('原檔／欄位比例', () => {
     render(<Harness />);
     expect(screen.getByTestId('split').textContent).toBe('std');
   });
-  it('窄容器單欄、640 起雙欄、1000 起依比例；左欄原檔優先', () => {
-    const std: any = reviewGridSx('std');
-    expect(std.display).toBe('block');
-    expect(std['@container (min-width: 640px)'].display).toBe('grid');
-    expect(std['@container (min-width: 1000px)'].gridTemplateColumns).toBe('minmax(0, 58fr) minmax(400px, 42fr)');
-    expect((reviewGridSx('wide') as any)['@container (min-width: 1000px)'].gridTemplateColumns).toBe('minmax(0, 68fr) minmax(360px, 32fr)');
+  it('原檔欄寬：標準 60%、加寬 70%', () => {
+    expect(REVIEW_SPLITS.std).toMatchObject({ label: '60/40', leftPct: 60 });
+    expect(REVIEW_SPLITS.wide).toMatchObject({ label: '70/30', leftPct: 70 });
   });
 });
 
 describe('單據抽屜寬度', () => {
-  it('預設大畫面（桌面 92vw、手機 100vw），一鍵切回 56% 並記住；佇列進度與關閉鍵都在', () => {
-    expect(drawerPaperSx('wide')).toMatchObject({ width: { xs: '100vw', md: '92vw' } });
+  it('預設真全螢幕（100vw × 100dvh），一鍵切回 56% 並記住；佇列進度與關閉鍵交給 body 的頂部列', () => {
+    expect(drawerPaperSx('full')).toMatchObject({ width: '100vw', height: '100dvh' });
     expect(drawerPaperSx('side')).toMatchObject({ width: { xs: '100vw', md: '56%' } });
-    render(<BillDetailDrawer open billId={7} queue={{ index: 2, total: 5 } as any} onClose={() => {}} />);
-    expect(screen.getByTestId('mywork-drawer').getAttribute('data-width')).toBe('wide');
+    const onClose = vi.fn();
+    render(<BillDetailDrawer open billId={7} queue={{ index: 2, total: 5 } as any} onClose={onClose} />);
+    expect(screen.getByTestId('mywork-drawer').getAttribute('data-width')).toBe('full');
     expect(screen.getByTestId('drawer-progress').textContent).toBe('energy.myWork.queueProgress');
-    expect(screen.getByTestId('drawer-close')).toBeTruthy();
     fireEvent.click(screen.getByTestId('drawer-width-toggle'));
     expect(screen.getByTestId('mywork-drawer').getAttribute('data-width')).toBe('side');
     expect(window.localStorage.getItem(DRAWER_WIDTH_KEY)).toBe('side');
+    fireEvent.click(screen.getByTestId('drawer-close'));
+    expect(onClose).toHaveBeenCalled();
+  });
+  it('localStorage 舊值 wide（上一版大畫面）視為全螢幕', () => {
+    window.localStorage.setItem(DRAWER_WIDTH_KEY, 'wide');
+    render(<BillDetailDrawer open billId={7} queue={null} onClose={() => {}} />);
+    expect(screen.getByTestId('mywork-drawer').getAttribute('data-width')).toBe('full');
   });
 });
 

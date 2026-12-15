@@ -1,7 +1,8 @@
 import * as React from 'react';
 import {
-  Box, Stack, Chip, Select, MenuItem, Typography, Alert,
+  Box, Stack, Chip, Select, MenuItem, Typography, Alert, Tooltip,
 } from '@mui/material';
+import InfoOutlinedIcon from '@mui/icons-material/InfoOutlined';
 import { energyHttp, energyBase } from '@/api/energy';
 import { useNotify, useTranslate } from 'react-admin';
 import { BILL_DOC_TYPES } from 'common/plugins/EnergyOpsCommonPlugin/documentIngest';
@@ -41,8 +42,10 @@ const BillDocTypeField: React.FC<{
   /** 這張單已經開了流程 —— 那句話要用過去式（「開了」不是「會開」）。 */
   started?: boolean;
   onSaved: () => void;
+  /** 精簡版（校對工作台）：選單小一號、說明收進 ⓘ tooltip（字一樣、不刪）。 */
+  compact?: boolean;
 }> = ({
-  orgId, billId, docType, recognizedDocType, binding, editable, started, onSaved,
+  orgId, billId, docType, recognizedDocType, binding, editable, started, onSaved, compact = false,
 }) => {
   const translate = useTranslate();
   const notify = useNotify();
@@ -78,9 +81,9 @@ const BillDocTypeField: React.FC<{
       data-testid="bill-doc-type"
       data-doc-type={current}
       data-changed={changed ? '1' : '0'}
-      sx={{ mb: 1.5 }}
+      sx={{ mb: compact ? 0 : 1.5, minWidth: 0 }}
     >
-      <Stack direction="row" alignItems="center" gap={1} flexWrap="wrap">
+      <Stack direction="row" alignItems="center" gap={compact ? 0.75 : 1} flexWrap="wrap" sx={compact ? { minHeight: 40 } : undefined}>
         <Box sx={{ width: 10, height: 10, borderRadius: '50%', background: color }} />
         <Typography id={labelId} variant="caption" sx={{ fontWeight: 700, minWidth: 48 }}>
           {translate('energy.review.docTypeField')}
@@ -92,7 +95,7 @@ const BillDocTypeField: React.FC<{
           disabled={busy}
           data-testid="doc-type-select"
           onChange={(e) => save(String(e.target.value))}
-          sx={{ minWidth: 180, maxWidth: '100%' }}
+          sx={{ minWidth: compact ? 150 : 180, maxWidth: '100%', ...(compact ? { height: 34, fontSize: 14 } : {}) }}
         >
           {/* 舊的粗分值不列進選項（人不該把單別「改回」比較粗的那一個），
               但如果這張單目前就是那個值，還是要列得出來，否則 Select 會顯示空白。 */}
@@ -116,6 +119,11 @@ const BillDocTypeField: React.FC<{
             {translate(`energy.docType.${recognizedDocType}`)}
           </Typography>
         )}
+        {compact && (
+          <Tooltip title={translate('energy.review.docTypeHint')}>
+            <InfoOutlinedIcon sx={{ fontSize: 16, color: jvTokens.muted }} />
+          </Tooltip>
+        )}
         {changed && (
           <Chip
             size="small"
@@ -126,16 +134,18 @@ const BillDocTypeField: React.FC<{
         )}
       </Stack>
 
-      <Typography variant="caption" color="text.secondary" display="block" mt={0.5}>
-        {translate('energy.review.docTypeHint')}
-      </Typography>
+      {!compact && (
+        <Typography variant="caption" color="text.secondary" display="block" mt={0.5}>
+          {translate('energy.review.docTypeHint')}
+        </Typography>
+      )}
 
       {/**
         * **會開哪些流程** —— 一張單可以同時開多條（核可 ＋ 開發票）。
         * 這裡列的是綁定解出來的結果，不是寫死的映射：
         * 換句話說，它就是「按下送審會發生什麼」。
         */}
-      <Box mt={0.75} data-testid="bill-flows" data-count={String(flows.length)}>
+      <Box mt={compact ? 0.5 : 0.75} data-testid="bill-flows" data-count={String(flows.length)}>
         {flows.length > 0 ? (
           <Stack direction="row" gap={0.5} flexWrap="wrap" alignItems="center">
             <Typography variant="caption" color="text.secondary">

@@ -28,7 +28,13 @@ const RecognitionNote: React.FC<{
   summary?: RecognitionSummary | null;
   /** 緊湊版（表格列上用）：只留最重要的那一顆 chip。 */
   dense?: boolean;
-}> = ({ summary, dense }) => {
+  /**
+   * 單行版（校對工作台右欄用）：版型、方法、判定來源排成**一行**，
+   * 問題逐條收在可展開處 —— 有「要人看」的問題時預設展開（那是最不能漏看的一句）。
+   * 資訊與 testid 跟完整版一樣，只是不佔三四行高度。
+   */
+  compact?: boolean;
+}> = ({ summary, dense, compact }) => {
   const translate = useTranslate();
   if (!summary) return null;
 
@@ -68,6 +74,104 @@ const RecognitionNote: React.FC<{
   }
 
   const resolutionKeys = Object.keys(summary.resolutions).sort();
+
+  if (compact) {
+    return (
+      <Box data-testid="recognition-note" data-compact="1" sx={{ mb: 1 }}>
+        <Box component="details" open={blocking.length > 0 || undefined}>
+          <Box
+            component="summary"
+            sx={{
+              display: 'flex', alignItems: 'center', gap: 0.75, cursor: summary.issues.length ? 'pointer' : 'default',
+              listStyle: 'none', whiteSpace: 'nowrap', overflow: 'hidden', minWidth: 0,
+              '&::-webkit-details-marker': { display: 'none' },
+              '& .MuiChip-root': { height: 22, flex: '0 0 auto' },
+            }}
+          >
+            <Typography variant="caption" sx={{ color: jvTokens.muted, flex: '0 0 auto' }}>
+              {translate('energy.recognition.title')}
+            </Typography>
+            {summary.templateLabel ? (
+              <Chip
+                size="small"
+                variant="outlined"
+                data-testid="recognition-template"
+                data-template={summary.templateId ?? ''}
+                label={summary.templateLabel}
+              />
+            ) : null}
+            {summary.extractionMethod ? (
+              <Chip
+                size="small"
+                variant="outlined"
+                data-testid="recognition-method"
+                data-method={summary.extractionMethod}
+                label={translate(`energy.recognition.method.${summary.extractionMethod}`, {
+                  _: summary.extractionMethod,
+                })}
+                // 文字層＝從 PDF 裡拆出來的精確字串，比 OCR 認出來的可信 ——
+                // 兩者同色的話這句話就沒有被說出來。
+                sx={summary.extractionMethod === 'pdf_text'
+                  ? { color: jvTokens.ok, borderColor: jvTokens.ok }
+                  : undefined}
+              />
+            ) : null}
+            {resolutionKeys.length ? (
+              <>
+                {resolutionKeys.map((k) => (
+                  <Chip
+                    key={k}
+                    size="small"
+                    variant="outlined"
+                    data-testid="recognition-resolution"
+                    data-resolution={k}
+                    data-count={summary.resolutions[k]}
+                    label={`${translate(`energy.recognition.resolution.${k}`, { _: k })} ${summary.resolutions[k]}`}
+                    sx={k === 'conflict'
+                      ? { color: jvTokens.warn, borderColor: jvTokens.warn }
+                      : { color: jvTokens.muted }}
+                  />
+                ))}
+              </>
+            ) : null}
+            {summary.issues.length ? (
+              <Chip
+                size="small"
+                variant="outlined"
+                label={blocking.length
+                  ? translate('energy.recognition.blocking', { count: blocking.length })
+                  : `${summary.issues.length} 項提示 ▾`}
+                sx={blocking.length ? { color: jvTokens.warn, borderColor: jvTokens.warn } : { color: jvTokens.muted }}
+              />
+            ) : summary.templateId ? (
+              <Typography variant="caption" sx={{ color: jvTokens.muted }} data-testid="recognition-clean">
+                {translate('energy.recognition.noIssues')}
+              </Typography>
+            ) : null}
+          </Box>
+          {summary.issues.length ? (
+            <Stack gap={0.25} sx={{ mt: 0.5, pl: 0.5 }}>
+              {[...blocking, ...nonBlocking].map((i, idx) => (
+                <Typography
+                  // 同一個 code 可能出現多次（不同欄位），所以 key 帶 index。
+                  key={`${i.code}-${idx}`}
+                  variant="caption"
+                  display="block"
+                  data-testid="recognition-issue"
+                  data-code={i.code}
+                  data-blocking={i.blocking ? '1' : '0'}
+                  sx={{ color: i.blocking ? jvTokens.warn : jvTokens.muted }}
+                >
+                  {i.message}
+                  {i.fields.length ? `（${i.fields.join('、')}）` : ''}
+                </Typography>
+              ))}
+            </Stack>
+          ) : null}
+        </Box>
+      </Box>
+    );
+  }
 
   return (
     <Box data-testid="recognition-note" sx={{ mb: 2 }}>

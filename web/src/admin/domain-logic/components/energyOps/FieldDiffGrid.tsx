@@ -7,6 +7,10 @@ import { billReviewFieldsFor, extractedValueOf } from 'common/plugins/EnergyOpsC
 import { jvTokens } from './shared';
 import { colorForField, fieldFill } from './fieldColors';
 import { emptyFieldMessage } from './recognitionDisplay';
+import { useElementWidth } from './reviewLayout';
+
+/** 容器窄於這個寬度就改成卡片列（手機、56% 側邊抽屜的右欄）。 */
+export const FIELD_GRID_CARD_MAX = 520;
 
 /**
  * **「辨識值 vs 最終值」—— 全站唯一一份。**
@@ -145,6 +149,113 @@ const FieldDiffGrid: React.FC<FieldDiffGridProps> = ({
   const rows = fields ?? REVIEW_FIELDS;
   /** 這個欄位在紙上找得到位置嗎 —— 決定色點是實心還是空心。 */
   const hasBox = (f: string) => !!boxedFields?.includes(f);
+  /**
+   * **窄容器改卡片列**（12/16 手機重做）：上一版在 390px 上硬擠一張 480px 的橫捲表格，
+   * 欄名、辨識值、最終值要左右捲才看得完。卡片列一欄一張：
+   * 第一行色點＋欄名＋修正標記、第二行辨識值、下方滿寬輸入框。
+   * testid 與表格版**完全相同**（同一份探針兩種版面都認得）。
+   * 量不到寬度（jsdom、還沒掛上）時當作寬 —— 走表格。
+   */
+  const [wrapRef, wrapWidth] = useElementWidth<HTMLDivElement>();
+  const cards = wrapWidth > 0 && wrapWidth < FIELD_GRID_CARD_MAX;
+  const labelOf = (f: string) => translate(billFieldLabelKey(f, templateId), { _: f });
+  const ocrText = (f: string) => {
+    const extracted = extractedValueOf(ocrExtracted, f);
+    return extracted === null || extracted === undefined || extracted === ''
+      ? emptyFieldMessage(ocrRaw, f, templateId)
+      : String(extracted);
+  };
+  const colorDot = (f: string) => (
+    <Box
+      data-testid="field-color"
+      data-field={f}
+      data-boxed={hasBox(f) ? '1' : '0'}
+      sx={{
+        width: 10, height: 10, borderRadius: '2px', flex: '0 0 auto',
+        border: `2px solid ${colorForField(f)}`,
+        background: hasBox(f) ? colorForField(f) : 'transparent',
+      }}
+    />
+  );
+  const editButton = editable ? (
+    <Button size="small" sx={{ ml: 1, whiteSpace: 'nowrap', minWidth: 0 }} data-testid={`${rowTestId}-edit`} aria-expanded={editing}
+      onClick={() => setEditing((open) => !open)}>{translate(editing ? 'energy.review.collapseFields' : 'ra.action.edit')}</Button>
+  ) : null;
+
+  if (cards) {
+    return (
+      <Box ref={wrapRef} data-layout="cards">
+        <Stack direction="row" alignItems="center" justifyContent="space-between" sx={{ mb: 0.5, minHeight: 32 }}>
+          <Typography variant="caption" sx={{ color: jvTokens.caption, whiteSpace: 'nowrap' }}>
+            {translate('energy.review.ocrValue')} → {translate('energy.review.finalValue')}
+          </Typography>
+          {editButton}
+        </Stack>
+        <Stack gap={0.5}>
+          {rows.map((f) => {
+            const changed = !!changedFields?.includes(f);
+            const focused = focusedField === f;
+            return (
+              <Box
+                key={f}
+                data-testid={rowTestId}
+                data-field={f}
+                data-changed={changed ? '1' : '0'}
+                {...(clickable ? { 'data-focused': focused ? '1' : '0' } : {})}
+                onClick={clickable ? () => onFocusField!(f) : undefined}
+                sx={{
+                  border: `1px solid ${focused ? colorForField(f) : jvTokens.border}`,
+                  borderRadius: 1,
+                  px: 1.25,
+                  py: 0.5,
+                  minWidth: 0,
+                  ...(clickable ? { cursor: 'pointer' } : {}),
+                  ...(focused ? { background: fieldFill(f, '12'), boxShadow: `inset 3px 0 0 ${colorForField(f)}` } : {}),
+                }}
+              >
+                {/* 第一行：色點＋欄名＋標記＋（不編輯時）最終值靠右；第二行：辨識值。編輯時下方一條滿寬輸入框。 */}
+                <Stack direction="row" alignItems="center" gap={0.75} sx={{ minWidth: 0 }}>
+                  {colorDot(f)}
+                  <Typography variant="body2" sx={{ fontWeight: 600, minWidth: 0, flex: '1 1 auto', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    {labelOf(f)}
+                  </Typography>
+                  {extraMark?.(f)}
+                  {changed ? (
+                    <Chip size="small" variant="outlined" label={translate('energy.bills.corrected')}
+                      sx={{ height: 20, flex: '0 0 auto', color: jvTokens.primary, borderColor: jvTokens.primary, '& .MuiChip-label': { px: 0.75 } }} />
+                  ) : null}
+                  {!(editable && editing) && (
+                    <Typography variant="body2" data-testid={inputTestId(f)} sx={{ fontWeight: 700, fontVariantNumeric: 'tabular-nums', flex: '0 1 auto', minWidth: 0, textAlign: 'right', overflowWrap: 'anywhere' }}>
+                      {draft[f] || '—'}
+                    </Typography>
+                  )}
+                </Stack>
+                {/* 辨識值**永遠原樣顯示**，不被最終值覆蓋。 */}
+                <Typography
+                  variant="caption"
+                  component="div"
+                  sx={{ color: jvTokens.muted, fontVariantNumeric: 'tabular-nums', overflowWrap: 'anywhere', pl: 2.25, lineHeight: 1.5 }}
+                >
+                  {translate('energy.review.ocrValue')}：
+                  <Box component="span" {...(ocrTestId ? { 'data-testid': ocrTestId } : {})}>{ocrText(f)}</Box>
+                </Typography>
+                {editable && editing && (
+                  <Box sx={{ mt: 0.5 }}>
+                    <TextField
+                      size="small" fullWidth value={draft[f] ?? ''}
+                      onClick={(e) => e.stopPropagation()}
+                      onChange={(e) => onChange(f, e.target.value)}
+                      inputProps={{ 'data-testid': inputTestId(f), 'aria-label': labelOf(f) }}
+                    />
+                  </Box>
+                )}
+              </Box>
+            );
+          })}
+        </Stack>
+      </Box>
+    );
+  }
 
   return (
     /**
@@ -153,7 +264,7 @@ const FieldDiffGrid: React.FC<FieldDiffGridProps> = ({
      * 「最終值」那格會掉到 43px —— `60000.00` 只看得見 `60`。
      * 一個看不見自己輸入什麼的欄位，比要左右捲一下更糟。
      */
-    <Box sx={{ overflowX: 'auto' }}>
+    <Box ref={wrapRef} data-layout="table" sx={{ overflowX: 'auto' }}>
       <Table size="small" sx={{ minWidth: 480 }}>
         <TableHead>
           <TableRow>
@@ -163,8 +274,7 @@ const FieldDiffGrid: React.FC<FieldDiffGridProps> = ({
             <TableCell>{translate('energy.review.ocrValue')}</TableCell>
             <TableCell sx={{ minWidth: 150 }}>
               {translate('energy.review.finalValue')}
-              {editable && <Button size="small" sx={{ ml: 1 }} data-testid={`${rowTestId}-edit`} aria-expanded={editing}
-                onClick={() => setEditing(open => !open)}>{translate(editing ? 'energy.review.collapseFields' : 'ra.action.edit')}</Button>}
+              {editButton}
             </TableCell>
             <TableCell sx={{ width: markWidth }} />
           </TableRow>
