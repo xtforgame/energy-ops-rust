@@ -704,7 +704,7 @@ export const SourcePreviewFrame: React.FC<{
       >
         {/* 縮放層：canvas 與框量的是同一層的寬度，放大幾倍都一起等比。 */}
         {loaded && (
-          <Box data-testid="source-zoom-layer" sx={{ width: `${zoom * 100}%`, maxWidth: 'none' }}>
+          <Box data-testid="source-zoom-layer" style={{ width: `${zoom * 100}%`, maxWidth: 'none' }}>
             {doc}
           </Box>
         )}

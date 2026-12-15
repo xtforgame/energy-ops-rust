@@ -64,6 +64,20 @@ impl TestApp {
         sqlx::query_scalar(sql).fetch_one(&self.core.pool).await.unwrap()
     }
 
+    /// 既有缺電號舊案場（12/16 方案 A 之前建的、或匯入時沒電號的）：
+    /// 手動新增已不准沒電號，這種資料只能直接寫庫模擬；沒有地主、沒有電號。
+    pub async fn legacy_no_meter_station(&self, org: i64, name: &str) -> i64 {
+        sqlx::query_scalar(
+            "INSERT INTO tbl_energy_station (organization_id, landowner_id, customer_number, name, status)
+             VALUES ($1, NULL, NULL, $2, 'operating') RETURNING id",
+        )
+        .bind(org)
+        .bind(name)
+        .fetch_one(&self.core.pool)
+        .await
+        .unwrap()
+    }
+
     pub async fn landowner(&self, org: i64, name: &str) -> i64 {
         sqlx::query_scalar("INSERT INTO tbl_energy_landowner (organization_id, name, status) VALUES ($1, $2, 'active') RETURNING id")
             .bind(org)

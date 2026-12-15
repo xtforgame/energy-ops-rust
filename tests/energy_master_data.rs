@@ -948,13 +948,14 @@ async fn masters_independent_unknown_meter() {
     let (owner, org) = app.energy_org("mim-org").await;
     let base = app.e(org, "");
 
-    // 無電號必須明確選擇例外且說明原因，仍可稍後補地主。
-    for body in [json!({"name":"未填電號"}), json!({"name":"未填原因", "noMeterException":true})] {
+    // 手動新增一律要電號（方案 A，例外旗標不再放行）；無電號的只剩既有舊案場，仍可稍後補地主。
+    for body in [json!({"name":"未填電號"}), json!({"name":"未填原因", "noMeterException":true}),
+                 json!({"name":"有原因也不行", "noMeterException":true, "noMeterReason":"來源文件僅有案場名稱"})] {
         let bad = expect_status!(app.post(&owner, &format!("{base}/stations"), body).await, 400);
         assert_eq!(bad["code"], "station_meter_required");
     }
-    let s1 = expect_status!(app.post(&owner, &format!("{base}/stations"), json!({ "name": "S1 無電號案場", "noMeterException":true, "noMeterReason":"來源文件僅有案場名稱" })).await, 200);
-    let s1_id = s1["id"].as_i64().unwrap();
+    let s1_id = app.legacy_no_meter_station(org, "S1 無電號舊案場").await;
+    let s1 = expect_status!(app.get(&owner, &format!("{base}/stations/{s1_id}/overview")).await, 200);
     assert!(s1["landownerId"].is_null(), "{s1}");
     let list = expect_status!(app.get(&owner, &format!("{base}/station-list")).await, 200);
     let row = list["items"].as_array().unwrap().iter().find(|r| r["id"] == s1_id).unwrap();
@@ -1006,12 +1007,20 @@ async fn masters_independent_unknown_meter() {
     assert!(still["landownerId"].is_number(), "拿掉一位地主不影響案場：{still}");
 
     // ── S3：一次建案場、地主（一舊一新）、合約 ──
+    // 一次建檔也一樣要電號：沒電號、帶例外旗標都 400。
+    for station in [json!({ "name": "S3 沒電號" }), json!({ "name": "S3 例外", "noMeterException": true, "noMeterReason": "來源文件只列案場名稱" })] {
+        let bad = expect_status!(
+            app.post(&owner, &format!("{base}/onboard"), json!({ "station": station, "landowners": [], "contract": null })).await,
+            400
+        );
+        assert_eq!(bad["code"], "station_meter_required");
+    }
     let onboarded = expect_status!(
         app.post(
             &owner,
             &format!("{base}/onboard"),
             json!({
-                "station": { "name": "S3 路竹三爺二期（示範）", "noMeterException": true, "noMeterReason": "來源文件只列案場名稱" },
+                "station": { "name": "S3 路竹三爺二期（示範）", "customerNumber": "NO-METER-S3" },
                 "landowners": [ { "id": lo1, "ratio": 60 }, { "name": "S3 新地主", "ratio": 40 } ],
                 "contract": { "contractNo": "CT-MIM-S3", "validFrom": "2026-01-01" },
             }),
@@ -1020,6 +1029,9 @@ async fn masters_independent_unknown_meter() {
         200
     );
     let s3_id = onboarded["id"].as_i64().unwrap();
+    // 下面 S4 要走「舊案場沒有主電號 → 電費單繫結時補上」這條路：把它改回缺電號舊案場的樣子。
+    app.exec_sql(&format!("DELETE FROM tbl_energy_station_meter WHERE station_id = {s3_id}")).await;
+    app.exec_sql(&format!("UPDATE tbl_energy_station SET customer_number = NULL WHERE id = {s3_id}")).await;
     assert!(onboarded["landownerIds"].as_array().unwrap().len() == 2, "{onboarded}");
     assert!(onboarded["contractId"].as_i64().unwrap() > 0, "{onboarded}");
     let allocs = expect_status!(app.get(&owner, &format!("{base}/stations/{s3_id}/allocations")).await, 200);
@@ -1214,8 +1226,8 @@ async fn contract_codes_workflow_bind() {
     expect_status!(app.post(&owner, &cycle_path, share_plan).await, 200);
 
     // ── S3：沒有電號先回 noMeter，後補電號自動補綁；案場已有主電號不覆蓋 ──
-    let no_meter_station = expect_status!(app.post(&owner, &format!("{base}/stations"), json!({ "name": "S3 無電號案場", "noMeterException":true, "noMeterReason":"來源文件僅有案場名稱" })).await, 200);
-    let no_meter_id = no_meter_station["id"].as_i64().unwrap();
+    // 手動新增不准沒電號（方案 A），這裡用既有缺電號舊案場。
+    let no_meter_id = app.legacy_no_meter_station(org, "S3 無電號舊案場").await;
     let s3_contract = expect_status!(
         app.post(
             &owner,
@@ -1304,4 +1316,54 @@ async fn contract_first_landowner_later() {
     let landowners = updated["landowners"].as_array().unwrap();
     assert_eq!(landowners.len(), 1, "{updated}");
     assert_eq!(landowners[0]["id"], lo, "{updated}");
+}
+
+/// 12/16 方案 A：手動新增案場一律必填唯一電號；沒有正式電號的自訂唯一英數代號。
+/// - 空、空白、純符號、純中文、帶例外旗標 → 400 `station_meter_required`；
+/// - `NO-METER-01` 可建，`no-meter-01`（正規化後相同）→ 409 `station_meter_duplicate`；
+/// - 既有缺電號舊案場不追溯：照樣看得到、改得了其他欄位。
+#[actix_web::test]
+async fn manual_station_meter_required_plan_a() {
+    let app = TestApp::new().await;
+    let (owner, org) = app.energy_org("plan-a-org").await;
+    let base = app.e(org, "");
+
+    for body in [
+        json!({ "name": "空" }),
+        json!({ "name": "空字串", "customerNumber": "" }),
+        json!({ "name": "空白", "customerNumber": "   " }),
+        json!({ "name": "純符號", "customerNumber": "-- / --" }),
+        json!({ "name": "純中文", "customerNumber": "無電號特殊案場" }),
+        json!({ "name": "例外旗標", "noMeterException": true, "noMeterReason": "來源文件沒有電號" }),
+    ] {
+        let bad = expect_status!(app.post(&owner, &format!("{base}/stations"), body.clone()).await, 400);
+        assert_eq!(bad["code"], "station_meter_required", "{body}");
+    }
+    let n: i64 = app.scalar_i64(&format!("SELECT COUNT(*) FROM tbl_energy_station WHERE organization_id = {org}")).await;
+    assert_eq!(n, 0, "擋下的都不該寫進去");
+
+    let created = expect_status!(app.post(&owner, &format!("{base}/stations"), json!({ "name": "特殊案場（示範）", "customerNumber": "NO-METER-01" })).await, 200);
+    let id = created["id"].as_i64().unwrap();
+    assert_eq!(created["customerNumber"], "NO-METER-01", "{created}");
+    let meters = expect_status!(app.get(&owner, &format!("{base}/stations/{id}/meters")).await, 200);
+    assert_eq!(meters["items"].as_array().unwrap().len(), 1, "自訂代號也要寫電號表，收件比對才找得到：{meters}");
+    let data_flag: i64 = app.scalar_i64(&format!("SELECT COUNT(*) FROM tbl_energy_station WHERE id = {id} AND data ? 'noMeterException'")).await;
+    assert_eq!(data_flag, 0, "不再寫無電號例外旗標");
+
+    let dup = expect_status!(app.post(&owner, &format!("{base}/stations"), json!({ "name": "重複代號", "customerNumber": "no-meter-01" })).await, 409);
+    assert_eq!(dup["code"], "station_meter_duplicate");
+    // 帶了舊前端殘留的例外旗標也照電號規則走：有電號就建、重複就 409。
+    let dup2 = expect_status!(app.post(&owner, &format!("{base}/stations"), json!({ "name": "重複代號二", "customerNumber": "No Meter 01", "noMeterException": true })).await, 409);
+    assert_eq!(dup2["code"], "station_meter_duplicate");
+
+    // 不追溯：既有缺電號舊案場照樣可看、可改其他欄位。
+    let legacy = app.legacy_no_meter_station(org, "舊案場（示範）").await;
+    let seen = expect_status!(app.get(&owner, &format!("{base}/stations/{legacy}/overview")).await, 200);
+    assert!(seen["customerNumber"].is_null(), "{seen}");
+    let edited = expect_status!(
+        app.patch(&owner, &format!("{base}/stations/{legacy}"), json!({ "name": "舊案場（示範，改名）", "region": "南區", "enabled": true })).await,
+        200
+    );
+    assert_eq!(edited["name"], "舊案場（示範，改名）", "{edited}");
+    assert!(edited["customerNumber"].is_null(), "{edited}");
 }
