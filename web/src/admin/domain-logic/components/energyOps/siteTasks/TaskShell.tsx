@@ -5,6 +5,7 @@ import CheckIcon from '@mui/icons-material/Check';
 import { FieldList, FormDisclosure, type TierRow } from '../FieldTierViews';
 import { jvTokens } from '../../../../themes/jvTheme';
 import { STEP_COUNT, WIZARD_STEPS } from './wizardSteps';
+import { OutlinedFields } from '../uiKit';
 
 /**
  * 卡 20261209-0450：從列表一格打開的「單一任務」外框。
@@ -18,6 +19,8 @@ export interface TaskButton {
   label: string; onClick: () => void; variant?: 'contained' | 'outlined' | 'text'; disabled?: boolean; testId?: string;
   /** 在 Wizard 底列顯示的文字（沒給就用 label） */
   wizardLabel?: string;
+  /** false＝這顆不存資料（例如已完成步驟的「下一步」），「先存檔離開」不會按它 */
+  saves?: boolean;
 }
 
 /* ───────────────────────── Wizard context ───────────────────────── */
@@ -134,7 +137,7 @@ export const WizardShell: React.FC<{
       </Stack>
       <WizardStepper step={step} done={done} skipped={skipped} onJump={onJump} compact={narrow} />
       <Divider />
-      <Box sx={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>{children}</Box>
+      <Box sx={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}><OutlinedFields>{children}</OutlinedFields></Box>
     </Dialog>
   );
 };
@@ -144,7 +147,8 @@ const WizardFooter: React.FC<{ wiz: WizardCtx; buttons: TaskButton[]; extra?: Re
   const theme = useTheme();
   const phone = useMediaQuery(theme.breakpoints.down('sm'));
   const primary = [...buttons].reverse().find((b) => (b.variant ?? 'contained') === 'contained');
-  const canSaveExit = !!primary && !primary.disabled;
+  // 「先存檔離開」＝按本步最右邊一顆可按的儲存鈕（租金規則確認鈕還不能按時，就用「先存待確認」）。
+  const canSaveExit = buttons.some((b) => b.saves !== false && !b.disabled);
   return (
     <Box data-testid="wizard-footer" sx={{
       borderTop: `1px solid ${jvTokens.cardBorder}`, bgcolor: '#fff', px: phone ? 1.5 : 3, py: 1.25,
@@ -162,7 +166,7 @@ const WizardFooter: React.FC<{ wiz: WizardCtx; buttons: TaskButton[]; extra?: Re
         {extra}
         {wiz.canSkip && <Button variant="text" onClick={wiz.onSkip} data-testid="wizard-skip">{wiz.skipLabel ?? '跳過此步'}</Button>}
         {buttons.map((b) => (
-          <Button key={b.label} variant={b.variant ?? 'contained'} onClick={b.onClick} disabled={b.disabled} data-testid={b.testId}>
+          <Button key={b.label} variant={b.variant ?? 'contained'} onClick={b.onClick} disabled={b.disabled} data-testid={b.testId} data-wizard-task={b.saves === false ? undefined : '1'}>
             {b.wizardLabel ?? (b === primary ? wiz.primaryLabel : b.label)}
           </Button>
         ))}
@@ -257,7 +261,7 @@ export const StepDoneSummary: React.FC<{
   title: string; purpose: React.ReactNode; rows: TierRow[]; note?: React.ReactNode; action?: TaskButton; onNext: () => void; nextLabel?: string; testId: string;
 }> = ({ title, purpose, rows, note, action, onNext, nextLabel, testId }) => (
   <TaskShell open onClose={() => undefined} title={title} purpose={purpose} known={rows} knownNote={note} testId={testId}
-    buttons={[...(action ? [{ ...action, variant: 'outlined' as const }] : []), { label: '下一步', onClick: onNext, testId: `${testId}-next`, wizardLabel: nextLabel ?? '下一步 →' }]} />
+    buttons={[...(action ? [{ ...action, variant: 'outlined' as const, saves: false }] : []), { label: '下一步', onClick: onNext, testId: `${testId}-next`, wizardLabel: nextLabel ?? '下一步 →', saves: false }]} />
 );
 
 /** 已帶入的一列。 */

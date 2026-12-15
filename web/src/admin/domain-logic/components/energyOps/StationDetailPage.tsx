@@ -836,7 +836,7 @@ const StationDetailPage: React.FC = () => {
   return (
     <EnergyPageFrame orgId={orgId} denied={denied} loading={loading}>
       {/* 卡 20261216-0630：精簡英雄卡——案場名＋狀態＋建檔進度；電號／專案編號／座標一行摘要；右上編輯、繼續補齊、刷新。 */}
-      <Paper elevation={1} data-testid="station-hero" sx={{ p: { xs: 2, md: 2.5 }, mb: 2, borderRadius: `${jvTokens.radiusCard}px` }}>
+      <Paper elevation={1} data-testid="station-hero" sx={{ p: { xs: 2, md: 2.5 }, mt: '20px', mb: 2, borderRadius: `${jvTokens.radiusCard}px` }}>
         <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', columnGap: 2, rowGap: 1.25 }}>
           <Stack direction="row" alignItems="center" gap={1} sx={{ minWidth: 0, flex: '1 1 260px' }}>
             <IconButton onClick={() => navigate('/energyStationConsole')} aria-label="回案場清單" data-testid="station-back"><ArrowBackIcon /></IconButton>
@@ -1033,7 +1033,7 @@ const STEP_TASK: Record<number, TaskKey> = { 2: 'landowner', 3: 'contract', 4: '
 
 /** 頁籤內子元件原本各自是一張卡：統一成白卡＋細框；子標題同一層級、手機表格橫捲不擠字。 */
 const flatSx = {
-  '& .MuiCard-root': { mb: 0, '& + .MuiCard-root': { mt: 2 } },
+  '& .MuiCard-root': { mt: 0, mb: 0, '& + .MuiCard-root': { mt: 2 } },
   '& .MuiCard-root > .MuiCardContent-root > .MuiTypography-h6, & .MuiCard-root > .MuiCardContent-root > .MuiTypography-subtitle1, & .MuiCard-root > .MuiCardContent-root > .MuiStack-root:first-of-type > .MuiTypography-h6, & .MuiCard-root > .MuiCardContent-root > .MuiStack-root:first-of-type > .MuiTypography-subtitle1':
     { fontSize: 15, fontWeight: 700, lineHeight: 1.5 },
   '& .MuiTable-root': { display: { xs: 'block', md: 'table' }, overflowX: 'auto' },

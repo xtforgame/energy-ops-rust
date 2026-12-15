@@ -27,7 +27,7 @@ import {
 } from './SiteLanes';
 import { SiteMobileRow, SiteTableRow } from './SiteRow';
 import { restoreListScroll } from './rentRule/routes';
-import { FilterPills, PageHeader } from './uiKit';
+import { FilterPills, OutlinedFields, PageHeader } from './uiKit';
 
 interface StationRow {
   id: number; name: string; status: string; projectCode: string | null; siteType: string | null;
@@ -252,8 +252,8 @@ const StationsPage: React.FC = () => {
         testId="station-page-header"
         title={translate('energy.stations.listTitle')}
         subtitle={readiness.data ? <LaneSummaryLine summary={readiness.data.summary} /> : '每個案場分開看電費線與租金線；建檔進度 N/5 與下一步一眼可見。'}
-        actions={<>
-          <FormControl size="small" sx={{ minWidth: 128 }} data-testid="station-sitetype-filter">
+        actions={<OutlinedFields>
+          <FormControl size="small" fullWidth={false} sx={{ width: 140 }} data-testid="station-sitetype-filter">
             <InputLabel id="station-sitetype-filter-label">{translate('energy.stations.siteType')}</InputLabel>
             <Select labelId="station-sitetype-filter-label"
               label={translate('energy.stations.siteType')}
@@ -284,14 +284,14 @@ const StationsPage: React.FC = () => {
               </Button>
             </>
           )}
-        </>}
+        </OutlinedFields>}
       />
 
       <Card>
         <CardContent sx={{ p: { xs: 1.5, md: 2.5 } }}>
           {readiness.data && (
-            <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 1.5, mb: 1.5, minWidth: 0 }}>
-              <TextField
+            <OutlinedFields><Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 1.5, mb: 1.5, minWidth: 0 }}>
+              <TextField fullWidth={false}
                 size="small" placeholder="搜尋案場名稱或專案編號" value={params.get('q') ?? ''} onChange={(e) => setParam('q', e.target.value)}
                 sx={{ width: { xs: '100%', sm: 260 }, flexShrink: 0 }}
                 inputProps={{ 'data-testid': 'station-search', 'aria-label': '搜尋案場' }}
@@ -306,7 +306,7 @@ const StationsPage: React.FC = () => {
                   }))}
                 />
               </Box>
-            </Box>
+            </Box></OutlinedFields>
           )}
           {!perms.canManage && readiness.data && (
             <Typography variant="body2" color="text.secondary" mb={1} data-testid="site-no-manage-note">

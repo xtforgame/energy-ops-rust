@@ -111,7 +111,7 @@ export const SiteTaskPanel: React.FC<{
     requestSaveExit: () => {
       exitAfterSave.current = true;
       // 觸發本步主按鈕（各任務自己的儲存邏輯與驗證）；存失敗旗標留著，下一次按主按鈕前會被 goto 清掉。
-      const btns = primaryRef.current?.querySelectorAll<HTMLButtonElement>('[data-testid="wizard-footer"] .MuiButton-contained:not([disabled])');
+      const btns = primaryRef.current?.querySelectorAll<HTMLButtonElement>('[data-testid="wizard-footer"] [data-wizard-task="1"]:not([disabled])');
       const last = btns && btns.length ? btns[btns.length - 1] : null;
       if (last) last.click(); else close();
     },

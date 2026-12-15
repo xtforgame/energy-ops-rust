@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { Box, Button, Paper, Stack, Typography } from '@mui/material';
+import { Box, Button, Paper, Stack, ThemeProvider, Typography, createTheme, useTheme } from '@mui/material';
 import { jvTokens } from '../../../themes/jvTheme';
 
 /**
@@ -9,6 +9,26 @@ import { jvTokens } from '../../../themes/jvTheme';
  * 一定帶文字（顏色只是輔助）；按鈕永遠單行（主題已全域 nowrap），窄螢幕時整排操作換到下一行，
  * 不擠壓、不讓單顆按鈕變兩行。
  */
+
+/* ───────────────────────── OutlinedFields ───────────────────────── */
+
+/**
+ * 全站表單沿用 `themes.tsx` 的 standard（底線）輸入框——MPW70 校對工作台的欄位列高度靠它，不全站改。
+ * 本卡改版的區域（Wizard、清單與建檔頁的篩選列）包一層，局部改成圓角 8px 外框輸入框。
+ */
+const outlinedOverrides = (outer: any) => ({
+  components: {
+    MuiTextField: { defaultProps: { ...outer.components?.MuiTextField?.defaultProps, variant: 'outlined', size: 'small', margin: 'none' } },
+    MuiSelect: { defaultProps: { ...outer.components?.MuiSelect?.defaultProps, variant: 'outlined', size: 'small' } },
+    MuiFormControl: { defaultProps: { ...outer.components?.MuiFormControl?.defaultProps, variant: 'outlined', size: 'small', margin: 'none' } },
+  },
+});
+/** 以外層主題為底（`createTheme(outer, 覆寫)`），只換表單預設；沒有外層 Provider 時用 MUI 預設主題。 */
+export const OutlinedFields: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const outer = useTheme();
+  const theme = React.useMemo(() => createTheme(outer as any, outlinedOverrides(outer)), [outer]);
+  return <ThemeProvider theme={theme}>{children}</ThemeProvider>;
+};
 
 /* ───────────────────────── PageHeader ───────────────────────── */
 
@@ -26,7 +46,8 @@ export const PageHeader: React.FC<{
     data-testid={testId}
     sx={{
       display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between',
-      columnGap: 2, rowGap: 1.25, mb: 2.5, minWidth: 0,
+      // jv 的 AppBar 實高 68px、react-admin 只讓出 48px：頁首多讓 20px，不貼著頂列。
+      columnGap: 2, rowGap: 1.25, mt: '20px', mb: 2.5, minWidth: 0,
     }}
   >
     <Stack direction="row" alignItems="center" gap={1} sx={{ minWidth: 0, flex: '1 1 240px' }}>

@@ -2,7 +2,7 @@ import * as React from 'react';
 import { Box, Button, Card, CardContent, InputAdornment, Stack, Table, TableBody, TableCell, TableHead, TableRow, TextField, Typography, useMediaQuery, useTheme } from '@mui/material';
 import SearchIcon from '@mui/icons-material/Search';
 import { useNavigate } from 'react-router-dom';
-import { FilterPills, PageHeader } from './uiKit';
+import { FilterPills, OutlinedFields, PageHeader } from './uiKit';
 import { energyBase } from '@/api/energy';
 import { useSelection } from '@/platform/selection/store';
 import { EnergyPageFrame, useCanViewEnergy } from './shared';
@@ -110,10 +110,10 @@ const OnboardingHomePage: React.FC = () => {
               ]}
             />
           </Box>
-          <TextField size="small" placeholder="搜尋案場名稱或專案編號" value={q} onChange={(e) => setQ(e.target.value)}
+          <OutlinedFields><TextField size="small" fullWidth={false} placeholder="搜尋案場名稱或專案編號" value={q} onChange={(e) => setQ(e.target.value)}
             sx={{ width: { xs: '100%', sm: 240 }, flexShrink: 0 }}
             inputProps={{ 'data-testid': 'home-search', 'aria-label': '搜尋案場' }}
-            InputProps={{ startAdornment: <InputAdornment position="start"><SearchIcon fontSize="small" /></InputAdornment> }} />
+            InputProps={{ startAdornment: <InputAdornment position="start"><SearchIcon fontSize="small" /></InputAdornment> }} /></OutlinedFields>
         </Box>
         <CardContent sx={{ p: { xs: 1.5, md: 2.5 } }}>
           {tab === 'mine' && mineRows.length === 0 ? (

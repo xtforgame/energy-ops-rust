@@ -61,7 +61,8 @@ const Menu = ({ dense = false }: MenuProps) => {
             sx={{
                 // ⚠️ 寬度必須跟著主題的 sidebar 寬（jv=238、其他=280），寫死會爆版
                 width: (theme: any) => (open ? (theme.sidebar?.width ?? 250) : 50),
-                marginTop: 1,
+                // jv 的 AppBar 實高 68px，react-admin 只讓出 48px：第一項往下讓 20px，不被頂列蓋住。
+                marginTop: '24px',
                 marginBottom: 2,
                 overflowX: 'hidden',
                 transition: theme =>

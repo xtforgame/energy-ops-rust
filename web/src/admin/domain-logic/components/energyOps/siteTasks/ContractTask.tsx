@@ -47,10 +47,12 @@ export const RentCodeCards: React.FC<{ value: string; onChange: (code: string) =
     {RENT_CODE_CARDS.map((c) => {
       const on = value === c.code;
       return (
-        <Box key={c.code || 'unknown'} component="button" type="button" role="radio" aria-checked={on} onClick={() => onChange(c.code)}
+        // 選擇卡（role=radio），不是動作按鈕：可點、Enter／空白鍵選取。
+        <Box key={c.code || 'unknown'} role="radio" tabIndex={0} aria-checked={on} onClick={() => onChange(c.code)}
+          onKeyDown={(e: React.KeyboardEvent) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onChange(c.code); } }}
           data-testid={`contract-rent-card-${c.code || 'unknown'}`}
           sx={{
-            all: 'unset', boxSizing: 'border-box', cursor: 'pointer', position: 'relative', display: 'flex', flexDirection: 'column', gap: 0.5,
+            boxSizing: 'border-box', cursor: 'pointer', position: 'relative', display: 'flex', flexDirection: 'column', gap: 0.5, outline: 'none',
             minWidth: 0, p: 1.5, borderRadius: 2.5, bgcolor: on ? jvTokens.hoverBg : '#fff',
             border: `1.5px solid ${on ? jvTokens.primary : jvTokens.cardBorder}`,
             boxShadow: on ? '0 0 0 3px rgba(91,74,150,.12)' : jvTokens.cardShadow,
