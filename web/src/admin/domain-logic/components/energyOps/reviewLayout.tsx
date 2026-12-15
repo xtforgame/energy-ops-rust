@@ -1,6 +1,6 @@
 import * as React from 'react';
 import {
-  Box, Stack, Tab, Tabs, ToggleButton, ToggleButtonGroup, Tooltip, Typography,
+  Box, Stack, ToggleButton, ToggleButtonGroup, Tooltip, Typography,
 } from '@mui/material';
 import { jvTokens } from './shared';
 
@@ -261,30 +261,41 @@ export const ReviewWorkbench: React.FC<ReviewWorkbenchProps> = ({
           }}
         >
           {!phone && panes.length > 1 && (
-            <Tabs
+            /*
+              右欄分頁用**按鈕組**（`aria-pressed`），刻意不用 MUI `<Tabs>`（`role="tab"`）：
+              頁面裡的 `[role=tab]` 留給「附件｜稽核歷程｜血緣｜應付紀錄」那組子頁籤 ——
+              既有 crawler（roles／modes／tenant-console）用 `[role=tab]` 找子頁籤，
+              外層也占 `role="tab"` 的話，「第一個含『應付』／第 0 個頁籤」就會對到外層這一排。
+            */
+            <ToggleButtonGroup
+              exclusive
+              fullWidth
               value={pane}
-              onChange={(_, v) => setPane(v)}
-              variant="fullWidth"
+              onChange={(_, v: string | null) => { if (v) setPane(v); }}
               data-testid="review-pane-tabs"
+              aria-label="右欄分頁"
               sx={{
-                minHeight: barH, height: barH, flex: '0 0 auto', borderBottom: `1px solid ${jvTokens.border}`,
-                '& .MuiTab-root': { minHeight: barH, height: barH, py: 0, fontSize: 13, whiteSpace: 'nowrap', textTransform: 'none' },
+                height: barH, flex: '0 0 auto', borderBottom: `1px solid ${jvTokens.border}`, borderRadius: 0,
+                '& .MuiToggleButtonGroup-grouped': {
+                  border: 'none !important', borderRadius: '0 !important', ml: '0 !important',
+                  height: barH, py: 0, fontSize: 13, whiteSpace: 'nowrap', textTransform: 'none',
+                  color: jvTokens.caption, borderBottom: '2px solid transparent !important',
+                },
+                '& .MuiToggleButtonGroup-grouped.Mui-selected': {
+                  color: jvTokens.primary, fontWeight: 700, background: 'transparent',
+                  borderBottom: `2px solid ${jvTokens.primary} !important`,
+                },
               }}
             >
               {panes.map((p) => (
-                <Tab
-                  key={p.key}
-                  value={p.key}
-                  data-testid={`review-pane-tab-${p.key}`}
-                  label={(
-                    <Stack direction="row" alignItems="center" gap={0.5} component="span">
-                      <span>{p.label}</span>
-                      {p.badge}
-                    </Stack>
-                  )}
-                />
+                <ToggleButton key={p.key} value={p.key} data-testid={`review-pane-tab-${p.key}`}>
+                  <Stack direction="row" alignItems="center" gap={0.5} component="span">
+                    <span>{p.label}</span>
+                    {p.badge}
+                  </Stack>
+                </ToggleButton>
               ))}
-            </Tabs>
+            </ToggleButtonGroup>
           )}
           {/* 桌機：每一頁自己捲、底列固定；手機：整欄一起捲、底列 sticky 貼底。 */}
           <Box sx={{

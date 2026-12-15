@@ -230,6 +230,39 @@ describe('單據校對：唯一頂部列', () => {
       .forEach((id) => expect(screen.queryByTestId(id)).toBeNull());
   });
 
+  it('審查 1-1：未認領時頂部列有〔認領〕，流程分頁的 review-actions 裡也有一顆可按（不是空的動作列）', async () => {
+    setWidth(1920);
+    vi.mocked(energyHttp.get).mockImplementation(async (url: string) => {
+      if (url === '/e/bills/7') return { data: { ...bill, mode: 'act', executions: [{ id: 20, status: 'running', workflowKey: 'billApproval' }] } } as any;
+      if (url === '/e/executions/20/actions') return { data: { availableActions: [], claimable: true, claimedByMe: false, requirements: [] } } as any;
+      if (url === '/e/executions/20') return { data: { tasks: [{ id: 5, state: 'ready' }] } } as any;
+      return { data: [] } as any;
+    });
+    render(<MemoryRouter><BillDetailBody billId={7} /></MemoryRouter>);
+    const header = await screen.findByTestId('review-header');
+    await waitFor(() => expect(within(header).getByTestId('review-claim')).toBeTruthy());
+    // 全頁只有一顆 review-claim（頂部列）；動作列裡另一顆用自己的 testid
+    expect(screen.getAllByTestId('review-claim')).toHaveLength(1);
+    const actions = screen.getByTestId('review-actions');
+    const buttons = Array.from(actions.querySelectorAll('button')).map((b) => b.textContent ?? '');
+    expect(buttons.some((t) => t.includes('energy.myWork.claimAndStart'))).toBe(true);
+    expect(within(actions).getByTestId('review-claim-inline')).toBeTruthy();
+  });
+
+  it('審查 1-2：[role=tab] 只屬於「附件｜稽核｜血緣｜應付」子頁籤 —— 第 0 個是附件、第一個含「應付」的是應付紀錄', async () => {
+    setWidth(1920);
+    render(<MemoryRouter><BillDetailBody billId={7} /></MemoryRouter>);
+    await screen.findByTestId('review-header');
+    const tabs = Array.from(document.querySelectorAll('[role="tab"]')) as HTMLElement[];
+    expect(tabs).toHaveLength(4);
+    expect(tabs[0].textContent).toContain('energy.review.tabAttachments');
+    const payout = tabs.find((t) => /應付|Payout/i.test(t.textContent ?? ''));
+    expect(payout?.textContent).toContain('energy.review.tabPayouts');
+    // 右欄三個分頁是按鈕組（aria-pressed），不是 role=tab
+    expect(screen.getByTestId('review-pane-tab-extras').getAttribute('role')).not.toBe('tab');
+    expect(screen.getByTestId('review-pane-tab-extras').getAttribute('aria-pressed')).toBe('false');
+  });
+
   it('沒指認案場：單行警示條帶指認鈕，送審鈕停用', async () => {
     setWidth(1920);
     vi.mocked(energyHttp.get).mockImplementation(async (url: string) => (url === '/e/bills/7'

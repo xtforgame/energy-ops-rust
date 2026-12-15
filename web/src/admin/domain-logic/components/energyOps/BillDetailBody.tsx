@@ -836,16 +836,33 @@ const BillDetailBody: React.FC<BillDetailBodyProps> = ({
    *
    * 「並處理下一筆」是**主要按鈕**：目標是把佇列清空，不是回到列表。
    */
+  /**
+   * 流程分頁裡的〔認領並開始處理〕—— 跟頂部列那一顆（`review-claim`／`queue-claim`）打同一個 `claimAndStart`。
+   *
+   * 頂部列那顆是主要入口（全頁只有一份 testid）；這裡再放一顆是因為**動作列本身不能是空的**：
+   * 未認領時 `review-actions` 裡沒有任何按鈕，看起來就是死路一條
+   * （crawler `modes` ③-c 也用 `[data-testid="review-actions"] button` 判斷「有出口可按」）。
+   * 用另一個 testid，避免同一個探針在頁面上出現兩次。
+   */
+  const claimInline = (testId: string) => (
+    <>
+      <Button variant="outlined" size="small" data-testid={testId} onClick={claimAndStart} sx={{ whiteSpace: 'nowrap' }}>
+        {translate('energy.myWork.claimAndStart')}
+      </Button>
+      <Typography variant="caption" color="text.secondary" data-testid="review-claim-hint">
+        先看原檔與欄位，再認領；頂部列也有同一顆。
+      </Typography>
+    </>
+  );
+
   const queueActionBar = () => {
     if (!queue) return null;
     // 還沒認領 —— 先讓他看，看完再認領。
     // 〔認領並開始處理〕在**頂部列**（`queue-claim`，全頁只有一顆）—— 這裡只說下一步。
     if (queue.claimable && !queue.claimedByMe) {
       return (
-        <Stack direction="row" gap={1} flexWrap="wrap" data-testid="queue-actions">
-          <Typography variant="body2" color="text.secondary" data-testid="review-claim-hint">
-            看完原檔與欄位後，按上方「{translate('energy.myWork.claimAndStart')}」開始處理。
-          </Typography>
+        <Stack direction="row" gap={1} flexWrap="wrap" alignItems="center" data-testid="queue-actions">
+          {claimInline('queue-claim-inline')}
         </Stack>
       );
     }
@@ -1544,9 +1561,9 @@ const BillDetailBody: React.FC<BillDetailBodyProps> = ({
               queue ? queueActionBar() : (
                 // 還沒認領：〔認領並開始處理〕在頂部列（`review-claim`），這裡不畫按了會 403 的動作。
                 claimState?.claimable && !claimState.claimedByMe ? (
-                  <Typography variant="body2" color="text.secondary" data-testid="review-claim-hint">
-                    看完原檔與欄位後，按上方「{translate('energy.myWork.claimAndStart')}」開始處理。
-                  </Typography>
+                  <Stack direction="row" gap={1} flexWrap="wrap" alignItems="center">
+                    {claimInline('review-claim-inline')}
+                  </Stack>
                 ) : (
                   <ActionBar actions={actions} blocked={blocked} onAction={(a) => fireAction(a)} />
                 )
