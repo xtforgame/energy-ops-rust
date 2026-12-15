@@ -267,7 +267,7 @@ T-11 cross-period bills (2026-11-26): a bill whose billing period is valid but f
 
 | 方法 | 路徑 | 閘 | 說明 | 程式 |
 |---|---|---|---|---|
-| POST | `E/ingest-batches/{batchId}/mail-source` | FLOW_ACT | 收信工具回報這一批原檔的郵件來源。body `{ mailSources: [{ messageId, receivedDate \| receivedAt }] }`；`receivedAt` 為 RFC 3339 時換算台灣日期。與既有 `data.mailSources` 去重合併，回 `{ updated: true }`。錯誤：400 `mail_sources_required`（不是陣列）／`too_many_mail_sources`（超過 50）／`mail_message_id_required`／`invalid_mail_received_date`；批次不屬於本組織 403／404（`batch_in_org`）。 | `ingest/handlers.rs::set_mail_source`、`ingest/mail_dates.rs`（30ccf7f 前後、fef1d49） |
+| POST | `E/ingest-batches/{batchId}/mail-source` | FLOW_ACT | 收信工具回報這一批原檔的郵件來源。body `{ mailSources: [{ messageId, receivedDate \| receivedAt }] }`；`receivedAt` 為 RFC 3339 時換算台灣日期。與既有 `data.mailSources` 去重合併，回 `{ updated: true }`。錯誤：400 `mail_sources_required`（不是陣列）／`too_many_mail_sources`（超過 50）／`mail_message_id_required`／`invalid_mail_received_date`；批次不存在 404 `batch_not_found`、屬於別的組織 403 `batch_not_in_org`。 | `ingest/handlers.rs::set_mail_source`、`ingest/mail_dates.rs`（30ccf7f 前後、fef1d49） |
 | POST | `E/stations/{stationId}/rent-invoice` | `energy:attachment:upload` ＋ FLOW_ACT | 上傳租金代付案（恩富三案）的 ERP 發票 PDF，附件歸屬「租金案場」（`tbl_energy_attachment.rent_station_id`，migration 0118），存放前綴 `energy/rent/{stationId}/`。multipart `file` 或直傳 JSON（同 `uploads/sign` 流程）。只收 `application/pdf`、副檔名 `.pdf`、檔頭 `%PDF-`，否則 422 `invalid_invoice_pdf`；案場不存在 404 `station_not_found`；其餘上傳錯誤同附件上傳（415／413／409 配額）。回附件摘要（同 `POST E/executions/{id}/attachments`）。 | `attachments/handlers.rs::rent_invoice`（d0e73ca） |
 
 ## 認證與安全入口（ac0ae5b）
