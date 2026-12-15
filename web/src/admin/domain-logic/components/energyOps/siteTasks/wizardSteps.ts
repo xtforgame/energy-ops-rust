@@ -44,8 +44,10 @@ export function stepsDone(item: SiteReadiness | null | undefined): boolean[] {
   if (!item) return [false, false, false, false, false];
   const ctx = item.context ?? {};
   const na = rentNotApplicable(item);
-  const hasOwners = (ctx.allocationOwnerIds ?? []).length > 0;
-  const hasContract = !!ctx.contract;
+  // 後端的首次建檔進度（`onboarding`）說還缺地主／合約時，以它為準。
+  const ob = item.onboarding?.task;
+  const hasOwners = (ctx.allocationOwnerIds ?? []).length > 0 && ob !== 'landowner';
+  const hasContract = !!ctx.contract && ob !== 'contract' && ob !== 'landowner';
   const ruleOk = ctx.ruleStatus === 'confirmed' || isR0(item) || na
     || item.rent.state === 'ready' || item.rent.state === 'waitBill';
   const efOk = (item.bill?.handoff?.missing ?? []).length === 0;

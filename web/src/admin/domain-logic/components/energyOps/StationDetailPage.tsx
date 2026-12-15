@@ -5,7 +5,7 @@ import * as React from 'react';
 import {
   Box, Card, CardContent, Typography, Table, TableHead, TableBody, TableRow, TableCell,
   Stack, Chip, IconButton, Button, Alert, TextField, Dialog, DialogTitle, DialogContent, DialogActions,
-  MenuItem, Select, InputLabel, FormControl, Link,
+  MenuItem, Select, InputLabel, FormControl, Link, Paper, Tab, Tabs,
 } from '@mui/material';
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import RefreshIcon from '@mui/icons-material/Refresh';
@@ -18,15 +18,15 @@ import { apiErrorCode } from '../../../dataProvider/apiError';
 import {
   EnergyPageFrame, EmptyRow, StatusChip, Money, Period, jvTokens, useCanManageMasters,
 } from './shared';
-import { billListRoute, billRoute, executionListRoute, landownerRoute, myWorkRoute, stationRoute } from './routes';
-import { rentRuleManageRoute } from './rentRule/routes';
+import { billListRoute, billRoute, executionListRoute, landownerRoute, myWorkRoute } from './routes';
 // 綁定的三個具名動作（`FRONTEND.md §2.84`）——這一頁是動作的家。
 import BindingActions, { type BindingKind } from './BindingActions';
 import RentCycle from './RentCycle';
 import RentApplication from './RentApplication';
 import EasyFlowDefaultsSection from './EasyFlowDefaultsSection';
-import { ActionButtons, myActions, useSiteReadiness, type SiteAction, type SiteReadiness } from './SiteLanes';
-import { DetailSection, SubBlock } from './DetailSection';
+import { ActionButtons, myActions, useSiteReadiness, type Lane, type SiteAction, type SiteReadiness, type TaskKey } from './SiteLanes';
+import { LANE_TONE, ReadinessPill, SectionCard, StepProgressChip } from './uiKit';
+import { WIZARD_STEPS, progressCount, resumeStep, stepsDone } from './siteTasks/wizardSteps';
 import { ShortCell } from './SiteRow';
 import { billShort, rentShort } from './siteStatus';
 import { SiteTaskPanel } from './siteTasks/SiteTaskPanel';
@@ -749,12 +749,21 @@ const StationDetailPage: React.FC = () => {
 
   /** 這一區（電費／租金）我能做的動作；建檔進度那一步算在租金區（缺地主、缺合約都是租金那條線）。 */
   const laneActions = (lane: 'bill' | 'rent') => (it ? myActions(it, perms).filter((a) => (lane === 'bill' ? a.lane === 'bill' : a.lane !== 'bill')) : []);
+  /** 卡 20261216-0630：建檔任務（含建立／續作租金規則）一律開同一套 5 步 Wizard 並直達該步；待指認仍到電費單頁。 */
   const openAction = (a: SiteAction) => {
     if (!it) return;
     if (a.task === 'pendingMatch') navigate(billListRoute({ tab: 'pendingMatch' }));
-    else if (a.task === 'rentRule') navigate(rentRuleManageRoute(it.stationId, stationRoute(it.stationId)));
     else setTask({ item: it, action: a });
   };
+  const openStep = (step: number) => {
+    if (!it) return;
+    const t = STEP_TASK[step] ?? 'landowner';
+    setTask({ item: it, action: { owner: 'builder', task: t, label: '繼續補齊', lane: 'onboarding' } });
+  };
+  const doneArr = stepsDone(it);
+  const progress = it ? progressCount(it) : 0;
+  const resume = it ? resumeStep(it) : null;
+  const [tab, setTab] = React.useState<DetailTab>('overview');
 
   if (!data && !loading) {
     return (
@@ -764,108 +773,184 @@ const StationDetailPage: React.FC = () => {
     );
   }
 
+  const recentBills: any[] = data?.recentBills ?? [];
+  const events: any[] = data?.upcomingEvents ?? [];
+  const contracts: any[] = data?.contracts ?? [];
+  const missingTodo = it ? WIZARD_STEPS.map((s, i) => ({ n: i + 1, label: s.label, done: doneArr[i] })).filter((x) => !x.done) : [];
+  const flags = it ? [...it.bill.flags, ...it.rent.flags] : [];
+
+  const billTable = (rows: any[], testId: string) => (
+    <Box sx={{ overflowX: 'auto' }}>
+      <Table size="small">
+        <TableHead>
+          <TableRow>
+            <TableCell>{translate('energy.bills.period')}</TableCell>
+            <TableCell align="right">{translate('energy.bills.amount')}</TableCell>
+            <TableCell>{translate('energy.bills.reviewStatus')}</TableCell>
+          </TableRow>
+        </TableHead>
+        <TableBody>
+          {rows.length ? rows.map((b: any) => (
+            <TableRow key={b.id} hover sx={{ cursor: 'pointer' }} data-testid={testId} onClick={() => navigate(billRoute(b.id))}>
+              <TableCell><Period from={b.billingPeriodStart} to={b.billingPeriodEnd} /></TableCell>
+              <TableCell align="right"><Money value={b.totalAmount} /></TableCell>
+              <TableCell><StatusChip i18nKey="energy.reviewStatus" value={b.reviewStatus} /></TableCell>
+            </TableRow>
+          )) : <EmptyRow colSpan={3} />}
+        </TableBody>
+      </Table>
+    </Box>
+  );
+  const eventTable = (rows: any[], testId: string, rowTestId: string) => (
+    <Box sx={{ overflowX: 'auto' }}>
+      <Table size="small" data-testid={testId}>
+        <TableHead>
+          <TableRow>
+            <TableCell>{translate('energy.events.date')}</TableCell>
+            <TableCell>{translate('energy.events.title')}</TableCell>
+            <TableCell>{translate('energy.events.status')}</TableCell>
+          </TableRow>
+        </TableHead>
+        <TableBody>
+          {rows.length ? rows.map((e: any) => (
+            <TableRow key={e.id} data-testid={rowTestId}>
+              <TableCell sx={{ fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>{e.eventDate}</TableCell>
+              <TableCell>{e.title}</TableCell>
+              <TableCell><StatusChip i18nKey="energy.eventStatus" value={e.status} /></TableCell>
+            </TableRow>
+          )) : <EmptyRow colSpan={3} />}
+        </TableBody>
+      </Table>
+    </Box>
+  );
+  const panel = (key: DetailTab, testId: string, children: React.ReactNode) => (
+    <Box role="tabpanel" id={`station-panel-${key}`} aria-labelledby={`station-tab-${key}`} data-testid={`station-panel-${key}`}
+      data-section={testId} hidden={tab !== key} sx={{ display: tab === key ? 'block' : 'none', minWidth: 0 }}>
+      <Box data-testid={testId} sx={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 }}>{children}</Box>
+    </Box>
+  );
+  const flat = (title: React.ReactNode, children: React.ReactNode, testId?: string, actions?: React.ReactNode) => (
+    <SectionCard title={title} testId={testId} actions={actions} sx={flatSx}>{children}</SectionCard>
+  );
+
   return (
     <EnergyPageFrame orgId={orgId} denied={denied} loading={loading}>
-      {/* 窄畫面：名稱與運轉中一行，編輯／重新整理換到下一行（不把名稱擠成直排）。 */}
-      <Stack direction="row" alignItems="center" justifyContent="space-between" flexWrap="wrap" rowGap={0.5} mb={2}>
-        <Stack direction="row" alignItems="center" gap={1} sx={{ minWidth: 0 }}>
-          <IconButton onClick={() => navigate('/energyLandownerConsole')}><ArrowBackIcon /></IconButton>
-          <Typography variant="h6" data-testid="station-name">{data?.name}</Typography>
-          <StatusChip i18nKey="energy.stationStatus" value={data?.status} />
+      {/* 卡 20261216-0630：精簡英雄卡——案場名＋狀態＋建檔進度；電號／專案編號／座標一行摘要；右上編輯、繼續補齊、刷新。 */}
+      <Paper elevation={1} data-testid="station-hero" sx={{ p: { xs: 2, md: 2.5 }, mb: 2, borderRadius: `${jvTokens.radiusCard}px` }}>
+        <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', columnGap: 2, rowGap: 1.25 }}>
+          <Stack direction="row" alignItems="center" gap={1} sx={{ minWidth: 0, flex: '1 1 260px' }}>
+            <IconButton onClick={() => navigate('/energyStationConsole')} aria-label="回案場清單" data-testid="station-back"><ArrowBackIcon /></IconButton>
+            <Box sx={{ minWidth: 0 }}>
+              <Stack direction="row" alignItems="center" gap={1} sx={{ flexWrap: 'wrap', rowGap: 0.5 }}>
+                <Typography variant="h5" component="h1" data-testid="station-name" sx={{ fontSize: { xs: 19, md: 22 }, overflowWrap: 'anywhere' }}>{data?.name}</Typography>
+                <StatusChip i18nKey="energy.stationStatus" value={data?.status} />
+                {it && <StepProgressChip done={progress} testId="station-progress" />}
+              </Stack>
+            </Box>
+          </Stack>
+          <Stack direction="row" alignItems="center" gap={1} sx={{ flexWrap: 'wrap', rowGap: 1, justifyContent: 'flex-end' }} data-testid="station-hero-actions">
+            {/* 卡 20261209-1202：「編輯案場資料」從列表移到這裡。 */}
+            {readiness.data?.canManage && <Button size="small" variant="outlined" href={`#/energyStationConsole?edit=${id}`} data-testid="station-edit">編輯基本資料</Button>}
+            {readiness.data?.canManage && resume && (
+              <Button size="small" variant="contained" onClick={() => openStep(resume)} data-testid="station-continue">繼續補齊（第 {resume} 步）</Button>
+            )}
+            <IconButton onClick={() => { load(); readiness.reload(); }} disabled={loading} aria-label="刷新" data-testid="station-refresh"><RefreshIcon /></IconButton>
+          </Stack>
+        </Box>
+        <Stack direction="row" columnGap={3} rowGap={0.5} flexWrap="wrap" alignItems="center" mt={1.25} data-testid="station-basic-summary">
+          <Typography variant="body2" color="text.secondary">
+            電號：<Box component="span" sx={{ color: 'text.primary', fontVariantNumeric: 'tabular-nums' }}>{data?.customerNumber ?? '—'}{it?.context?.meterCount > 1 ? `（共 ${it.context.meterCount} 個）` : ''}</Box>
+          </Typography>
+          <Typography variant="body2" color="text.secondary">
+            專案編號：<Box component="span" sx={{ color: 'text.primary', fontVariantNumeric: 'tabular-nums' }}>{it?.projectCode ?? data?.projectCode ?? '—'}</Box>
+          </Typography>
+          <Typography variant="body2" color="text.secondary">
+            {translate('energy.dashboard.coords')}：
+            <Box component="span" sx={{ color: 'text.primary', fontVariantNumeric: 'tabular-nums' }}>
+              {data?.latitude && data?.longitude
+                ? `${Number(data.latitude).toFixed(4)}, ${Number(data.longitude).toFixed(4)}` : '—'}
+            </Box>
+          </Typography>
         </Stack>
-        <Stack direction="row" alignItems="center" gap={1}>
-          {/* 卡 20261209-1202：「編輯案場資料」從列表移到這裡（列表一列只留一個下一步）。 */}
-          {readiness.data?.canManage && <Button size="small" href={`#/energyStationConsole?edit=${id}`} data-testid="station-edit" sx={{ whiteSpace: 'nowrap' }}>編輯案場資料</Button>}
-          <IconButton onClick={load} disabled={loading}><RefreshIcon /></IconButton>
-        </Stack>
-      </Stack>
-
-      {/* 卡 20261209-1202 第三輪：頁首只放案場本身（名稱＋運轉中＋編輯／重新整理）與一行摘要；
-          電費、租金各自一區，狀態與主操作貼在區段標題旁（不浮在兩區之間）。 */}
-      <Stack direction="row" columnGap={3} rowGap={0.5} flexWrap="wrap" alignItems="center" mb={1} data-testid="station-basic-summary">
-        <Typography variant="body2" color="text.secondary">
-          專案編號：<Box component="span" sx={{ color: 'text.primary', fontVariantNumeric: 'tabular-nums' }}>{it?.projectCode ?? data?.projectCode ?? '—'}</Box>
-        </Typography>
-        <Typography variant="body2" color="text.secondary">
-          {translate('energy.dashboard.coords')}：
-          <Box component="span" sx={{ color: 'text.primary', fontVariantNumeric: 'tabular-nums' }}>
-            {data?.latitude && data?.longitude
-              ? `${Number(data.latitude).toFixed(4)}, ${Number(data.longitude).toFixed(4)}` : '—'}
-          </Box>
-        </Typography>
-      </Stack>
+      </Paper>
       {task && <SiteTaskPanel base={base} task={task} onClose={() => setTask(null)} onChanged={() => { readiness.reload(); load(); setRefresh((n) => n + 1); }} />}
 
-      <DetailSection
-        title="電費" testId="station-bill-section"
-        status={it ? <BillStatus item={it} /> : null}
-        actions={laneActions('bill').length ? <ActionButtons actions={laneActions('bill')} onAction={openAction} max={3} /> : null}
-      >
-        {id && <MetersSection key={`m-${refresh}`} orgId={orgId} stationId={Number(id)} onDone={() => { loadBindings(); load(); readiness.reload(); }} />}
-        {/* 卡 20261126-0214：EasyFlow 預設值在案場層。 */}
-        {id && <EasyFlowDefaultsSection key={`ef-${refresh}`} orgId={orgId} stationId={Number(id)} />}
-        {/* 兩條效期軸（流程、策略） */}
-        {renderAxis('energy.stations.workflowAxis', data?.workflowAxis ?? [], 'workflow-axis', 'workflow')}
-        {renderAxis('energy.stations.strategyAxis', data?.strategyAxis ?? [], 'strategy-axis', 'rating')}
-        <Card>
-          <CardContent>
-            <Stack direction="row" alignItems="center" justifyContent="space-between" mb={1}>
-              <Typography variant="subtitle1">
-                {translate('energy.landowners.tabBills')}（{data?.recentBills?.length ?? 0}）
-              </Typography>
-              {/* 「最近的單」只是**最近的** —— 不能讓人以為這個案場就這幾張。
-                  「看全部」帶著 `stationId` 去 P2（那裡才看得到保證金那類）。 */}
-              <Button
-                size="small"
-                data-testid="station-all-executions"
-                onClick={() => navigate(executionListRoute({ status: 'running', stationId: id }))}
-              >
-                {translate('energy.workflows.seeAll')}
-              </Button>
-            </Stack>
-            <Table size="small">
-              <TableHead>
-                <TableRow>
-                  <TableCell>{translate('energy.bills.period')}</TableCell>
-                  <TableCell align="right">{translate('energy.bills.amount')}</TableCell>
-                  <TableCell>{translate('energy.bills.reviewStatus')}</TableCell>
-                </TableRow>
-              </TableHead>
-              <TableBody>
-                {(data?.recentBills ?? []).length ? data.recentBills.map((b: any) => (
-                  <TableRow
-                    key={b.id}
-                    hover
-                    sx={{ cursor: 'pointer' }}
-                    data-testid="station-bill"
-                    onClick={() => navigate(billRoute(b.id))}
-                  >
-                    <TableCell><Period from={b.billingPeriodStart} to={b.billingPeriodEnd} /></TableCell>
-                    <TableCell align="right"><Money value={b.totalAmount} /></TableCell>
-                    <TableCell><StatusChip i18nKey="energy.reviewStatus" value={b.reviewStatus} /></TableCell>
-                  </TableRow>
-                )) : <EmptyRow colSpan={3} />}
-              </TableBody>
-            </Table>
-          </CardContent>
-        </Card>
-      </DetailSection>
+      {/* 電費線｜租金線並排：現在能不能跑、卡在哪、缺什麼、直達該步驟。 */}
+      <Box data-testid="station-lanes" sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: '1fr 1fr' }, gap: 2, mb: 2.5 }}>
+        <LaneCard title="電費線" lane={it?.bill} testId="station-lane-bill"
+          status={it ? <BillStatus item={it} /> : null}
+          missing={it ? [...it.bill.missing, ...(it.bill.handoff?.missing ?? [])].map((m) => m.label) : []}
+          actions={laneActions('bill').length ? <ActionButtons actions={laneActions('bill')} onAction={openAction} max={3} /> : null} />
+        <LaneCard title="租金線" lane={it?.rent} testId="station-lane-rent"
+          status={it ? <RentStatus item={it} landowner={data?.landowner ?? null} onLandowner={(lid) => navigate(landownerRoute(lid))} /> : null}
+          missing={it ? it.rent.missing.map((m) => m.label) : []}
+          actions={laneActions('rent').length ? <ActionButtons actions={laneActions('rent')} onAction={openAction} max={3} /> : null} />
+      </Box>
 
-      <DetailSection
-        title="租金" testId="station-rent-section"
-        status={it ? <RentStatus item={it} landowner={data?.landowner ?? null} onLandowner={(lid) => navigate(landownerRoute(lid))} /> : null}
-        actions={laneActions('rent').length ? <ActionButtons actions={laneActions('rent')} onAction={openAction} max={3} /> : null}
-      >
-        {id && <StationRentRules key={`rr-${refresh}`} base={base} stationId={Number(id)} primaryShown={laneActions('rent').some((a) => a.task === 'rentRule')} primaryRuleId={laneActions('rent').some((a) => a.task === 'rentRule') ? (it?.context?.ruleId ?? null) : null} />}
-        {id && <AllocationsSection key={`al-${refresh}`} orgId={orgId} stationId={Number(id)} />}
+      {/* 5 個頁籤：CSS 切換、內容全部保持掛載（零資訊遺漏、表單草稿不因切頁消失）。 */}
+      <Paper elevation={1} sx={{ borderRadius: `${jvTokens.radiusCard}px`, mb: 2, overflow: 'hidden' }}>
+        <Tabs value={tab} onChange={(_, v) => setTab(v)} variant="scrollable" scrollButtons={false} data-testid="station-tabs"
+          sx={{ px: 1, '& .MuiTab-root': { px: 2 } }}>
+          {DETAIL_TABS.map((t) => (
+            <Tab key={t.key} value={t.key} label={t.label} id={`station-tab-${t.key}`} aria-controls={`station-panel-${t.key}`} data-testid={`station-tab-${t.key}`} />
+          ))}
+        </Tabs>
+      </Paper>
+
+      {panel('overview', 'station-overview-section', <>
+        {flat('缺件與待辦', (
+          <Stack gap={1} data-testid="station-todo-list">
+            {missingTodo.length === 0 && flags.length === 0 && <Typography variant="body2" color="text.secondary">五步建檔都齊了，沒有待辦。</Typography>}
+            {missingTodo.map((m) => (
+              <Stack key={m.n} direction="row" alignItems="center" justifyContent="space-between" gap={1} data-testid="station-todo" sx={{ py: 0.5, borderBottom: `1px solid ${jvTokens.rowHairline}`, flexWrap: 'wrap', rowGap: 0.5 }}>
+                <Stack direction="row" alignItems="center" gap={1} sx={{ minWidth: 0 }}>
+                  <ReadinessPill tone="todo" label={`第 ${m.n} 步`} />
+                  <Typography variant="body2">{m.label}</Typography>
+                </Stack>
+                {readiness.data?.canManage && <Button size="small" variant="outlined" onClick={() => openStep(m.n)} data-testid={`station-todo-open-${m.n}`}>去補這一步</Button>}
+              </Stack>
+            ))}
+            {flags.map((f) => (
+              <Typography key={f.key} variant="body2" data-flag={f.key} title={f.detail} sx={{ color: jvTokens.caption }}>・{f.label}{f.detail ? `：${f.detail}` : ''}</Typography>
+            ))}
+          </Stack>
+        ), 'station-overview-todo')}
+        <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', lg: '1fr 1fr' }, gap: 2 }}>
+          {flat(`近期電費單（${recentBills.length}）`, billTable(recentBills.slice(0, 5), 'station-overview-bill'), 'station-overview-bills',
+            <Button size="small" onClick={() => setTab('bill')} data-testid="station-overview-to-bill">看電費與電號</Button>)}
+          {flat(`近期未來事件（${events.length}）`, eventTable(events.slice(0, 5), 'station-overview-events', 'station-overview-event-row'), 'station-overview-events-card',
+            <Button size="small" onClick={() => setTab('events')} data-testid="station-overview-to-events">看全部事件</Button>)}
+        </Box>
+      </>)}
+
+      {panel('bill', 'station-bill-section', <>
+        <Box sx={flatSx}>
+          {id && <MetersSection key={`m-${refresh}`} orgId={orgId} stationId={Number(id)} onDone={() => { loadBindings(); load(); readiness.reload(); }} />}
+        </Box>
+        {/* 卡 20261126-0214：EasyFlow 預設值在案場層。 */}
+        <Box sx={flatSx}>{id && <EasyFlowDefaultsSection key={`ef-${refresh}`} orgId={orgId} stationId={Number(id)} />}</Box>
+        {/* 兩條效期軸（流程、策略） */}
+        <Box sx={flatSx}>
+          {renderAxis('energy.stations.workflowAxis', data?.workflowAxis ?? [], 'workflow-axis', 'workflow')}
+          {renderAxis('energy.stations.strategyAxis', data?.strategyAxis ?? [], 'strategy-axis', 'rating')}
+        </Box>
+        {flat(`${translate('energy.landowners.tabBills')}（${recentBills.length}）`, billTable(recentBills, 'station-bill'), 'station-recent-bills',
+          // 「最近的單」只是最近的；「看全部」帶著 stationId 去流程單清單。
+          <Button size="small" data-testid="station-all-executions" onClick={() => navigate(executionListRoute({ status: 'running', stationId: id }))}>
+            {translate('energy.workflows.seeAll')}
+          </Button>)}
+      </>)}
+
+      {panel('owners', 'station-owners-section', <>
+        <Box sx={flatSx}>{id && <AllocationsSection key={`al-${refresh}`} orgId={orgId} stationId={Number(id)} />}</Box>
         {/* 卡 E S5：合約時間軸（簽約、起、迄、續約提醒、生效中）。 */}
-        <Card sx={{ mb: 2 }}>
-          <CardContent>
-            <Typography variant="subtitle1" mb={1}>{translate('energy.stations.contractTimeline')}</Typography>
+        {flat(translate('energy.stations.contractTimeline'), (
+          <Box sx={{ overflowX: 'auto' }}>
             <Table size="small" data-testid="contract-timeline">
               <TableHead>
                 <TableRow>
                   <TableCell>{translate('energy.contracts.no')}</TableCell>
+                  <TableCell>租金類型</TableCell>
                   <TableCell>{translate('energy.contracts.signedOn')}</TableCell>
                   <TableCell>{translate('energy.stations.validFrom')}</TableCell>
                   <TableCell>{translate('energy.stations.validTo')}</TableCell>
@@ -874,66 +959,104 @@ const StationDetailPage: React.FC = () => {
                 </TableRow>
               </TableHead>
               <TableBody>
-                {(data?.contracts ?? []).length ? data.contracts.map((c: any) => (
+                {contracts.length ? contracts.map((c: any) => (
                   <TableRow key={c.id} data-testid="contract-timeline-row">
                     <TableCell><Typography variant="body2" fontWeight={600}>{c.contractNo}</Typography></TableCell>
+                    <TableCell>{c.rentCalcCode || '—'}</TableCell>
                     <TableCell>{c.signedOn || '—'}</TableCell>
                     <TableCell>{c.validFrom}</TableCell>
                     <TableCell>{c.validTo || translate('energy.stations.openEnded')}</TableCell>
                     <TableCell>{c.renewalRemindOn || '—'}</TableCell>
                     <TableCell>
                       {c.active && (
-                        <Chip
-                          size="small" data-testid="contract-timeline-active"
-                          label={translate('energy.stations.activeNow')}
-                          sx={{ background: jvTokens.primary, color: '#fff', fontWeight: 600, height: 20 }}
-                        />
+                        <Chip size="small" data-testid="contract-timeline-active" label={translate('energy.stations.activeNow')}
+                          sx={{ background: jvTokens.primary, color: '#fff', fontWeight: 600, height: 20 }} />
                       )}
-                      <RentCycle base={base} contractId={c.id} stationId={Number(id)} rentCalcCode={c.rentCalcCode} />
                     </TableCell>
                   </TableRow>
-                )) : <EmptyRow colSpan={6} />}
+                )) : <EmptyRow colSpan={7} />}
               </TableBody>
             </Table>
-          </CardContent>
-        </Card>
-        {id && (
-          <SubBlock title="租金付款" testId="station-rent-payment">
-            <Stack direction="row" gap={1} flexWrap="wrap" alignItems="center">
-              <RentPaymentPreview key={`rp-${refresh}`} base={base} stationId={Number(id)} />
-              <RentApplication key={`ra-${refresh}`} base={base} stationId={Number(id)} />
-            </Stack>
-          </SubBlock>
-        )}
-      </DetailSection>
+          </Box>
+        ), 'station-contracts', <Button size="small" onClick={() => navigate('/energyContractConsole')} data-testid="station-open-contracts">合約頁（附件、修改）</Button>)}
+      </>)}
 
-      <DetailSection title="未來事件" testId="station-events-section">
+      {panel('rent', 'station-rent-section', <>
+        <Box sx={flatSx}>
+          {id && <StationRentRules key={`rr-${refresh}`} base={base} stationId={Number(id)} primaryShown={laneActions('rent').some((a) => a.task === 'rentRule')} primaryRuleId={laneActions('rent').some((a) => a.task === 'rentRule') ? (it?.context?.ruleId ?? null) : null} />}
+        </Box>
+        {/* 合約期數試算（RentCycle 依合約逐份掛）。 */}
+        {flat('合約期數試算', (
+          <Stack gap={1} data-testid="station-rent-cycles">
+            {contracts.length ? contracts.map((c: any) => (
+              <Stack key={c.id} direction="row" alignItems="center" gap={1.5} sx={{ flexWrap: 'wrap', rowGap: 0.5, py: 0.5, borderBottom: `1px solid ${jvTokens.rowHairline}` }}>
+                <Typography variant="body2" fontWeight={600} sx={{ minWidth: 120 }}>{c.contractNo}</Typography>
+                <Typography variant="body2" color="text.secondary" sx={{ fontVariantNumeric: 'tabular-nums' }}>{c.validFrom}～{c.validTo || translate('energy.stations.openEnded')}</Typography>
+                <RentCycle base={base} contractId={c.id} stationId={Number(id)} rentCalcCode={c.rentCalcCode} />
+              </Stack>
+            )) : <Typography variant="body2" color="text.secondary">還沒有合約；先在「地主與合約」或 Wizard 第 3 步補合約。</Typography>}
+          </Stack>
+        ), 'station-rent-cycle-card')}
+        {id && flat('租金付款預覽與申請', (
+          <Stack direction="row" gap={1} flexWrap="wrap" alignItems="center" data-testid="station-rent-payment">
+            <RentPaymentPreview key={`rp-${refresh}`} base={base} stationId={Number(id)} />
+            <RentApplication key={`ra-${refresh}`} base={base} stationId={Number(id)} />
+          </Stack>
+        ), 'station-rent-payment-card')}
+      </>)}
+
+      {panel('events', 'station-events-section', <>
         {/* 卡 E S5：未來事件（本案場或掛在本案場合約上的事件，今天起 20 筆）。 */}
-        <Card sx={{ mb: 2 }}>
-          <CardContent>
-              <Table size="small" data-testid="station-upcoming-events">
-              <TableHead>
-                <TableRow>
-                  <TableCell>{translate('energy.events.date')}</TableCell>
-                  <TableCell>{translate('energy.events.title')}</TableCell>
-                  <TableCell>{translate('energy.events.status')}</TableCell>
-                </TableRow>
-              </TableHead>
-              <TableBody>
-                {(data?.upcomingEvents ?? []).length ? data.upcomingEvents.map((e: any) => (
-                  <TableRow key={e.id} data-testid="station-upcoming-event-row">
-                    <TableCell sx={{ fontVariantNumeric: 'tabular-nums' }}>{e.eventDate}</TableCell>
-                    <TableCell>{e.title}</TableCell>
-                    <TableCell><StatusChip i18nKey="energy.eventStatus" value={e.status} /></TableCell>
-                  </TableRow>
-                )) : <EmptyRow colSpan={3} />}
-              </TableBody>
-            </Table>
-          </CardContent>
-        </Card>
-      </DetailSection>
+        {flat(`全部未來事件（${events.length}）`, eventTable(events, 'station-upcoming-events', 'station-upcoming-event-row'), 'station-events-card')}
+        {flat('電費單與流程單', (
+          <Stack direction="row" gap={1} sx={{ flexWrap: 'wrap', rowGap: 1 }}>
+            <Button variant="outlined" size="small" onClick={() => navigate(billListRoute({ stationId: id }))} data-testid="station-open-bills">全部電費單</Button>
+            <Button variant="outlined" size="small" onClick={() => navigate(executionListRoute({ stationId: id }))} data-testid="station-open-executions">全部流程單</Button>
+          </Stack>
+        ), 'station-records-card')}
+      </>)}
     </EnergyPageFrame>
   );
 };
+
+/** 卡 20261216-0630：案場詳情的 5 個頁籤。 */
+type DetailTab = 'overview' | 'bill' | 'owners' | 'rent' | 'events';
+const DETAIL_TABS: Array<{ key: DetailTab; label: string }> = [
+  { key: 'overview', label: '總覽與待辦' },
+  { key: 'bill', label: '電費與電號' },
+  { key: 'owners', label: '地主與合約' },
+  { key: 'rent', label: '租金規則與付款' },
+  { key: 'events', label: '全部事件與紀錄' },
+];
+/** Wizard 第幾步 → 任務鍵（詳情頁「繼續補齊」「去補這一步」直達用）。 */
+const STEP_TASK: Record<number, TaskKey> = { 2: 'landowner', 3: 'contract', 4: 'rentRule', 5: 'easyflow' };
+
+/** 頁籤內子元件原本各自是一張卡：統一成白卡＋細框；子標題同一層級、手機表格橫捲不擠字。 */
+const flatSx = {
+  '& .MuiCard-root': { mb: 0, '& + .MuiCard-root': { mt: 2 } },
+  '& .MuiCard-root > .MuiCardContent-root > .MuiTypography-h6, & .MuiCard-root > .MuiCardContent-root > .MuiTypography-subtitle1, & .MuiCard-root > .MuiCardContent-root > .MuiStack-root:first-of-type > .MuiTypography-h6, & .MuiCard-root > .MuiCardContent-root > .MuiStack-root:first-of-type > .MuiTypography-subtitle1':
+    { fontSize: 15, fontWeight: 700, lineHeight: 1.5 },
+  '& .MuiTable-root': { display: { xs: 'block', md: 'table' }, overflowX: 'auto' },
+  '& .MuiTableCell-root': { whiteSpace: { xs: 'nowrap', md: 'normal' } },
+};
+
+/** 電費線／租金線一張卡：狀態膠囊＋一句話＋缺什麼＋直達按鈕。 */
+const LaneCard: React.FC<{ title: string; lane?: Lane; status: React.ReactNode; missing: string[]; actions: React.ReactNode; testId: string }> = ({ title, lane, status, missing, actions, testId }) => (
+  <Paper elevation={1} data-testid={testId} data-state={lane?.state} sx={{ p: 2.25, borderRadius: `${jvTokens.radiusCard}px`, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 1 }}>
+    <Stack direction="row" alignItems="center" gap={1} sx={{ flexWrap: 'wrap', rowGap: 0.5 }}>
+      <Typography component="h2" sx={{ fontSize: 16, fontWeight: 700 }}>{title}</Typography>
+      {lane && <ReadinessPill tone={LANE_TONE[lane.state] ?? 'muted'} label={lane.label} state={lane.state} testId={`${testId}-pill`} />}
+    </Stack>
+    {lane && <Typography variant="body2" sx={{ color: jvTokens.text }} data-testid={`${testId}-text`}>{lane.text}</Typography>}
+    <Box sx={{ typography: 'body2', color: 'text.secondary', minWidth: 0 }}>{status}</Box>
+    {missing.length > 0 && (
+      <Stack direction="row" gap={0.75} alignItems="center" sx={{ flexWrap: 'wrap', rowGap: 0.5 }} data-testid={`${testId}-missing`}>
+        <Typography variant="body2" color="text.secondary">缺：</Typography>
+        {[...new Set(missing)].map((m) => <ReadinessPill key={m} tone="todo" label={m} />)}
+      </Stack>
+    )}
+    {actions && <Box sx={{ mt: 'auto', pt: 0.5 }}>{actions}</Box>}
+  </Paper>
+);
 
 export default StationDetailPage;
