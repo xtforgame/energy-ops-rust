@@ -253,6 +253,8 @@ export const CardTable: React.FC<{
           },
           '& tbody td:empty': { display: 'none' },
           ...labelRules,
+          // 整列只有一格跨欄（空狀態、可展開的明細列）：不畫成卡片框，收合時不留空白卡。
+          '& tbody tr:has(> td[colspan]:only-child)': { border: 0, bgcolor: 'transparent', px: 0, py: 0, mb: 0 },
           '& tbody td[colspan]': { display: 'block', textAlign: 'center !important', fontWeight: 400 },
           '& tbody td[colspan]::before': { content: 'none' },
         },
@@ -268,9 +270,14 @@ export const CardTable: React.FC<{
 /** 統計小卡：標題＋大數字（等寬）＋一行說明。 */
 export const StatCard: React.FC<{
   label: React.ReactNode; value: React.ReactNode; hint?: React.ReactNode; testId?: string; tone?: PillTone; onClick?: () => void;
-}> = ({ label, value, hint, testId, tone, onClick }) => (
+  /** 額外掛在外框上的屬性（例如 `data-kpi`） */
+  rootProps?: Record<string, string | number | undefined>;
+  valueTestId?: string;
+}> = ({ label, value, hint, testId, tone, onClick, rootProps, valueTestId }) => (
   <Paper
-    elevation={1} data-testid={testId} onClick={onClick}
+    elevation={1} {...rootProps} data-testid={testId} onClick={onClick}
+    role={onClick ? 'button' : undefined} tabIndex={onClick ? 0 : undefined}
+    onKeyDown={onClick ? (e: React.KeyboardEvent) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onClick(); } } : undefined}
     sx={{
       borderRadius: `${jvTokens.radiusCard}px`, px: 2, py: 1.5, minWidth: 0, height: '100%',
       cursor: onClick ? 'pointer' : 'default', '&:hover': onClick ? { borderColor: jvTokens.primary } : undefined,
@@ -278,7 +285,7 @@ export const StatCard: React.FC<{
   >
     <Typography sx={{ fontSize: 12.5, color: jvTokens.caption, fontWeight: 600, overflowWrap: 'anywhere' }}>{label}</Typography>
     <Typography
-      data-testid={testId ? `${testId}-value` : undefined}
+      data-testid={valueTestId ?? (testId ? `${testId}-value` : undefined)}
       sx={{ fontSize: 24, fontWeight: 700, lineHeight: 1.3, mt: 0.25, fontVariantNumeric: 'tabular-nums', overflowWrap: 'anywhere',
         color: tone && tone !== 'muted' && tone !== 'primary' ? TONE[tone].fg : jvTokens.text }}
     >
@@ -349,7 +356,7 @@ export const DetailTabPanel: React.FC<{ tabKey: string; current: string; prefix:
 /* ───────────────────────── StatusPill ───────────────────────── */
 
 const OK_STATES = /^(done|approved|completed|complete|archived|paid|submitted|active|ready|ok|duplicate|read|confirmed|passed|operating|success|succeeded|signed)$/i;
-const WAIT_STATES = /^(pending|waiting|queued|running|claimed|in_progress|inprogress|processing|copying|retry|draft|extracted|recognizing|submitting|awaiting_manual_submit|construction|scheduled|upcoming|unknown)$/i;
+const WAIT_STATES = /^(pending|waiting|queued|running|pendingReview|pendingMatch|pendingContract|claimed|in_progress|inprogress|processing|copying|retry|draft|extracted|recognizing|submitting|awaiting_manual_submit|construction|scheduled|upcoming|unknown)$/i;
 const TODO_STATES = /^(failed|rejected|needs_attention|error|aborted|abort_pending|overdue|abnormal|needs_metadata|archived_conflict|submission_unknown|unmatched|expired|returned|unpaid)$/i;
 const MUTED_STATES = /^(cancelled|canceled|closed|superseded|discarded|inactive|disabled|terminated|split|supporting|notApplicable|off)$/i;
 
@@ -369,8 +376,8 @@ export const StatusPill: React.FC<{ state?: string | null; label: React.ReactNod
 );
 
 /** 代號標章（R-A、E-B、RP-1…）：等寬小方膠囊，滑過看名稱。 */
-export const CodeChip: React.FC<{ code: string; name?: string; testId?: string }> = ({ code, name, testId }) => (
-  <Box component="span" data-testid={testId} title={name ? `${code} ${name}` : code}
+export const CodeChip: React.FC<{ code: string; name?: string; hint?: string; testId?: string }> = ({ code, name, hint, testId }) => (
+  <Box component="span" data-testid={testId} data-code={code} title={hint ? `${code} ${hint}` : name ? `${code} ${name}` : code}
     sx={{ display: 'inline-flex', alignItems: 'center', height: 22, px: 0.75, borderRadius: '6px', border: `1px solid ${jvTokens.track}`,
       bgcolor: jvTokens.hoverBg, color: jvTokens.primaryDark, fontSize: 12, fontWeight: 700, whiteSpace: 'nowrap', flexShrink: 0, fontVariantNumeric: 'tabular-nums' }}>
     {code}{name ? <Box component="span" sx={{ fontWeight: 500, ml: 0.5, color: jvTokens.textSecondary }}>{name}</Box> : null}

@@ -1,7 +1,7 @@
 import * as React from 'react';
 import {
-  Box, Card, CardContent, Typography, Table, TableHead, TableBody, TableRow, TableCell,
-  Stack, Tooltip, IconButton, ToggleButton, ToggleButtonGroup, TextField,
+  Box, Typography, Table, TableHead, TableBody, TableRow, TableCell,
+  Stack, Tooltip, IconButton, TextField,
   Dialog, DialogTitle, DialogContent, DialogActions, Button, MenuItem, Select, InputLabel, FormControl,
 } from '@mui/material';
 import RefreshIcon from '@mui/icons-material/Refresh';
@@ -11,6 +11,7 @@ import { useSearchParams } from 'react-router-dom';
 import { useSelection } from '@/platform/selection/store';
 import { apiErrorCode } from '../../../dataProvider/apiError';
 import { EnergyPageFrame, EmptyRow, StatusChip, jvTokens } from './shared';
+import { CardTable, FilterPills, OutlinedFields, PageHeader, SectionCard, StatCard, StatGrid } from './uiKit';
 
 interface CalendarEvent {
   id: number; eventDate: string; kind: string; title: string; status: string;
@@ -140,50 +141,63 @@ const CalendarPage: React.FC = () => {
   }, [events]);
 
   const cells = React.useMemo(() => buildMonthGrid(month), [month]);
+  const todayStr = new Date().toISOString().slice(0, 10);
+  const stat = {
+    pending: events.filter((e) => e.status === 'pending').length,
+    overdue: events.filter((e) => e.status === 'missed' || e.status === 'overdue').length,
+    done: events.filter((e) => e.status === 'done').length,
+  };
   const weekdayKeys = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
 
   return (
     <EnergyPageFrame orgId={orgId} denied={denied} loading={loading}>
-      <Stack direction="row" alignItems="center" justifyContent="space-between" mb={2} flexWrap="wrap" gap={1}>
-        <Typography variant="h6">{translate('energy.calendar.title')}</Typography>
-        <Stack direction="row" gap={1} alignItems="center">
-          <ToggleButtonGroup
-            size="small" exclusive value={view}
-            onChange={(_, v) => v && setView(v)}
-          >
-            <ToggleButton value="month" data-testid="calendar-view-month">
-              {translate('energy.calendar.viewMonth')}
-            </ToggleButton>
-            <ToggleButton value="list" data-testid="calendar-view-list">
-              {translate('energy.calendar.viewList')}
-            </ToggleButton>
-          </ToggleButtonGroup>
+      {/* 卡 20261216-0757（第 2 批）：統一頁首；月曆／清單改單行膠囊、月份圓角外框；四張統計小卡；內容一張白卡（清單手機卡片列）。 */}
+      <PageHeader
+        testId="calendar-page-header"
+        title={translate('energy.calendar.title')}
+        subtitle={view === 'month' ? `${month} 共 ${events.length} 件` : `接下來與過去的全部事件，共 ${events.length} 件`}
+        actions={<>
+          <FilterPills<'month' | 'list'>
+            value={view} onChange={setView} testId="calendar-view"
+            options={[
+              { key: 'month', label: translate('energy.calendar.viewMonth'), testId: 'calendar-view-month' },
+              { key: 'list', label: translate('energy.calendar.viewList'), testId: 'calendar-view-list' },
+            ]}
+          />
           {view === 'month' && (
-            <TextField
-              size="small" type="month" label={translate('energy.dashboard.month')}
-              InputLabelProps={{ shrink: true }}
-              value={month} onChange={(e) => setMonth(e.target.value)}
-              inputProps={{ 'data-testid': 'calendar-month' }}
-            />
+            <OutlinedFields>
+              <TextField
+                type="month" label={translate('energy.dashboard.month')}
+                InputLabelProps={{ shrink: true }} sx={{ width: 170 }}
+                value={month} onChange={(e) => setMonth(e.target.value)}
+                inputProps={{ 'data-testid': 'calendar-month' }}
+              />
+            </OutlinedFields>
           )}
           <Tooltip title={translate('ra.action.refresh')}>
-            <IconButton onClick={load} disabled={loading}><RefreshIcon /></IconButton>
+            <span><IconButton onClick={load} disabled={loading} aria-label={translate('ra.action.refresh')}><RefreshIcon /></IconButton></span>
           </Tooltip>
-        </Stack>
-      </Stack>
+        </>}
+      />
 
-      <Card>
-        <CardContent>
+      <StatGrid testId="calendar-stats" min={170}>
+        <StatCard testId="calendar-stat-all" label="事件" value={events.length} />
+        <StatCard testId="calendar-stat-pending" label="待處理" value={stat.pending} tone={stat.pending ? 'wait' : undefined} />
+        <StatCard testId="calendar-stat-overdue" label="逾期／錯過" value={stat.overdue} tone={stat.overdue ? 'todo' : undefined} />
+        <StatCard testId="calendar-stat-done" label="已完成" value={stat.done} tone={stat.done ? 'ok' : undefined} />
+      </StatGrid>
+
+      <SectionCard flush={view === 'list'} testId="calendar-body">
           {view === 'month' ? (
             <Box data-testid="calendar-grid">
-              <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', gap: 1, mb: 1 }}>
+              <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(7, minmax(0, 1fr))', gap: { xs: 0.5, md: 1 }, mb: 1 }}>
                 {weekdayKeys.map((w) => (
                   <Typography key={w} variant="caption" color="text.secondary" align="center">
                     {translate(`energy.calendar.weekday.${w}`)}
                   </Typography>
                 ))}
               </Box>
-              <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', gap: 1 }}>
+              <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(7, minmax(0, 1fr))', gap: { xs: 0.5, md: 1 } }}>
                 {cells.map((c, i) => (
                   <Box
                     // eslint-disable-next-line react/no-array-index-key
@@ -191,11 +205,11 @@ const CalendarPage: React.FC = () => {
                     data-testid={c.date ? 'calendar-day' : undefined}
                     data-date={c.date ?? undefined}
                     sx={{
-                      minHeight: 84,
-                      p: 0.75,
+                      minHeight: { xs: 64, md: 92 },
+                      p: { xs: 0.5, md: 0.75 }, minWidth: 0, overflow: 'hidden',
                       border: `1px solid ${c.date ? jvTokens.hairline : 'transparent'}`,
-                      borderRadius: 1,
-                      background: c.date ? '#fff' : 'transparent',
+                      borderRadius: '8px',
+                      background: c.date ? (c.date === todayStr ? jvTokens.hoverBg : '#fff') : 'transparent',
                     }}
                   >
                     {c.date && (
@@ -229,6 +243,7 @@ const CalendarPage: React.FC = () => {
               </Box>
             </Box>
           ) : (
+            <CardTable card={false} labels={[translate('energy.events.date'), '', translate('energy.contracts.stations'), translate('energy.landowners.name'), translate('energy.events.status')]}>
             <Table size="small" data-testid="calendar-list">
               <TableHead>
                 <TableRow>
@@ -251,9 +266,9 @@ const CalendarPage: React.FC = () => {
                 )) : <EmptyRow colSpan={5} loading={loading} />}
               </TableBody>
             </Table>
+            </CardTable>
           )}
-        </CardContent>
-      </Card>
+      </SectionCard>
 
       {/* 卡 E S1：記實際發生日／改狀態。填了實際發生日沒另外選狀態，後端自動轉「已完成」。 */}
       <Dialog open={!!editing} onClose={() => setEditing(null)} fullWidth maxWidth="xs" data-testid="calendar-event-dialog">

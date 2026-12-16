@@ -1,7 +1,7 @@
 import * as React from 'react';
 import { BILL_DOC_TYPES } from 'common/plugins/EnergyOpsCommonPlugin/documentIngest';
 import {
-  Card, CardContent, Typography, Table, TableHead, TableBody, TableRow, TableCell,
+  Typography, Table, TableHead, TableBody, TableRow, TableCell,
   Stack, TextField, Button, Checkbox, IconButton, Tooltip, MenuItem,
 } from '@mui/material';
 import RefreshIcon from '@mui/icons-material/Refresh';
@@ -12,6 +12,7 @@ import { useNotify, useTranslate } from 'react-admin';
 import { useSelection } from '@/platform/selection/store';
 import { apiErrorCode } from '../../../dataProvider/apiError';
 import { EnergyPageFrame, EmptyRow } from './shared';
+import { CardTable, PageHeader, SectionCard, StatusPill } from './uiKit';
 
 interface RuleRow {
   kind: string; leadDays: number | null; repeatDays: number | null;
@@ -120,16 +121,20 @@ const ReminderSettingsPage: React.FC = () => {
 
   return (
     <EnergyPageFrame orgId={orgId} denied={denied} loading={loading}>
-      <Stack direction="row" alignItems="center" justifyContent="space-between" mb={2}>
-        <Typography variant="h6">{translate('energy.reminders.title')}</Typography>
-        <Tooltip title={translate('ra.action.refresh')}>
-          <span><IconButton onClick={load} disabled={loading || !!savingKind || savingSchedule !== null}><RefreshIcon /></IconButton></span>
-        </Tooltip>
-      </Stack>
+      {/* 卡 20261216-0757（第 2 批）：統一頁首；規則、收單排程、假日表各一張白卡；表格手機卡片列。 */}
+      <PageHeader
+        testId="reminders-page-header"
+        title={translate('energy.reminders.title')}
+        subtitle="提醒規則、各案場預期收單排程與假日表。只發系統內通知，不寄信。"
+        actions={
+          <Tooltip title={translate('ra.action.refresh')}>
+            <span><IconButton onClick={load} disabled={loading || !!savingKind || savingSchedule !== null} aria-label={translate('ra.action.refresh')}><RefreshIcon /></IconButton></span>
+          </Tooltip>
+        }
+      />
 
-      <Card sx={{ mb: 2 }}>
-        <CardContent sx={{ overflowX: 'auto' }}>
-          <Typography variant="subtitle1" mb={1}>{translate('energy.reminders.rulesTitle')}</Typography>
+      <SectionCard sx={{ mb: 2 }} flush testId="reminder-rules" title={translate('energy.reminders.rulesTitle')}>
+          <CardTable card={false} minWidth={780} labels={['', translate('energy.reminders.leadDays'), translate('energy.reminders.repeatDays'), translate('energy.reminders.businessDays'), translate('energy.reminders.dayOfMonth'), translate('energy.reminders.enabled'), '']}>
           <Table size="small" data-testid="reminder-rule-table">
             <TableHead>
               <TableRow>
@@ -171,36 +176,34 @@ const ReminderSettingsPage: React.FC = () => {
                         onChange={e => setRuleDraft({ ...ruleDraft, [key]: parseNum(e.target.value) })} /></TableCell>;
                     })}
                     <TableCell>
-                      {ruleDraft?.kind === r.kind ? <Stack direction="row" gap={1}>
-                        <Button size="small" disabled={!!savingKind} onClick={() => saveRule(ruleDraft)}
+                      {ruleDraft?.kind === r.kind ? <Stack direction="row" gap={1} flexWrap="wrap">
+                        <Button size="small" variant="contained" disabled={!!savingKind} onClick={() => saveRule(ruleDraft)}
                           data-testid={`reminder-rule-save-${r.kind}`}>{translate('energy.reminders.save')}</Button>
                         <Button size="small" disabled={!!savingKind} onClick={() => setRuleDraft(null)}>{translate('ra.action.cancel')}</Button>
-                      </Stack> : <Button size="small" disabled={!!ruleDraft} onClick={() => setRuleDraft({ ...r })}>{translate('ra.action.edit')}</Button>}
+                      </Stack> : <Button size="small" variant="outlined" disabled={!!ruleDraft} onClick={() => setRuleDraft({ ...r })}>{translate('ra.action.edit')}</Button>}
                     </TableCell>
                   </TableRow>
                 );
               }) : <EmptyRow colSpan={7} loading={loading} />}
             </TableBody>
           </Table>
-        </CardContent>
-      </Card>
+          </CardTable>
+      </SectionCard>
 
-      <Card sx={{mb:2}}><CardContent>
-        <Typography variant="subtitle1">各案場預期收單排程</Typography>
-        <Typography variant="body2" color="text.secondary" mb={2}>每月 25 日檢查；僅系統內通知、不寄信。請依已確認的收單頻率及帳單期間填寫，未設定案場不自動推定。雙月排程由首次收單月份起算。</Typography>
+      <SectionCard sx={{mb:2}} testId="reminder-schedules" title="各案場預期收單排程">
+        <Typography variant="body2" color="text.secondary" mb={1}>每月 25 日檢查；僅系統內通知、不寄信。請依已確認的收單頻率及帳單期間填寫，未設定案場不自動推定。雙月排程由首次收單月份起算。</Typography>
         {schedules.map(saved => {
           const row = scheduleDraft?.id === saved.id ? scheduleDraft : null;
           const status = saved.schedule.state === 'active' ? '啟用' : saved.schedule.state === 'noExpected' ? '不預期收單' : '未啟用／暫停';
           const interval = saved.schedule.intervalMonths;
-          return <Stack key={saved.id} spacing={1} sx={{ py: 1, borderBottom: 1, borderColor: 'divider' }}>
-            <Stack direction="row" alignItems="baseline" flexWrap="wrap" gap={1}>
-              <Typography>{saved.name}</Typography>
-              <Typography variant="body2" color="text.secondary">{!saved.enabled ? '案場停用，不產生提醒' : status}
-                {saved.schedule.state === 'active' && interval ? ` · 每${interval === 1 ? '' : interval}月` : ''}
-              </Typography>
-              {!row && <Button size="small" disabled={!!scheduleDraft} onClick={() => setScheduleDraft({ id: saved.id, schedule: { ...saved.schedule } })}>修改排程</Button>}
+          return <Stack key={saved.id} spacing={1} sx={{ py: 1.25, borderBottom: 1, borderColor: 'divider', minWidth: 0 }} data-testid="reminder-schedule-row">
+            <Stack direction="row" alignItems="center" flexWrap="wrap" gap={1} sx={{ minWidth: 0 }}>
+              <Typography sx={{ fontWeight: 600, overflowWrap: 'anywhere' }}>{saved.name}</Typography>
+              <StatusPill tone={!saved.enabled ? 'muted' : saved.schedule.state === 'active' ? 'ok' : saved.schedule.state === 'noExpected' ? 'muted' : 'wait'}
+                label={`${!saved.enabled ? '案場停用，不產生提醒' : status}${saved.schedule.state === 'active' && interval ? ` · 每${interval === 1 ? '' : interval}月` : ''}`} />
+              {!row && <Button size="small" variant="outlined" disabled={!!scheduleDraft} onClick={() => setScheduleDraft({ id: saved.id, schedule: { ...saved.schedule } })}>修改排程</Button>}
             </Stack>
-            {row && <Stack direction="row" spacing={2} flexWrap="wrap" useFlexGap alignItems="baseline">
+            {row && <Stack direction="row" spacing={2} flexWrap="wrap" useFlexGap alignItems="baseline" sx={{ '& .MuiTextField-root': { maxWidth: '100%' } }}>
             <TextField disabled={savingSchedule === row.id} select size="small" label="收單狀態" value={row.schedule.state || 'disabled'} onChange={e=>patchSchedule({state:e.target.value})} sx={{minWidth:140}}>
               <MenuItem value="disabled">未啟用／暫停</MenuItem><MenuItem value="active">啟用</MenuItem><MenuItem value="noExpected">不預期收單</MenuItem>
             </TextField>
@@ -208,18 +211,17 @@ const ReminderSettingsPage: React.FC = () => {
             <TextField disabled={savingSchedule === row.id} size="small" type="month" required={row.schedule.state === 'active'} label="首次收單月份" InputLabelProps={{shrink:true}} value={row.schedule.firstDueMonth || ''} onChange={e=>patchSchedule({firstDueMonth:e.target.value})}/>
             <TextField disabled={savingSchedule === row.id} size="small" type="date" required={row.schedule.state === 'active'} label="首次帳單期間起" InputLabelProps={{shrink:true}} value={row.schedule.firstPeriodStart || ''} onChange={e=>patchSchedule({firstPeriodStart:e.target.value})}/>
             <TextField disabled={savingSchedule === row.id} size="small" type="date" required={row.schedule.state === 'active'} label="首次帳單期間迄" InputLabelProps={{shrink:true}} value={row.schedule.firstPeriodEnd || ''} onChange={e=>patchSchedule({firstPeriodEnd:e.target.value})}/>
-            <TextField disabled={savingSchedule === row.id} select size="small" label="必須收齊的單據種類" value={row.schedule.expectedDocTypes || []} SelectProps={{multiple:true,displayEmpty:true,renderValue:(selected:any)=>selected.length ? selected.map((t:string)=>translate(`energy.docType.${t}`)).join('、') : '任一有效單據（未限定種類）'}} InputLabelProps={{shrink:true}} onChange={e=>patchSchedule({expectedDocTypes:typeof e.target.value === 'string' ? e.target.value.split(',') : e.target.value})} helperText="多選時每一種都必須收齊；全部取消則不限定種類。" sx={{minWidth:300}}>
+            <TextField disabled={savingSchedule === row.id} select size="small" label="必須收齊的單據種類" value={row.schedule.expectedDocTypes || []} SelectProps={{multiple:true,displayEmpty:true,renderValue:(selected:any)=>selected.length ? selected.map((t:string)=>translate(`energy.docType.${t}`)).join('、') : '任一有效單據（未限定種類）'}} InputLabelProps={{shrink:true}} onChange={e=>patchSchedule({expectedDocTypes:typeof e.target.value === 'string' ? e.target.value.split(',') : e.target.value})} helperText="多選時每一種都必須收齊；全部取消則不限定種類。" sx={{minWidth:{xs:0,sm:300},width:{xs:'100%',sm:'auto'}}}>
               {[...BILL_DOC_TYPES,'electricityBill','consumptionBill'].map(t=><MenuItem key={t} value={t}>{translate(`energy.docType.${t}`)}</MenuItem>)}
             </TextField>
-            <Button onClick={()=>saveSchedule(row)} disabled={savingSchedule===row.id}>儲存排程</Button>
-            <Button disabled={savingSchedule===row.id} onClick={() => setScheduleDraft(null)}>{translate('ra.action.cancel')}</Button>
+            <Button variant="contained" onClick={()=>saveSchedule(row)} disabled={savingSchedule===row.id}>儲存排程</Button>
+            <Button variant="outlined" disabled={savingSchedule===row.id} onClick={() => setScheduleDraft(null)}>{translate('ra.action.cancel')}</Button>
             </Stack>}
           </Stack>;
         })}
-      </CardContent></Card>
-      <Card>
-        <CardContent sx={{ overflowX: 'auto' }}>
-          <Typography variant="subtitle1" mb={1}>{translate('energy.reminders.holidaysTitle')}</Typography>
+      </SectionCard>
+      <SectionCard flush testId="reminder-holidays" title={translate('energy.reminders.holidaysTitle')}>
+          <CardTable card={false} labels={[translate('energy.reminders.day'), translate('energy.reminders.name'), translate('energy.reminders.isWorkday'), '']}>
           <Table size="small" data-testid="holiday-table">
             <TableHead>
               <TableRow>
@@ -277,8 +279,8 @@ const ReminderSettingsPage: React.FC = () => {
               </TableRow>}
             </TableBody>
           </Table>
-        </CardContent>
-      </Card>
+          </CardTable>
+      </SectionCard>
     </EnergyPageFrame>
   );
 };

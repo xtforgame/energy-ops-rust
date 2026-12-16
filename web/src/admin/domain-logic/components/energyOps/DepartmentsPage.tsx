@@ -1,7 +1,7 @@
 import * as React from 'react';
 import {
-  Box, Card, CardContent, Typography, Button, Table, TableHead, TableBody, TableRow, TableCell,
-  Chip, CircularProgress, Alert, Stack, Tooltip, IconButton, MenuItem, Tabs, Tab,
+  Box, Typography, Button, Table, TableHead, TableBody, TableRow, TableCell,
+  Chip, CircularProgress, Alert, Tooltip, IconButton, MenuItem,
   Dialog, DialogTitle, DialogContent, DialogActions, TextField,
 } from '@mui/material';
 import AddIcon from '@mui/icons-material/Add';
@@ -14,6 +14,7 @@ import { useNotify, useTranslate } from 'react-admin';
 import { useSelection } from '@/platform/selection/store';
 import { apiErrorCode } from '../../../dataProvider/apiError';
 import OrgChart from './OrgChart';
+import { CardTable, FilterPills, PageHeader, SectionCard } from './uiKit';
 
 interface DepartmentMember { userId: number; name: string | null; role: 'manager' | 'member' }
 interface Department {
@@ -181,25 +182,30 @@ const DepartmentsPage: React.FC = () => {
   return (
     // `position: relative` ＝ 下面那個 loading overlay 的錨點（見它的註解）。
     <Box p={2} position="relative">
-      <Stack direction="row" alignItems="center" justifyContent="space-between" mb={2}>
-        <Typography variant="h6">
-          {translate('tc.departments.title')}
-          {orgName ? ` — ${orgName}` : ''}
-        </Typography>
-        <Stack direction="row" gap={1}>
+      {/* 卡 20261216-0757（第 2 批）：統一頁首（新增在右上）；清單／組織圖改單行膠囊；內容一張白卡，部門表手機卡片列。 */}
+      <PageHeader
+        testId="departments-page-header"
+        title={`${translate('tc.departments.title')}${orgName ? ` — ${orgName}` : ''}`}
+        subtitle={`${departments.length} 個部門`}
+        actions={<>
           <Tooltip title={translate('ra.action.refresh')}>
-            <IconButton onClick={load} disabled={loading}><RefreshIcon /></IconButton>
+            <span><IconButton onClick={load} disabled={loading} aria-label={translate('ra.action.refresh')}><RefreshIcon /></IconButton></span>
           </Tooltip>
           <Button variant="contained" startIcon={<AddIcon />} onClick={() => { setCreateError(null); setCreateOpen(true); }}>
             {translate('tc.departments.create')}
           </Button>
-        </Stack>
-      </Stack>
+        </>}
+      />
 
-      <Tabs value={tab} onChange={(_e, v) => setTab(v)} sx={{ mb: 1 }} data-testid="departments-tabs">
-        <Tab value="list" label={translate('tc.departments.tabList')} data-testid="departments-tab-list" />
-        <Tab value="chart" icon={<AccountTreeIcon fontSize="small" />} iconPosition="start" label={translate('tc.departments.tabChart')} data-testid="departments-tab-chart" />
-      </Tabs>
+      <Box sx={{ mb: 1.5, minWidth: 0 }}>
+        <FilterPills<'list' | 'chart'>
+          value={tab as 'list' | 'chart'} onChange={(v) => setTab(v)} testId="departments-tabs"
+          options={[
+            { key: 'list', label: translate('tc.departments.tabList'), testId: 'departments-tab-list' },
+            { key: 'chart', label: <><AccountTreeIcon sx={{ fontSize: 16 }} />{translate('tc.departments.tabChart')}</>, testId: 'departments-tab-chart' },
+          ]}
+        />
+      </Box>
 
       {/*
         **載入指示不可以佔版面空間。**
@@ -227,17 +233,12 @@ const DepartmentsPage: React.FC = () => {
       )}
 
       {tab === 'chart' ? (
-        <Card>
-          <CardContent>
+        <SectionCard testId="departments-chart" title={translate('tc.departments.tabChart')}>
             <OrgChart orgName={orgName} departments={departments} />
-          </CardContent>
-        </Card>
+        </SectionCard>
       ) : (
-      <Card>
-        <CardContent>
-          <Typography variant="subtitle1" gutterBottom>
-            {translate('tc.departments.list')}（{departments.length}）
-          </Typography>
+      <SectionCard flush testId="departments-list" title={`${translate('tc.departments.list')}（${departments.length}）`}>
+          <CardTable card={false} minWidth={760} labels={['', translate('tc.departments.key'), translate('tc.departments.parent'), translate('tc.departments.managers'), translate('tc.departments.members'), '']}>
           <Table size="small">
             <TableHead>
               <TableRow>
@@ -317,8 +318,8 @@ const DepartmentsPage: React.FC = () => {
               )}
             </TableBody>
           </Table>
-        </CardContent>
-      </Card>
+          </CardTable>
+      </SectionCard>
       )}
 
       {/* 新增部門 */}

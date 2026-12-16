@@ -1,7 +1,7 @@
 import * as React from 'react';
 import {intakeProgress} from './intakeProgress';
 import {
-  Box, Card, CardContent, Typography, Button, Table, TableHead, TableBody, TableRow, TableCell,
+  Box, Typography, Button, Table, TableHead, TableBody, TableRow, TableCell,
   Stack, Chip, LinearProgress, IconButton, Tooltip, Alert,
 } from '@mui/material';
 import CloudUploadIcon from '@mui/icons-material/CloudUpload';
@@ -16,6 +16,7 @@ import { apiErrorCode } from '../../../dataProvider/apiError';
 import { EnergyPageFrame, EmptyRow, jvTokens } from './shared';
 import { ingestBatchRoute } from './routes';
 import RecognizingIndicator from './RecognizingIndicator';
+import { CardTable, FilterPills, PageHeader, SectionCard } from './uiKit';
 
 export interface BatchRow {
   id: number;
@@ -91,6 +92,8 @@ const IngestConsolePage: React.FC = () => {
   const [loading, setLoading] = React.useState(false);
   const [denied, setDenied] = React.useState(false);
   const [rows, setRows] = React.useState<BatchRow[]>([]);
+  /** 卡 20261216-0757：清單篩選膠囊（前端篩，不改端點）：全部／還有待處理／已處理完。 */
+  const [show, setShow] = React.useState<'all' | 'pending' | 'done'>('all');
   const [busy, setBusy] = React.useState(false);
   const [progress, setProgress] = React.useState<{ done: number; total: number } | null>(null);
   const inputRef = React.useRef<HTMLInputElement | null>(null);
@@ -198,16 +201,24 @@ const IngestConsolePage: React.FC = () => {
     />
   ) : null);
 
+  const pendingBatches = rows.filter((b) => Number(b.pendingCount ?? 0) > 0).length;
+  const shown = rows.filter((b) => show === 'all' || (show === 'pending' ? Number(b.pendingCount ?? 0) > 0 : Number(b.pendingCount ?? 0) === 0));
+
   return (
     <EnergyPageFrame orgId={orgId} denied={denied} loading={loading}>
-      <Stack direction="row" alignItems="center" justifyContent="space-between" mb={2}>
-        <Typography variant="h6">{translate('energy.ingest.title')}</Typography>
-        <Tooltip title={translate('ra.action.refresh')}>
-          <span>
-            <IconButton onClick={load} disabled={loading}><RefreshIcon /></IconButton>
-          </span>
-        </Tooltip>
-      </Stack>
+      {/* 卡 20261216-0757（第 2 批）：統一頁首；上傳區是白底虛線拖放卡；清單白卡＋篩選膠囊＋手機卡片列。 */}
+      <PageHeader
+        testId="ingest-page-header"
+        title={translate('energy.ingest.title')}
+        subtitle={`${rows.length} 批送件・${pendingBatches} 批還有待處理`}
+        actions={
+          <Tooltip title={translate('ra.action.refresh')}>
+            <span>
+              <IconButton onClick={load} disabled={loading} aria-label={translate('ra.action.refresh')}><RefreshIcon /></IconButton>
+            </span>
+          </Tooltip>
+        }
+      />
 
       {/* ---- 頂部：新增送件（拖放區）----
           這裡**唯一的輸入元素是一顆選檔按鈕**。
@@ -230,11 +241,13 @@ const IngestConsolePage: React.FC = () => {
             onDragOver={(e) => e.preventDefault()}
             onDrop={(e) => { e.preventDefault(); onFiles(e.dataTransfer.files); }}
             sx={{
-              border: `2px dashed ${jvTokens.border}`,
-              borderRadius: 2,
-              p: 4,
+              border: `1.5px dashed ${jvTokens.primaryLight}`,
+              borderRadius: `${jvTokens.radiusCard}px`,
+              p: { xs: 2.5, md: 3.5 },
               textAlign: 'center',
-              background: jvTokens.hoverBg,
+              background: '#fff',
+              boxShadow: jvTokens.cardShadow,
+              '&:hover': { background: jvTokens.hoverBg },
             }}
           >
             <CloudUploadIcon sx={{ fontSize: 36, color: jvTokens.muted }} />
@@ -273,11 +286,24 @@ const IngestConsolePage: React.FC = () => {
       )}
 
       {/* ---- 清單：未完成置頂（排序由後端決定）---- */}
-      <Card sx={{ mt: 2 }}>
-        <CardContent>
-          <Typography variant="caption" color="text.secondary" display="block" mb={1}>
-            {translate('energy.ingest.listHint')}
-          </Typography>
+      <SectionCard
+        sx={{ mt: 2 }}
+        flush
+        testId="ingest-batches"
+        title="送件批次"
+        meta={<Typography variant="caption" color="text.secondary">{translate('energy.ingest.listHint')}</Typography>}
+        actions={
+          <FilterPills<'all' | 'pending' | 'done'>
+            value={show} onChange={setShow} testId="ingest-filter"
+            options={[
+              { key: 'all', label: '全部', count: rows.length, testId: 'ingest-filter-all' },
+              { key: 'pending', label: '還有待處理', count: pendingBatches, testId: 'ingest-filter-pending', warn: pendingBatches > 0 },
+              { key: 'done', label: '已處理完', count: rows.length - pendingBatches, testId: 'ingest-filter-done' },
+            ]}
+          />
+        }
+      >
+          <CardTable card={false} minWidth={900} labels={['', '', translate('energy.batches.when'), translate('energy.batches.who'), translate('energy.batches.files'), translate('energy.batches.breakdown'), translate('energy.intake.workflow'), '']}>
           <Table size="small">
             <TableHead>
               <TableRow>
@@ -291,7 +317,7 @@ const IngestConsolePage: React.FC = () => {
               </TableRow>
             </TableHead>
             <TableBody>
-              {rows.length ? rows.map((b) => {
+              {shown.length ? shown.map((b) => {
                 const pending = Number(b.pendingCount ?? 0);
                 return (
                   <TableRow
@@ -305,7 +331,7 @@ const IngestConsolePage: React.FC = () => {
                   >
                     {/* 左側色條：未完成的那幾批一眼看得出來，不必讀字。 */}
                     <TableCell sx={{ width: 6, p: 0, background: pending > 0 ? jvTokens.gold : 'transparent' }} />
-                    <TableCell sx={{minWidth:300,maxWidth:480}} data-testid="batch-attachments">
+                    <TableCell sx={{minWidth:{md:300},maxWidth:{md:480}}} data-testid="batch-attachments">
                       {(b.attachments??[]).map(a=><Box key={a.itemId} sx={{mb:1}}>
                         <Typography variant="body2" fontWeight={600} sx={{overflowWrap:'anywhere'}}>{a.filename}</Typography>
                         <Typography variant="body2">{a.stationName??'案場待辨識'}{a.customerNumber?` · ${a.customerNumber}`:''}</Typography>
@@ -374,8 +400,8 @@ const IngestConsolePage: React.FC = () => {
               }) : <EmptyRow colSpan={8} loading={loading} />}
             </TableBody>
           </Table>
-        </CardContent>
-      </Card>
+          </CardTable>
+      </SectionCard>
     </EnergyPageFrame>
   );
 };

@@ -1,7 +1,7 @@
 import * as React from 'react';
 import {
-  Box, Card, CardContent, Typography, Table, TableHead, TableBody, TableRow, TableCell,
-  Stack, Chip, IconButton, Button, Divider, Alert,
+  Box, Typography, Table, TableHead, TableBody, TableRow, TableCell,
+  Stack, Chip, IconButton, Button, Alert,
 } from '@mui/material';
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import RefreshIcon from '@mui/icons-material/Refresh';
@@ -15,6 +15,7 @@ import {
 } from './shared';
 import FlowGraph, { type ExecutionGraph } from './FlowGraph';
 import { subjectRoute, stationRoute } from './routes';
+import { CardTable, DetailHero, SectionCard, StatusPill } from './uiKit';
 
 /**
  * **P12 詳情：一筆流程單自己的家**（`FRONTEND.md §1.4`）。
@@ -130,127 +131,128 @@ const ExecutionDetailPage: React.FC = () => {
   const link = subjectLink();
 
   const field = (labelKey: string, value: React.ReactNode) => (
-    <Box sx={{ minWidth: 160 }}>
+    <Box sx={{ minWidth: 0 }}>
       <Typography variant="caption" color="text.secondary" display="block">
         {translate(labelKey)}
       </Typography>
-      <Typography variant="body2" component="div">{value}</Typography>
+      <Typography variant="body2" component="div" sx={{ fontWeight: 600, overflowWrap: 'anywhere' }}>{value}</Typography>
     </Box>
   );
 
+  // 卡 20261216-0757（第 2 批）：英雄卡（單號＋流程名＋狀態＋五個關鍵欄）→「下一步」分區卡 → 流程圖 → 關卡紀錄（手機卡片列）。
   return (
     <EnergyPageFrame orgId={orgId} denied={denied} loading={loading}>
-      <Stack direction="row" alignItems="center" justifyContent="space-between" mb={2}>
-        <Stack direction="row" alignItems="center" gap={1}>
-          <IconButton onClick={() => navigate('/energyExecutionConsole')}><ArrowBackIcon /></IconButton>
-          <Typography variant="h6" data-testid="exec-detail-title">
-            {/* 單號放在最前面 —— 使用者要對外講的就是這個。 */}
-            <Typography
-              component="span" variant="h6"
-              data-testid="exec-detail-display-id"
-              sx={{ fontVariantNumeric: 'tabular-nums', mr: 1 }}
-            >
-              {data?.displayId || ''}
-            </Typography>
-            {data?.workflowName || translate('energy.executions.title')}
-            {data?.version != null && (
-              <Typography component="span" variant="caption" color="text.secondary" sx={{ ml: 0.5 }}>
-                {`v${data.version}`}
-              </Typography>
-            )}
+      <DetailHero
+        testId="exec-detail-hero"
+        leading={<IconButton onClick={() => navigate('/energyExecutionConsole')} aria-label="返回流程單"><ArrowBackIcon /></IconButton>}
+        titleTestId="exec-detail-title"
+        title={<>
+          {/* 單號放在最前面 —— 使用者要對外講的就是這個。 */}
+          <Typography
+            component="span" variant="h5"
+            data-testid="exec-detail-display-id"
+            sx={{ fontVariantNumeric: 'tabular-nums', mr: 1, fontSize: 'inherit' }}
+          >
+            {data?.displayId || ''}
           </Typography>
-        </Stack>
-        <IconButton onClick={load} disabled={loading}><RefreshIcon /></IconButton>
-      </Stack>
+          {data?.workflowName || translate('energy.executions.title')}
+          {data?.version != null && (
+            <Typography component="span" variant="caption" color="text.secondary" sx={{ ml: 0.5 }}>
+              {`v${data.version}`}
+            </Typography>
+          )}
+        </>}
+        pills={data?.status && data.status !== 'abortPending'
+          ? <StatusPill state={data.status} label={({ running: '進行中', completed: '已完成', aborted: '已中斷', cancelled: '已取消' } as Record<string, string>)[data.status] ?? data.status} testId="exec-detail-status" />
+          : undefined}
+        actions={<IconButton onClick={load} disabled={loading} aria-label="重新整理"><RefreshIcon /></IconButton>}
+      >
+        <Box
+          data-testid="exec-detail-head"
+          sx={{ display: 'grid', gap: 2, gridTemplateColumns: { xs: 'repeat(2, minmax(0, 1fr))', md: 'repeat(5, minmax(0, 1fr))' }, pt: 1.5, borderTop: `1px solid ${jvTokens.cardBorder}` }}
+        >
+          {field('energy.executions.node', (
+            <Stack direction="row" gap={0.5} alignItems="center" flexWrap="wrap">
+              {/* 印名稱不印 key。 */}
+              <span>{data?.nodeName || data?.currentNodeKey || '—'}</span>
+              {data?.status === 'abortPending' && (
+                <Chip
+                  size="small" variant="outlined"
+                  data-testid="exec-detail-abort-pending"
+                  label={translate('energy.executions.abortPending')}
+                  sx={{ color: jvTokens.warn, borderColor: jvTokens.warn }}
+                />
+              )}
+            </Stack>
+          ))}
+          {field('energy.executions.waitingDays', <WaitingDays days={data?.waitingDays} />)}
+          {field(data?.subject?.billId != null ? '流程參考金額（非應付款額）' : 'energy.executions.amount', <Money value={data?.subject?.amount} />)}
+          {field('energy.executions.startedBy', (
+            <>
+              {data?.startedByName || '—'}
+              <Typography variant="caption" color="text.secondary" sx={{ ml: 0.5 }}>
+                {data?.startedAt ? String(data.startedAt).slice(0, 10) : ''}
+              </Typography>
+            </>
+          ))}
+          {field('energy.executions.businessDate', data?.businessDate
+            ? String(data.businessDate).slice(0, 10) : '—')}
+        </Box>
+      </DetailHero>
 
-      <Card sx={{ mb: 2 }}>
-        <CardContent>
-          <Stack direction="row" gap={3} flexWrap="wrap" data-testid="exec-detail-head">
-            {field('energy.executions.node', (
-              <Stack direction="row" gap={0.5} alignItems="center">
-                {/* 印名稱不印 key。 */}
-                <span>{data?.nodeName || data?.currentNodeKey || '—'}</span>
-                {data?.status === 'abortPending' && (
-                  <Chip
-                    size="small" variant="outlined"
-                    data-testid="exec-detail-abort-pending"
-                    label={translate('energy.executions.abortPending')}
-                    sx={{ color: jvTokens.warn, borderColor: jvTokens.warn }}
-                  />
-                )}
-              </Stack>
-            ))}
-            {field('energy.executions.waitingDays', <WaitingDays days={data?.waitingDays} />)}
-            {field(data?.subject?.billId != null ? '流程參考金額（非應付款額）' : 'energy.executions.amount', <Money value={data?.subject?.amount} />)}
-            {field('energy.executions.startedBy', (
-              <>
-                {data?.startedByName || '—'}
-                <Typography variant="caption" color="text.secondary" sx={{ ml: 0.5 }}>
-                  {data?.startedAt ? String(data.startedAt).slice(0, 10) : ''}
-                </Typography>
-              </>
-            ))}
-            {field('energy.executions.businessDate', data?.businessDate
-              ? String(data.businessDate).slice(0, 10) : '—')}
-          </Stack>
-
-          <Divider sx={{ my: 1.5 }} />
-
-          {data?.subject?.billId != null && <Alert severity="info" sx={{ mb: 1.5 }}>
-            這裡顯示流程進度。請開啟下方單據，核對原檔、電費申請表單及租金預覽，再依畫面提示認領或審核。可操作的項目依你的權限及目前關卡顯示；平台審核不代表已送出 EasyFlow。
-          </Alert>}
-          {/* 兩條具名連結 —— `§1.4.5`：資源之間**用連結相通，不是合併**。 */}
-          <Stack direction="row" gap={1} flexWrap="wrap">
-            {link && (
-              <Button
-                size="medium" variant="contained"
-                data-testid="exec-open-subject"
-                onClick={() => navigate(link.to)}
-              >
-                {link.label}
-              </Button>
-            )}
-            {/* 「它跑的是哪一版流程」→ P9 定義頁。 */}
+      <SectionCard title="下一步" testId="exec-detail-next" sx={{ mb: 2 }}>
+        {data?.subject?.billId != null && <Alert severity="info" sx={{ mb: 1.5 }}>
+          這裡顯示流程進度。請開啟下方單據，核對原檔、電費申請表單及租金預覽，再依畫面提示認領或審核。可操作的項目依你的權限及目前關卡顯示；平台審核不代表已送出 EasyFlow。
+        </Alert>}
+        {/* 兩條具名連結 —— `§1.4.5`：資源之間**用連結相通，不是合併**。 */}
+        <Stack direction="row" gap={1} flexWrap="wrap" sx={{ rowGap: 1 }}>
+          {link && (
             <Button
-              size="small"
-              data-testid="exec-open-definition"
-              onClick={() => navigate('/energyWorkflowConsole')}
+              size="medium" variant="contained"
+              data-testid="exec-open-subject"
+              onClick={() => navigate(link.to)}
             >
-              {translate('energy.executions.openDefinition')}
+              {link.label}
             </Button>
-            {data?.subject?.stationId != null && (
-              <Button
-                size="small"
-                data-testid="exec-open-station"
-                onClick={() => navigate(stationRoute(data.subject!.stationId!))}
-              >
-                {translate('energy.executions.openStation')}
-              </Button>
-            )}
-          </Stack>
-        </CardContent>
-      </Card>
+          )}
+          {/* 「它跑的是哪一版流程」→ P9 定義頁。 */}
+          <Button
+            variant="outlined"
+            data-testid="exec-open-definition"
+            onClick={() => navigate('/energyWorkflowConsole')}
+          >
+            {translate('energy.executions.openDefinition')}
+          </Button>
+          {data?.subject?.stationId != null && (
+            <Button
+              variant="outlined"
+              data-testid="exec-open-station"
+              onClick={() => navigate(stationRoute(data.subject!.stationId!))}
+            >
+              {translate('energy.executions.openStation')}
+            </Button>
+          )}
+        </Stack>
+      </SectionCard>
 
       {/* 流程圖：這一筆現在走到哪（唯讀，動作在別的地方）。 */}
       {graph && (
-        <Card component="details" sx={{ mb: 2 }}>
-          <Box component="summary" sx={{ p: 2, cursor: 'pointer' }}>查看流程圖</Box>
-          <CardContent>
-            <Typography variant="subtitle1" gutterBottom>
-              {translate('energy.executions.graph')}
-            </Typography>
-            <FlowGraph graph={graph} height={340} />
-          </CardContent>
-        </Card>
+        <SectionCard sx={{ mb: 2 }} flush testId="exec-detail-graph">
+          <Box component="details">
+            <Box component="summary" sx={{ px: 2.5, py: 1.5, cursor: 'pointer', fontWeight: 700, fontSize: 15 }}>查看流程圖</Box>
+            <Box sx={{ px: 2.5, pb: 2 }}>
+              <Typography variant="subtitle2" color="text.secondary" gutterBottom>
+                {translate('energy.executions.graph')}
+              </Typography>
+              <FlowGraph graph={graph} height={340} />
+            </Box>
+          </Box>
+        </SectionCard>
       )}
 
       {/* 關卡歷程 —— 「走過哪些關、誰處理的、為什麼退回」。 */}
-      <Card>
-        <CardContent>
-          <Typography variant="subtitle1" gutterBottom>
-            {translate('energy.executions.timeline')}
-          </Typography>
-          <Box sx={{ overflowX: 'auto' }}>
+      <SectionCard title={translate('energy.executions.timeline')} flush testId="exec-detail-timeline">
+          <CardTable card={false} minWidth={760} labels={['#', translate('energy.executions.node'), translate('energy.executions.taskState'), translate('energy.executions.assignee'), translate('energy.executions.outcome'), translate('energy.myTasks.reason'), translate('energy.executions.completedAt')]}>
             <Table size="small">
               <TableHead>
                 <TableRow>
@@ -269,11 +271,7 @@ const ExecutionDetailPage: React.FC = () => {
                     <TableCell>{t.seq}</TableCell>
                     <TableCell>{t.nodeName || t.nodeKey}</TableCell>
                     <TableCell>
-                      <Chip
-                        size="small"
-                        variant="outlined"
-                        label={translate(`energy.executions.state.${t.state}`, { _: t.state })}
-                      />
+                      <StatusPill state={t.state} label={translate(`energy.executions.state.${t.state}`, { _: t.state })} />
                     </TableCell>
                     <TableCell>{t.assigneeName || '—'}</TableCell>
                     <TableCell>{t.outcome ? translate(`energy.executions.outcomeValue.${t.outcome}`, { _: t.outcome }) : '—'}</TableCell>
@@ -284,9 +282,8 @@ const ExecutionDetailPage: React.FC = () => {
                 )) : <EmptyRow colSpan={7} loading={loading} />}
               </TableBody>
             </Table>
-          </Box>
-        </CardContent>
-      </Card>
+          </CardTable>
+      </SectionCard>
     </EnergyPageFrame>
   );
 };

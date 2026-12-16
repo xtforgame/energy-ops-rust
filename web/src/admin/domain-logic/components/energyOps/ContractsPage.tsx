@@ -1,7 +1,7 @@
 import { FormDisclosure } from './FieldTierViews';
 import * as React from 'react';
 import {
-  Box, Card, CardContent, Typography, Table, TableHead, TableBody, TableRow, TableCell,
+  Box, Typography, Table, TableHead, TableBody, TableRow, TableCell,
   Stack, Tooltip, IconButton, TextField, Button, Dialog, DialogTitle, DialogContent, DialogActions,
   MenuItem, Select, InputLabel, FormControl, Autocomplete, List, ListItem, ListItemText,
 } from '@mui/material';
@@ -14,6 +14,7 @@ import { useSelection } from '@/platform/selection/store';
 import { apiErrorCode } from '../../../dataProvider/apiError';
 import { EnergyPageFrame, EmptyRow, useCanManageMasters } from './shared';
 import { BILL_CODE_NAMES, RENT_CALC_CODE_NAMES, RENT_PAY_CODE_NAMES } from './contractCodes';
+import { CardTable, CodeChip, FilterPills, OutlinedFields, PageHeader, StatusPill } from './uiKit';
 
 /** 卡 20261118-0810-a2 小修（照卡 A commit fdbc0db 的寫法）：附件上傳時間存的是 UTC ISO 字串，
  *  直接印出來給人看會變成 UTC，要轉成本地時間。後端存的 UTC 不動，只管顯示這一層。 */
@@ -40,6 +41,10 @@ interface WorkflowBinding {
   stationId: number; stationName: string; code: string; docType: string; workflowKey: string;
   result: 'created' | 'alreadyBound' | 'noMeter' | 'notInstalled';
 }
+
+/** 卡 20261216-0757：效期（前端依今天算，不改端點）。 */
+type Validity = 'active' | 'future' | 'expired';
+const VALIDITY_LABEL: Record<Validity, string> = { active: '生效中', future: '尚未生效', expired: '已到期' };
 
 const BILL_CODES = Object.keys(BILL_CODE_NAMES);
 const RENT_CALC_CODES = Object.keys(RENT_CALC_CODE_NAMES);
@@ -80,6 +85,7 @@ const ContractsPage: React.FC = () => {
   const [denied, setDenied] = React.useState(false);
   const [rows, setRows] = React.useState<ContractRow[]>([]);
   const [keyword, setKeyword] = React.useState('');
+  const [validity, setValidity] = React.useState<Validity | 'all'>('all');
   const [landowners, setLandowners] = React.useState<Array<{ id: number; name: string }>>([]);
   const [stations, setStations] = React.useState<Array<{ id: number; name: string }>>([]);
   const [open, setOpen] = React.useState(false);
@@ -206,20 +212,23 @@ const ContractsPage: React.FC = () => {
     }
   };
 
+  const today = new Date().toISOString().slice(0, 10);
+  const validityOf = (r: ContractRow): Validity => (r.validFrom && r.validFrom > today ? 'future' : r.validTo && r.validTo < today ? 'expired' : 'active');
+  const vcount = { active: 0, future: 0, expired: 0 } as Record<Validity, number>;
+  rows.forEach((r) => { vcount[validityOf(r)] += 1; });
+  const shown = rows.filter((r) => validity === 'all' || validityOf(r) === validity);
+
   return (
     <EnergyPageFrame orgId={orgId} denied={denied} loading={loading}>
-      <Stack direction="row" alignItems="center" justifyContent="space-between" mb={2}>
-        <Typography variant="h6">{translate('energy.contracts.title')}</Typography>
-        <Stack direction="row" gap={1} alignItems="center">
-          <TextField
-            size="small"
-            label={translate('energy.contracts.search')}
-            value={keyword}
-            onChange={(e) => setKeyword(e.target.value)}
-            inputProps={{ 'data-testid': 'contract-search' }}
-          />
+      {/* 卡 20261216-0757（第 2 批）：統一頁首（新增在右上）；搜尋圓角外框＋效期膠囊；
+          代號改標章（E／R／RP，滑過看名稱）、階段與效期用狀態膠囊；表格白卡＋手機卡片列。 */}
+      <PageHeader
+        testId="contract-page-header"
+        title={translate('energy.contracts.title')}
+        subtitle={`共 ${rows.length} 份・生效中 ${vcount.active}${vcount.expired ? `・已到期 ${vcount.expired}` : ''}`}
+        actions={<>
           <Tooltip title={translate('ra.action.refresh')}>
-            <IconButton onClick={load} disabled={loading}><RefreshIcon /></IconButton>
+            <span><IconButton onClick={load} disabled={loading} aria-label={translate('ra.action.refresh')}><RefreshIcon /></IconButton></span>
           </Tooltip>
           {canManage ? (
             <Button variant="contained" startIcon={<AddIcon />} onClick={openCreate} data-testid="contract-new">
@@ -228,11 +237,32 @@ const ContractsPage: React.FC = () => {
           ) : (
             <Typography variant="body2" color="text.secondary" data-testid="contract-no-manage-note">新增或修改合約要有主檔維護權限（目前是系統管理員）。</Typography>
           )}
-        </Stack>
-      </Stack>
+        </>}
+      />
+      <OutlinedFields>
+        <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 1.5, mb: 1.5, minWidth: 0 }}>
+          <TextField
+            sx={{ width: { xs: '100%', sm: 280 } }}
+            label={translate('energy.contracts.search')}
+            value={keyword}
+            onChange={(e) => setKeyword(e.target.value)}
+            inputProps={{ 'data-testid': 'contract-search' }}
+          />
+          <Box sx={{ minWidth: 0, flex: '1 1 300px' }}>
+            <FilterPills<Validity | 'all'>
+              value={validity} onChange={setValidity} testId="contract-validity-filter"
+              options={[
+                { key: 'all', label: '全部', count: rows.length, testId: 'contract-validity-all' },
+                { key: 'active', label: '生效中', count: vcount.active, testId: 'contract-validity-active' },
+                { key: 'future', label: '尚未生效', count: vcount.future, testId: 'contract-validity-future' },
+                { key: 'expired', label: '已到期', count: vcount.expired, testId: 'contract-validity-expired' },
+              ]}
+            />
+          </Box>
+        </Box>
+      </OutlinedFields>
 
-      <Card>
-        <CardContent>
+      <CardTable testId="contract-list" minWidth={1080} labels={['', translate('energy.contracts.type'), translate('energy.contracts.landowner'), translate('energy.contracts.stations'), '期間', translate('energy.contracts.renewalRemindOn'), translate('energy.contracts.paymentFrequency'), translate('energy.contracts.codes'), translate('energy.contracts.attachmentCount'), '']}>
           <Table size="small" data-testid="contract-list-table">
             <TableHead>
               <TableRow>
@@ -240,9 +270,8 @@ const ContractsPage: React.FC = () => {
                 <TableCell>{translate('energy.contracts.type')}</TableCell>
                 <TableCell>{translate('energy.contracts.landowner')}</TableCell>
                 <TableCell>{translate('energy.contracts.stations')}</TableCell>
-                <TableCell>{translate('energy.contracts.signedOn')}</TableCell>
-                <TableCell>{translate('energy.stations.validFrom')}</TableCell>
-                <TableCell>{translate('energy.stations.validTo')}</TableCell>
+                {/* 簽約日、生效起迄合成一格「期間」（資訊不少：簽約日印在第二行）。 */}
+                <TableCell>{translate('energy.stations.validFrom')}～{translate('energy.stations.validTo')}</TableCell>
                 <TableCell>{translate('energy.contracts.renewalRemindOn')}</TableCell>
                 <TableCell>{translate('energy.contracts.paymentFrequency')}</TableCell>
                 <TableCell>{translate('energy.contracts.codes')}</TableCell>
@@ -251,32 +280,44 @@ const ContractsPage: React.FC = () => {
               </TableRow>
             </TableHead>
             <TableBody>
-              {rows.length ? rows.map((r) => (
-                <TableRow key={r.id} hover data-testid="contract-row">
-                  <TableCell><Typography variant="body2" fontWeight={600}>{r.contractNo}</Typography></TableCell>
+              {shown.length ? shown.map((r) => {
+                const v = validityOf(r);
+                return (
+                <TableRow key={r.id} hover data-testid="contract-row" data-validity={v}>
+                  <TableCell>
+                    <Typography variant="body2" fontWeight={600} sx={{ overflowWrap: 'anywhere' }}>{r.contractNo}</Typography>
+                    <Box sx={{ mt: 0.5 }}><StatusPill testId="contract-validity" tone={v === 'active' ? 'ok' : v === 'future' ? 'wait' : 'muted'} label={VALIDITY_LABEL[v]} /></Box>
+                  </TableCell>
                   <TableCell>{r.contractType || '—'}</TableCell>
-                  <TableCell>{(r.landowners?.length ? r.landowners.map((l) => l.name).join('、') : r.landownerName) || '—'}</TableCell>
-                  <TableCell>{r.stations.map((s) => s.name).join('、') || '—'}</TableCell>
-                  <TableCell>{r.signedOn || '—'}</TableCell>
-                  <TableCell>{r.validFrom}</TableCell>
-                  <TableCell>{r.validTo || '—'}</TableCell>
-                  <TableCell>{r.renewalRemindOn || '—'}</TableCell>
+                  <TableCell sx={{ overflowWrap: 'anywhere' }}>{(r.landowners?.length ? r.landowners.map((l) => l.name).join('、') : r.landownerName) || '—'}</TableCell>
+                  <TableCell sx={{ overflowWrap: 'anywhere' }}>{r.stations.map((s) => s.name).join('、') || '—'}</TableCell>
+                  <TableCell sx={{ whiteSpace: { md: 'nowrap' }, fontVariantNumeric: 'tabular-nums' }}>
+                    <Box>{r.validFrom}～{r.validTo || '—'}</Box>
+                    <Typography variant="caption" color="text.secondary">{translate('energy.contracts.signedOn')} {r.signedOn || '—'}</Typography>
+                  </TableCell>
+                  <TableCell sx={{ fontVariantNumeric: 'tabular-nums' }}>{r.renewalRemindOn || '—'}</TableCell>
                   <TableCell>{r.paymentFrequency ? translate(`energy.paymentFrequency.${r.paymentFrequency}`) : '—'}</TableCell>
-                  <TableCell data-testid="contract-codes">
-                    {[r.billCodes?.join('、'), r.rentCalcCode, r.rentPayCode].filter(Boolean).join('／') || '—'}
+                  <TableCell data-testid="contract-codes" data-codes={[r.billCodes?.join('、'), r.rentCalcCode, r.rentPayCode].filter(Boolean).join('／')}>
+                    {(r.billCodes?.length || r.rentCalcCode || r.rentPayCode) ? (
+                      <Stack direction="row" gap={0.5} flexWrap="wrap">
+                        {(r.billCodes ?? []).map((c) => <CodeChip key={c} code={c} hint={BILL_CODE_NAMES[c]} testId="contract-code-bill" />)}
+                        {r.rentCalcCode && <CodeChip code={r.rentCalcCode} hint={RENT_CALC_CODE_NAMES[r.rentCalcCode]} testId="contract-code-rent" />}
+                        {r.rentPayCode && <CodeChip code={r.rentPayCode} hint={RENT_PAY_CODE_NAMES[r.rentPayCode]} testId="contract-code-pay" />}
+                      </Stack>
+                    ) : '—'}
                   </TableCell>
                   <TableCell align="right" data-testid="contract-attachment-count">{r.attachmentCount}</TableCell>
                   <TableCell>
-                    <Button size="small" onClick={() => openEdit(r)} data-testid="contract-edit">
+                    <Button size="small" variant="outlined" onClick={() => openEdit(r)} data-testid="contract-edit">
                       {canManage ? translate('ra.action.edit') : translate('ra.action.show')}
                     </Button>
                   </TableCell>
                 </TableRow>
-              )) : <EmptyRow colSpan={12} loading={loading} />}
+                );
+              }) : <EmptyRow colSpan={10} loading={loading} />}
             </TableBody>
           </Table>
-        </CardContent>
-      </Card>
+      </CardTable>
 
       <Dialog open={open} onClose={() => setOpen(false)} fullWidth maxWidth="sm" data-testid="contract-form-dialog">
         <DialogTitle>{form.id ? translate('ra.action.edit') : translate('energy.contracts.newContract')}</DialogTitle>

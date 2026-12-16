@@ -1,7 +1,7 @@
 import * as React from 'react';
 import {
-  Card, CardContent, Typography, Table, TableHead, TableBody, TableRow, TableCell,
-  Stack, Tooltip, IconButton, TextField, MenuItem, Chip, Tabs, Tab, TableSortLabel, Box, Alert,
+  Typography, Table, TableHead, TableBody, TableRow, TableCell,
+  Stack, Tooltip, IconButton, TextField, MenuItem, Chip, TableSortLabel, Box, Alert,
 } from '@mui/material';
 import RefreshIcon from '@mui/icons-material/Refresh';
 import { energyHttp, energyBase } from '@/api/energy';
@@ -13,6 +13,10 @@ import {
   EnergyPageFrame, EmptyRow, Money, Period, WaitingDays, jvTokens, useCanViewAllExecutions,
 } from './shared';
 import { executionRoute } from './routes';
+import { CardTable, FilterPills, OutlinedFields, PageHeader, StatusPill } from './uiKit';
+
+/** 卡 20261216-0757：流程單狀態標章字樣（狀態鍵照後端；沒列到的照印鍵）。 */
+const EXEC_STATUS_LABEL: Record<string, string> = { running: '進行中', completed: '已完成', aborted: '已中斷', cancelled: '已取消', failed: '失敗' };
 
 /** 後端 `ExecutionListService` 回的一列。 */
 export interface ExecutionRow {
@@ -243,13 +247,18 @@ const ExecutionsPage: React.FC<ExecutionsPageProps> = ({ scope: forcedScope, emb
 
   const body = (
     <>
+      {/* 卡 20261216-0757（第 2 批）：統一頁首（內嵌在「我的工作」時不出）；頁籤改單行膠囊；表格白卡＋手機卡片列。 */}
       {!embedded && (
-      <Stack direction="row" alignItems="center" justifyContent="space-between" mb={1}>
-        <Typography variant="h6">{translate('energy.executions.title')}</Typography>
-        <Tooltip title={translate('ra.action.refresh')}>
-          <IconButton onClick={load} disabled={loading}><RefreshIcon /></IconButton>
-        </Tooltip>
-      </Stack>
+        <PageHeader
+          testId="exec-page-header"
+          title={translate('energy.executions.title')}
+          subtitle={translate(scope === 'mine' ? 'energy.executions.scopeMine' : 'energy.executions.scopeAll')}
+          actions={
+            <Tooltip title={translate('ra.action.refresh')}>
+              <span><IconButton onClick={load} disabled={loading} aria-label={translate('ra.action.refresh')}><RefreshIcon /></IconButton></span>
+            </Tooltip>
+          }
+        />
       )}
 
       {/* 指名某一筆時把頁籤收起來 —— 不然使用者會以為「這一格只有一筆」，
@@ -262,29 +271,21 @@ const ExecutionsPage: React.FC<ExecutionsPageProps> = ({ scope: forcedScope, emb
         />
       ) : (
       /* 兩個頁籤 —— 這裡**沒有**「尚未送審」（那是電費單的狀態，在 P2）。 */
-      <Tabs
-        value={tab}
-        onChange={(_, v) => setTab(v)}
-        sx={{ mb: 2 }}
-        data-testid="exec-tabs"
-        data-active={tab}
-      >
-        {TABS.map((t) => (
-          <Tab
-            key={t}
-            value={t}
-            data-testid={`exec-tab-${t}`}
-            label={translate(`energy.executions.tab.${t}`)}
-          />
-        ))}
-      </Tabs>
+      <Box sx={{ mb: 1.5, mt: embedded ? 2 : 0, minWidth: 0 }}>
+        <FilterPills<TabKey>
+          value={tab}
+          onChange={setTab}
+          testId="exec-tabs"
+          rootProps={{ 'data-active': tab }}
+          options={TABS.map((t) => ({ key: t, label: translate(`energy.executions.tab.${t}`), testId: `exec-tab-${t}` }))}
+        />
+      </Box>
       )}
 
-      <Card>
-        <CardContent>
-          <Stack direction="row" gap={2} mb={2} flexWrap="wrap" alignItems="center">
+          <OutlinedFields>
+          <Stack direction="row" gap={1.5} mb={1.5} flexWrap="wrap" alignItems="center" sx={{ minWidth: 0 }}>
             <TextField
-              select size="small" sx={{ minWidth: 180 }}
+              select sx={{ width: { xs: '100%', sm: 200 } }}
               label={translate('energy.executions.flow')}
               value={workflowKey}
               onChange={(e) => { setWorkflowKey(e.target.value); setNodeKey(''); }}
@@ -296,14 +297,14 @@ const ExecutionsPage: React.FC<ExecutionsPageProps> = ({ scope: forcedScope, emb
               ))}
             </TextField>
             <TextField
-              size="small" type="number" sx={{ minWidth: 140 }}
+              type="number" sx={{ width: { xs: '100%', sm: 150 } }}
               label={translate('energy.executions.waitingDaysMin')}
               value={waitingDaysMin}
               onChange={(e) => setWaitingDaysMin(e.target.value)}
               inputProps={{ 'data-testid': 'exec-waiting-min', min: 0 }}
             />
             <TextField
-              size="small" sx={{ minWidth: 220 }}
+              sx={{ width: { xs: '100%', sm: 240 } }}
               label={translate('energy.executions.search')}
               value={keyword}
               onChange={(e) => setKeyword(e.target.value)}
@@ -326,8 +327,9 @@ const ExecutionsPage: React.FC<ExecutionsPageProps> = ({ scope: forcedScope, emb
                 label={translate('energy.executions.landownerFilter')} />
             )}
           </Stack>
+          </OutlinedFields>
 
-          <Stack direction="row" justifyContent="space-between" alignItems="center" mb={1}>
+          <Stack direction="row" justifyContent="space-between" alignItems="center" mb={1} gap={1} flexWrap="wrap">
             <Typography variant="caption" color="text.secondary" data-testid="exec-total">
               {translate('energy.executions.count', { count: total })}
             </Typography>
@@ -340,7 +342,7 @@ const ExecutionsPage: React.FC<ExecutionsPageProps> = ({ scope: forcedScope, emb
             </Typography>
           </Stack>
 
-          <Box sx={{ overflowX: 'auto' }}>
+          <CardTable testId="exec-table-card" minWidth={1000} labels={['', translate('energy.executions.kind'), translate('energy.executions.subject'), translate('energy.executions.station'), translate('energy.executions.landowner'), translate('energy.executions.amount'), translate('energy.executions.node'), translate('energy.executions.waitingDays'), translate('energy.executions.startedBy')]}>
             {/* 整張表也給一個 testid：標註要一次指「這幾筆」時，得指得到整份清單。 */}
             <Table size="small" data-testid="exec-table">
               <TableHead>
@@ -391,7 +393,7 @@ const ExecutionsPage: React.FC<ExecutionsPageProps> = ({ scope: forcedScope, emb
                       </Typography>
                     </TableCell>
                     <TableCell>
-                      <Stack direction="row" gap={0.5} alignItems="center">
+                      <Stack direction="row" gap={0.5} alignItems="center" flexWrap="wrap">
                         {/* 印名稱不印 key —— 畫面上不出現 `deposit-request` 這種字串。 */}
                         <Typography variant="body2">
                           {r.workflowName || translate(`energy.executions.kindOf.${r.subject.kind}`)}
@@ -439,7 +441,12 @@ const ExecutionsPage: React.FC<ExecutionsPageProps> = ({ scope: forcedScope, emb
                     </TableCell>
                     <TableCell align="right"><Money value={r.subject.amount} /></TableCell>
                     <TableCell>
-                      <Typography variant="body2">{r.nodeName || r.nodeKey || '—'}</Typography>
+                      <Stack direction="row" gap={0.75} alignItems="center" flexWrap="wrap">
+                        <Typography variant="body2">{r.nodeName || r.nodeKey || '—'}</Typography>
+                        {r.status && r.status !== 'abortPending' && (
+                          <StatusPill state={r.status} label={EXEC_STATUS_LABEL[r.status] ?? r.status} testId="exec-status" />
+                        )}
+                      </Stack>
                     </TableCell>
                     <TableCell align="right"><WaitingDays days={r.waitingDays} /></TableCell>
                     <TableCell>
@@ -452,10 +459,7 @@ const ExecutionsPage: React.FC<ExecutionsPageProps> = ({ scope: forcedScope, emb
                 )) : <EmptyRow colSpan={9} loading={loading} />}
               </TableBody>
             </Table>
-          </Box>
-
-        </CardContent>
-      </Card>
+          </CardTable>
     </>
   );
 

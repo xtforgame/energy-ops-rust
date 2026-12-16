@@ -16,6 +16,7 @@ import {
 import { executionListRoute, stationRoute, taskWorkRoute } from './routes';
 import FlowGraph, { type ExecutionGraph } from './FlowGraph';
 import ActionBar, { type TaskAction, type ActionBlocked } from './ActionBar';
+import { CardTable, PageHeader, SectionCard } from './uiKit';
 
 interface DefinitionRow {
   id: number;
@@ -164,25 +165,27 @@ const WorkflowOverviewPage: React.FC = () => {
 
   return (
     <EnergyPageFrame orgId={orgId} denied={denied} loading={loading}>
-      <Stack direction="row" alignItems="center" justifyContent="space-between" mb={2}>
-        <Typography variant="h6">{translate('energy.workflows.title')}</Typography>
-        <IconButton onClick={load} disabled={loading}><RefreshIcon /></IconButton>
-      </Stack>
+      {/* 卡 20261216-0757（第 2 批）：統一頁首；漏綁、流程清單、流程圖各一張白卡；表格手機卡片列。 */}
+      <PageHeader
+        testId="workflows-page-header"
+        title={translate('energy.workflows.title')}
+        subtitle={`${defs.length} 個流程版本${unbound.length ? `・${unbound.length} 座案場尚未綁定` : ''}`}
+        actions={<IconButton onClick={load} disabled={loading} aria-label="重新整理"><RefreshIcon /></IconButton>}
+      />
 
       {/* ---- 尚未綁定的案場 —— **這一區是 P9 真正的價值** ----
           管理員的職責是「流程設定對嗎」，而最常見的設定錯誤就是**漏綁**。
           漏綁不會報錯，它只會在幾週後變成一張退回的單。 */}
       {unbound.length > 0 && (
-        <Card sx={{ mb: 2, borderLeft: `4px solid ${jvTokens.warn}` }}>
-          <CardContent>
-            <Stack direction="row" alignItems="center" gap={1} mb={1}>
-              <Typography variant="subtitle1" sx={{ color: jvTokens.warn, fontWeight: 700 }}>
-                {translate('energy.workflows.unbound', { count: unbound.length })}
-              </Typography>
-            </Stack>
+        <SectionCard
+          sx={{ mb: 2, borderLeft: `4px solid ${jvTokens.warn}` }}
+          testId="workflows-unbound"
+          title={<Box component="span" sx={{ color: jvTokens.warn }}>{translate('energy.workflows.unbound', { count: unbound.length })}</Box>}
+        >
             <Typography variant="caption" color="text.secondary" display="block" mb={1}>
               {translate('energy.workflows.unboundHint')}
             </Typography>
+            <CardTable card={false} labels={['', '缺少']}>
             <Table size="small">
               <TableBody>
                 {unbound.map((s: any) => (
@@ -225,8 +228,8 @@ const WorkflowOverviewPage: React.FC = () => {
                 ))}
               </TableBody>
             </Table>
-          </CardContent>
-        </Card>
+            </CardTable>
+        </SectionCard>
       )}
 
       {/* ---- 組織還沒有任何流程定義：給管理員一鍵裝內建的 ---- */}
@@ -253,11 +256,9 @@ const WorkflowOverviewPage: React.FC = () => {
       )}
 
       {/* ---- 上半：流程清單 ---- */}
-      <Card sx={{ mb: 2 }}>
-        <CardContent>
-          <Typography variant="caption" color="text.secondary" display="block" mb={1}>
-            {translate('energy.workflows.hint')}
-          </Typography>
+      <SectionCard sx={{ mb: 2 }} flush testId="workflows-list" title="流程清單"
+        meta={<Typography variant="caption" color="text.secondary">{translate('energy.workflows.hint')}</Typography>}>
+          <CardTable card={false} minWidth={720} labels={['', translate('energy.workflows.version'), translate('energy.workflows.bindings'), translate('energy.workflows.running')]}>
           <Table size="small">
             <TableHead>
               <TableRow>
@@ -282,7 +283,7 @@ const WorkflowOverviewPage: React.FC = () => {
                     <Typography variant="body2" fontWeight={600}>{d.name}</Typography>
                   </TableCell>
                   <TableCell>
-                    <Stack direction="row" gap={0.5} alignItems="center">
+                    <Stack direction="row" gap={0.5} alignItems="center" flexWrap="wrap">
                       <Chip size="small" label={`v${d.version}`} data-testid="workflow-version" />
                       {/* 譜系：v2 從 v1 分岔 —— 沒有它就看不出「換版」這件事發生過。 */}
                       {d.parentVersion != null && (
@@ -327,16 +328,13 @@ const WorkflowOverviewPage: React.FC = () => {
               )) : <EmptyRow colSpan={4} loading={loading} />}
             </TableBody>
           </Table>
-        </CardContent>
-      </Card>
+          </CardTable>
+      </SectionCard>
 
       {/* ---- 下半：選定版本的流程圖 ---- */}
-      <Card>
-        <CardContent>
-          <Stack direction="row" alignItems="center" gap={1} mb={1}>
-            <Typography variant="subtitle1">
-              {current ? `${current.name} v${current.version}` : translate('energy.workflows.pickOne')}
-            </Typography>
+      <SectionCard testId="workflows-graph"
+        title={current ? `${current.name} v${current.version}` : translate('energy.workflows.pickOne')}
+        meta={<>
             {/* 這句是這一頁的重點：**一個 execution 都沒有時，圖照樣在**。 */}
             {current?.runningCount === 0 && (
               <Chip
@@ -347,7 +345,8 @@ const WorkflowOverviewPage: React.FC = () => {
                 sx={{ color: jvTokens.caption, borderColor: jvTokens.border }}
               />
             )}
-          </Stack>
+        </>}
+      >
           {graph ? (
             <FlowGraph graph={graph} height={380} onNodeClick={openNodeDrawer} />
           ) : (
@@ -356,12 +355,11 @@ const WorkflowOverviewPage: React.FC = () => {
           <Typography variant="caption" color="text.secondary" display="block" mt={1}>
             {translate('energy.workflows.clickNodeHint')}
           </Typography>
-        </CardContent>
-      </Card>
+      </SectionCard>
 
       {/* ---- 點節點 → drawer：卡在這一關的那幾張單 ---- */}
       <Drawer anchor="right" open={!!openNode} onClose={() => setOpenNode(null)}>
-        <Box sx={{ width: { xs: 360, md: 560 }, p: 2 }} data-testid="node-drawer" data-node={openNode ?? ''}>
+        <Box sx={{ width: { xs: 'min(360px, 100vw)', md: 560 }, p: 2 }} data-testid="node-drawer" data-node={openNode ?? ''}>
           <Stack direction="row" alignItems="center" justifyContent="space-between" mb={1}>
             <Typography variant="subtitle1">
               {current?.nodes.find((n) => n.nodeKey === openNode)?.name ?? openNode}
