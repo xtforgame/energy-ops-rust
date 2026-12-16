@@ -385,13 +385,20 @@ async fn bill_items(
             o.insert("source".into(), json!({ "type": "energyBill", "id": b.id }));
             items.push(v);
         };
-        // 天能：沿用開票申請的預計收款日（含綠青／綠順月底例外），與開票步驟分列——開票（含登錄發票）不等於收款，
-        // 登錄後仍顯示。合併電號只看主單。只看近兩個月內收件的單（預計收款＝收信日＋1 個月或申請月底）。
-        if received.is_some_and(|r| r >= from - Duration::days(62) && r <= to) && calendar_plan::is_invoice_doc(&doc) && !is_member && b.approval_state == "approved" {
+        // 天能：依開票申請的「有效」預計收款日（手填／草稿已存值優先，其次收信日＋1 個月、綠青／綠順申請月底例外）
+        // 判定是否落在查詢區間——不以收件日硬截，也不要求一定有收信日。開票（含登錄發票）不等於收款，登錄後仍顯示。
+        // 合併電號只看主單。算不出、也沒有已存值：列待確認，不猜。
+        if calendar_plan::is_invoice_doc(&doc) && !is_member && b.approval_state == "approved" {
             if let Ok(app) = crate::ingest::handlers::application_variant(tx, ctx, b.id, "primary").await {
                 if app["invoiceSop"]["key"] == "tianneng_invoice" {
-                    let field = app["fields"].as_array().and_then(|fs| fs.iter().find(|f| f["key"] == "expectedReceiptDate")).cloned().unwrap_or(Value::Null);
-                    match field["value"].as_str().and_then(crate::common::parse_day) {
+                    let field_of = |k: &str| app["fields"].as_array().and_then(|fs| fs.iter().find(|f| f["key"] == k)).cloned().unwrap_or(Value::Null);
+                    let field = field_of("expectedReceiptDate");
+                    // 已開票、但申請日只是「今天」的系統預設、預計收款日也沒存：月底例外會每天跟著今天移動，不當作有效日期。
+                    let moving = done
+                        && app["invoiceSop"]["receiptDateRule"] == "applicationMonthEnd"
+                        && field_of("applicationDate")["source"].as_str().is_some_and(|s| s.starts_with("今天"))
+                        && field["source"].as_str().is_some_and(|s| s.starts_with("天能開票 SOP"));
+                    match field["value"].as_str().and_then(crate::common::parse_day).filter(|_| !moving) {
                         Some(d) if d >= from && d <= to => {
                             let collect = json!({ "key": "collect", "done": false,
                                 "label": format!("確認天能是否入帳（開票：{}）", next["label"].as_str().unwrap_or("")) });
@@ -401,7 +408,9 @@ async fn bill_items(
                         Some(_) => {}
                         None => pending.push(json!({ "kind": "billReceiptExpected", "billId": b.id, "stationId": b.station_id, "stationName": station_name,
                             "title": format!("天能預計收款（{station_name}，期 {period}）"), "nextStep": next,
-                            "reason": field["source"].as_str().unwrap_or("缺預計收款日"), "source": { "type": "energyBill", "id": b.id } })),
+                            "reason": if moving { "已開票但申請日未保存，月底例外無法推算預計收款日；請在開票申請補預計收款日".to_string() }
+                                      else { field["source"].as_str().unwrap_or("缺預計收款日").to_string() },
+                            "source": { "type": "energyBill", "id": b.id } })),
                     }
                 }
             }

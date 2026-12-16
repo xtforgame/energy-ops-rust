@@ -509,3 +509,79 @@ async fn calendar_feed_pending_confirm_over_50_and_filters() {
     let s = feed_of(&app, &owner, org, "2026-12-01", "2026-12-31", Filters::parse(None, None, None, Some("pending"))).await;
     assert_eq!(s["pendingConfirm"].as_array().unwrap().len(), 60);
 }
+
+/// 天能一張單：建附件、OCR（天能買方）、已審核；回 (bill, batch 基底 URL)。
+async fn tianneng_bill(app: &TestApp, owner: &crate::support::TestUser, org: i64, sid: i64, tag: &str) -> (i64, String) {
+    let batch = app.post(owner, &app.e(org, "/ingest-batches"), json!({"fileCount":1})).await.1;
+    let base = app.e(org, &format!("/ingest-batches/{}", batch["id"]));
+    let (_, attachment) = crate::energy_recognition::upload_as(app, owner, &format!("{base}/attachments"), &format!("{tag}.pdf"), "application/pdf", format!("%PDF-1.4 {tag}").into_bytes()).await;
+    let aid = attachment["id"].as_i64().unwrap();
+    let raw = json!({"record":{"fields":{"buyerName":{"value":"天能綠電股份有限公司"}},"sourcePages":[{"pageNumber":1,"text":"天能綠電股份有限公司 售電電費單 未稅電能費 11-22-3333-44-5 2026年12月"}]}});
+    let id = app.bill(org, Some(sid), "2026-12-01", "2026-12-31", Some("100"), None).await;
+    sqlx::query("UPDATE tbl_energy_bill SET source_attachment_id=$1,doc_type='retailerSale',customer_number_raw='11-22-3333-44-5',detail_fields=$2,ocr_raw=$3,approval_state='approved' WHERE id=$4")
+        .bind(aid).bind(json!({"purchaseEnergyFee":100,"electricityFeeTotal":105})).bind(raw.clone()).bind(id).execute(&app.core.pool).await.unwrap();
+    sqlx::query("UPDATE tbl_energy_ingest_item SET data=$1,bill_id=$2 WHERE attachment_id=$3").bind(json!({"ocrRaw":raw})).bind(id).bind(aid).execute(&app.core.pool).await.unwrap();
+    (id, base)
+}
+
+/// 透過真的開票申請存草稿 API 存預計收款日（承辦手填）。
+async fn save_receipt_date(app: &TestApp, owner: &crate::support::TestUser, org: i64, id: i64, date_s: &str) {
+    let url = app.e(org, &format!("/bills/{id}/easyflow-application"));
+    let cur = expect_status!(app.get(owner, &url).await, 200);
+    assert_eq!(cur["canReview"], true, "{cur}");
+    expect_status!(app.post(owner, &url, json!({"purpose":"primary","action":"save","values":{"expectedReceiptDate":date_s},
+        "sourceRevision":cur["sourceRevision"],"draftRevision":cur["draftRevision"]})).await, 200);
+}
+
+/// 驗收退回（第 2 次）：天能預計收款依「有效」日期落在查詢區間，不以收件日硬截；沒收信日但有已存值也顯示；算不出不猜；公司月底例外。
+#[actix_web::test]
+async fn calendar_feed_tianneng_receipt_uses_effective_saved_date_not_mail_window() {
+    let app = TestApp::new().await;
+    let (owner, org) = app.energy_org("cal-tn3").await;
+    let lo = app.landowner(org, "合成開票公司三").await;
+    let sid = app.station(org, lo, "11-22-3333-44-5", "天能假案場三").await;
+    sqlx::query("UPDATE tbl_energy_station SET spv_payee_id=$1,data=$2 WHERE id=$3").bind(lo).bind(json!({"easyflowDefaults":{"companyCode":"002"}})).bind(sid).execute(&app.core.pool).await.unwrap();
+
+    // 1) 收信 1/1，承辦延後存 3/25：3 月月曆、3/22 週、清單（3～5 月）都看得到同一筆；1、2 月沒有。
+    let (late, base) = tianneng_bill(&app, &owner, org, sid, "tn3-late").await;
+    expect_status!(app.post(&owner, &format!("{base}/mail-source"), json!({"mailSources":[{"messageId":"m1","receivedDate":"2027-01-01"}]})).await, 200);
+    let v = feed_of(&app, &owner, org, "2027-01-01", "2027-02-28", Filters::default()).await;
+    assert_eq!(of_kind(&v, "billReceiptExpected").iter().filter(|r| r["billId"] == late).count(), 1, "還沒存之前：收信 1/1＋1 個月＝2/1");
+    save_receipt_date(&app, &owner, org, late, "2027-03-25").await;
+    let v = feed_of(&app, &owner, org, "2027-01-01", "2027-02-28", Filters::default()).await;
+    assert_eq!(of_kind(&v, "billReceiptExpected").iter().filter(|r| r["billId"] == late).count(), 0, "存了延後日期，1～2 月不再出現：{v}");
+    for (from, to, what) in [("2027-03-01", "2027-03-31", "月"), ("2027-03-22", "2027-03-28", "週"), ("2027-03-01", "2027-05-31", "清單")] {
+        let v = feed_of(&app, &owner, org, from, to, Filters::default()).await;
+        let r: Vec<&Value> = of_kind(&v, "billReceiptExpected").into_iter().filter(|r| r["billId"] == late).collect();
+        assert_eq!(r.len(), 1, "{what}：{v}");
+        assert_eq!(r[0]["date"], "2027-03-25");
+        assert_eq!(r[0]["id"], format!("billReceiptExpected:{late}"), "三種檢視是同一筆");
+        assert!(r[0]["basis"].as_str().unwrap().contains("承辦人填寫"), "{}", r[0]["basis"]);
+    }
+
+    // 2) 沒有收信日、但承辦已填預計收款日 2/10：照樣顯示；沒有實收事件。
+    let (nomail, _) = tianneng_bill(&app, &owner, org, sid, "tn3-nomail").await;
+    let v = feed_of(&app, &owner, org, "2027-02-01", "2027-02-28", Filters::default()).await;
+    assert!(v["pendingConfirm"].as_array().unwrap().iter().any(|p| p["billId"] == nomail && p["kind"] == "billReceiptExpected"), "沒信日、沒填值：不猜，列待確認：{v}");
+    save_receipt_date(&app, &owner, org, nomail, "2027-02-10").await;
+    let v = feed_of(&app, &owner, org, "2027-02-01", "2027-02-28", Filters::default()).await;
+    let r: Vec<&Value> = of_kind(&v, "billReceiptExpected").into_iter().filter(|r| r["billId"] == nomail).collect();
+    assert_eq!((r.len(), r[0]["date"].as_str()), (1, Some("2027-02-10")), "{v}");
+    assert!(of_kind(&v, "billReceived").iter().all(|x| x["billId"] != nomail));
+    assert!(!v["pendingConfirm"].as_array().unwrap().iter().any(|p| p["billId"] == nomail && p["kind"] == "billReceiptExpected"));
+
+    // 3) 公司月底例外（綠順 050）：收信很早（6/1）也不被收件日截掉；申請日（測試時鐘 11/04）當月月底 11/30。
+    let sid2 = app.station(org, lo, "11-22-3333-44-6", "天能假案場四").await;
+    sqlx::query("UPDATE tbl_energy_station SET spv_payee_id=$1,data=$2 WHERE id=$3").bind(lo).bind(json!({"easyflowDefaults":{"companyCode":"050"}})).bind(sid2).execute(&app.core.pool).await.unwrap();
+    let (me, base) = tianneng_bill(&app, &owner, org, sid2, "tn3-monthend").await;
+    expect_status!(app.post(&owner, &format!("{base}/mail-source"), json!({"mailSources":[{"messageId":"m2","receivedDate":"2026-06-01"}]})).await, 200);
+    let v = feed_of(&app, &owner, org, "2026-11-01", "2026-11-30", Filters::default()).await;
+    let r: Vec<&Value> = of_kind(&v, "billReceiptExpected").into_iter().filter(|r| r["billId"] == me).collect();
+    assert_eq!((r.len(), r[0]["date"].as_str()), (1, Some("2026-11-30")), "{v}");
+    assert!(r[0]["basis"].as_str().unwrap().contains("綠青／綠順"));
+    // 承辦另存日期：以已存值為準（12/15），月底不再出現。
+    save_receipt_date(&app, &owner, org, me, "2026-12-15").await;
+    let v = feed_of(&app, &owner, org, "2026-11-01", "2026-12-31", Filters::default()).await;
+    let r: Vec<&Value> = of_kind(&v, "billReceiptExpected").into_iter().filter(|r| r["billId"] == me).collect();
+    assert_eq!((r.len(), r[0]["date"].as_str()), (1, Some("2026-12-15")), "{v}");
+}
