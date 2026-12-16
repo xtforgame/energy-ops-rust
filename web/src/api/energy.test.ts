@@ -65,7 +65,9 @@ describe('路由表：每個端點都在組織前綴下，回應轉成頁面要�
     // 卡 20261209-0450：加 GET /station-readiness（兩條線就緒）、PUT /contracts/:id/bill-codes（只改電費代號）。
     expect(keys).toContain('POST /bills/:billId/invoice-pdf');
     expect(keys).toContain('POST /stations/:stationId/rent-invoice');
-    expect(keys.length).toBe(118);
+    // 卡 MPW84：加 GET /calendar-feed（行事曆資料流）。
+    expect(keys).toContain('GET /calendar-feed');
+    expect(keys.length).toBe(119);
   });
 
   for (const route of ENERGY_ROUTES) {

@@ -35,7 +35,8 @@
 | 方法 | 新路徑 | 舊 | 閘 |
 |---|---|---|---|
 | GET | `E/dashboard` | 同 | FLOW_VIEW |
-| GET | `E/calendar-events`（卡 E：多回 `stationId`／`stationName`／`occurredOn`） | 同 | FLOW_VIEW |
+| GET | `E/calendar-events`（卡 E：多回 `stationId`／`stationName`／`occurredOn`；MPW84：同時給 `from`、`to` 時回範圍內全部，不再截 500 筆；沒給範圍照舊最多 500） | 同 | FLOW_VIEW |
+| GET | `E/calendar-feed`（MPW84 行事曆資料流，見下節） | 新 | FLOW_VIEW |
 | POST | `E/calendar-events`（卡 E S1：手動新增預定事件；`title`／`kind`／`eventDate` 必填） | 新 | MASTER_MANAGE |
 | PATCH | `E/calendar-events/{eventId}`（卡 E S1：記實際發生日／改狀態；填 `occurredOn` 沒帶 `status` 時自動轉 `done`） | 新 | MASTER_MANAGE |
 | GET | `E/me/landing` | 同 | FLOW_VIEW |
@@ -326,6 +327,23 @@ T-11 cross-period bills (2026-11-26): a bill whose billing period is valid but f
 | GET | `E/stations/{stationId}/rent-payment` | FLOW_VIEW | 每期依期末日只套用當時生效的收款人版本（`rule.recipient`、`originalPayee`）；恩富三案每個年度一列代付項目（`agencyProject`、`ownerDetails`、`taxMode: added`、`invoiceTiming: before`）；同期已有歷史付款紀錄時帶 `historicalPayment` 與 `sourceBlockers`（勿重送）；回 `mailReceivedDate`／`mailDateEvidence`（只取收入來源原件的收信日）。 |
 | POST | `E/stations/{stationId}/rent-payment/application` | 存草稿 FLOW_ACT；`action=confirm` 另須租金審核組成員（或 `energy:flow:admin`），否則 403 `rent_review_group_required` | 確認時同交易建立 EF 租金任務（`handoff`）。恩富三案：`invoiceTiming` 必須 `before`，確認時必須恰好一張 `rent-invoice` 上傳的 PDF（422 `agency_invoice_required`／`agency_invoice_invalid`），同一張發票（同雜湊）已被別期確認用過 422 `agency_invoice_already_used`。合併付款群組（共用電號分戶）重新讀全部成員：成員設定缺 422 `rent_group_meters_missing`／`rent_group_meters_invalid`、電號對不到唯一案場 422 `rent_group_station_not_unique`、成員缺同期規則 422 `rent_group_period_or_rule_missing`；歷史付款紀錄不一致或缺另一電號同期資料時不能先送一半。既有錯誤：`application_source_changed`／`application_draft_changed`（409）、`rent_sources_incomplete`（422）。 |
 
+## 行事曆資料流（MPW84）
+
+`GET E/calendar-feed?from=YYYY-MM-DD&to=YYYY-MM-DD[&stationId=1,2][&companyId=3][&kind=billForecast,billExpected][&status=pending,overdue]`，閘 FLOW_VIEW（與舊行事曆相同）。
+
+- `from`、`to` 必填，`to ≥ from`，最多 400 天（`maxRangeDays`）；違反回 400 `range_required`／`invalid_range`／`range_too_long`。清單跨更長的範圍由前端分段載入（每段 ≤ 12 個月）。
+- 回 `{ from, to, today, items, stats, pendingConfirm, options, maxRangeDays }`；`stats`（`total`／`pending`／`overdue`／`done`／`estimated`）與 `items` 用同一套篩選算，數字與展開一致。`options` 是可選的公司（案場 `spv_payee_id`）與案場。
+- `items[]`：`id`、`date`、`kind`、`title`、`status`（`pending`／`overdue`／`done`／`cancelled`／`estimated`）、`dateType`（`estimated` 預估／`trial` 試算／`explicit` 明訂／`actual` 實際）、`basis`（日期依據文字）、`nextStep { key, label, done }`、`stationId`／`stationName`／`companyId`／`companyName`、`source { type: energyStation|energyBill|energyStationRent, id }`（前端決定路由）、`editable`（只有正式事件可記實際發生日）、正式事件另有 `eventId`、`occurredOn`。
+- `kind`：
+  - 正式事件（提醒規則照舊）：`contractExpiry`、`contractRenewal`、`billExpected`（B03 25 日未收檢查）、`rentCalculationReady`、`rentPaymentDue`、`rentVoucherDue`、`installmentDue`、手動事件。
+  - 只顯示、不寫表、不發通知、不轉逾期：
+    - `billForecast` 預估收單：同組（案場＋電號＋來源種類）最近 3～12 期「有效附件首次收信日」（作廢附件與上傳日不算），月差眾數（≥ 2/3）＋日號中位數（.5 進位）、月底截短；`forecast { sampleCount, dayMedian, dayLow, dayHigh, confidence, monthOffset }`。1～2 期上期同日順延一個週期、`confidence=low`；跨月不穩、無歷史或沒有週期不出預估，列在 `pendingConfirm`。已收的那一期由 `billReceived` 取代。
+    - `billReceived` 實收（日期＝首次收信日）＋下一步：指認案場 → 補合約 → 校對 → 平台資料審核 → 付款類「匯款或核對自扣」（單上有明確自扣欄位才標自扣）／開票類「建立 EF 開票申請」→ 已登錄發票顯示「已開票（發票登錄日）」並 `done=true`。
+    - `billPaymentDue` 繳費期限：只依電費單 `dueDate`；沒有期限的付款類單列 `pendingConfirm`，不推定逾期。
+    - `billReceiptExpected` 天能預計收款：沿用 EF 開票申請的 `expectedReceiptDate`（含綠青／綠順月底例外），與開票步驟分列。
+    - `rentPaymentPlanned` 租金付款日：租金申請頁的有效付款日與來源（`paymentDateSource`：草稿＞案場設定＞明訂日期＞來源附件首次收信日最晚者＋10 日曆天）；只有收信日＋10 標 `trial=true`、`dateType=trial`、`status=estimated`。已存草稿的付款日已有正式 `rentPaymentDue` 事件，不重複列。缺日期列 `pendingConfirm`，不補固定天數（Q-21、Q-22、Q-54）。
+- `pendingConfirm[]`：沒有日期的下一步（`kind`、`title`、`reason`、`nextStep`、`source`）。
+
 ## 前端路由數
 
-`web/src/api/energy.test.ts` 的端點數斷言（116）在本區間未變；本次為純文件同步，實跑結果見卡庫證據。
+`web/src/api/energy.test.ts` 的端點數斷言：MPW84 加 `GET /calendar-feed` 後為 119。
