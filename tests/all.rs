@@ -34,3 +34,4 @@ mod energy_reports;
 
 mod energy_archive;
 mod energy_site_readiness;
+mod energy_calendar;

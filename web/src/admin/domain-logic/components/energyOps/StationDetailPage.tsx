@@ -12,7 +12,7 @@ import RefreshIcon from '@mui/icons-material/Refresh';
 import AddIcon from '@mui/icons-material/Add';
 import { energyHttp, energyBase } from '@/api/energy';
 import { useNotify, useTranslate } from 'react-admin';
-import { useParams, useNavigate } from 'react-router-dom';
+import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import { useSelection } from '@/platform/selection/store';
 import { apiErrorCode } from '../../../dataProvider/apiError';
 import {
@@ -768,7 +768,12 @@ const StationDetailPage: React.FC = () => {
   const doneArr = stepsDone(it);
   const progress = it ? progressCount(it) : 0;
   const resume = it ? resumeStep(it) : null;
-  const [tab, setTab] = React.useState<DetailTab>('overview');
+  // 卡 MPW84：行事曆「開啟租金申請」帶 `?tab=rent` 直接落在對應頁籤；其餘照舊從總覽開始。
+  const [tabParams] = useSearchParams();
+  const [tab, setTab] = React.useState<DetailTab>(() => {
+    const t = tabParams.get('tab');
+    return (['overview', 'bill', 'owners', 'rent', 'events'] as string[]).includes(t ?? '') ? (t as DetailTab) : 'overview';
+  });
 
   if (!data && !loading) {
     return (

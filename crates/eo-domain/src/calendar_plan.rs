@@ -267,4 +267,83 @@ mod tests {
         assert!(f.basis.contains("取整為 25 日"), "{}", f.basis);
         assert!(f.basis.contains("18～28"), "{}", f.basis);
     }
+
+    #[test]
+    fn calendar_plan_one_or_two_periods_shift_same_day_low_confidence_month_end_clamped() {
+        // 1 期：1/31 到件 → 下一期同日順延，二月截到 2/28。
+        let one = [Sample { period_end: d("2026-12-31"), received: d("2027-01-31") }];
+        let Outcome::Forecast(f) = forecast(&one, d("2027-01-31")) else { panic!() };
+        assert_eq!((f.date, f.confidence, f.sample_count), (d("2027-02-28"), "low", 1));
+        // 閏年 2028：截到 2/29。
+        let leap = [Sample { period_end: d("2027-12-31"), received: d("2028-01-31") }];
+        let Outcome::Forecast(f) = forecast(&leap, d("2028-01-31")) else { panic!() };
+        assert_eq!(f.date, d("2028-02-29"));
+        // 2 期、雙月：上期 2026-10-15 到件，期末往後兩個月 → 2026-12-15，仍低信心。
+        let two = [
+            Sample { period_end: d("2026-07-31"), received: d("2026-08-14") },
+            Sample { period_end: d("2026-09-30"), received: d("2026-10-15") },
+        ];
+        let Outcome::Forecast(f) = forecast(&two, add_period(d("2026-09-30"), 2).unwrap()) else { panic!() };
+        assert_eq!((f.date, f.confidence), (d("2026-12-15"), "low"));
+    }
+
+    #[test]
+    fn calendar_plan_cross_year_bimonthly_and_month_end_periods() {
+        // 雙月、跨年：期末 11/30、1/31、3/31 → 次月 20、22、21 日；下一期期末 5/31 → 6/21。
+        let s = [
+            Sample { period_end: d("2026-11-30"), received: d("2026-12-20") },
+            Sample { period_end: d("2027-01-31"), received: d("2027-02-22") },
+            Sample { period_end: d("2027-03-31"), received: d("2027-04-21") },
+        ];
+        assert_eq!(add_period(d("2027-03-31"), 2), Some(d("2027-05-31")));
+        assert_eq!(add_period(d("2027-02-28"), 1), Some(d("2027-03-31")), "月底期末保持月底");
+        let Outcome::Forecast(f) = forecast(&s, d("2027-05-31")) else { panic!() };
+        assert_eq!((f.date, f.confidence, f.month_offset), (d("2027-06-21"), "normal", 1));
+    }
+
+    #[test]
+    fn calendar_plan_unstable_months_and_no_history_do_not_forecast() {
+        // 一半當月、一半次月：不到 2/3 → 不穩。
+        let s = [
+            Sample { period_end: d("2026-01-31"), received: d("2026-01-31") },
+            Sample { period_end: d("2026-02-28"), received: d("2026-03-05") },
+            Sample { period_end: d("2026-03-31"), received: d("2026-03-31") },
+            Sample { period_end: d("2026-04-30"), received: d("2026-05-06") },
+        ];
+        assert_eq!(forecast(&s, d("2026-05-31")), Outcome::Unstable { sample_count: 4 });
+        assert_eq!(forecast(&[], d("2026-05-31")), Outcome::NoHistory);
+        // 收信早於期末、或晚超過 3 個月：不算可對期。
+        let bad = [Sample { period_end: d("2026-05-31"), received: d("2026-05-01") }, Sample { period_end: d("2026-01-31"), received: d("2026-06-01") }];
+        assert!(usable_samples(&bad).is_empty());
+    }
+
+    #[test]
+    fn calendar_plan_uses_latest_twelve_and_earliest_resend() {
+        // 同一期重寄：取最早收信日；超過 12 期只取最近 12 期。
+        let mut s = q50();
+        s.push(Sample { period_end: d("2026-10-31"), received: d("2026-11-29") }); // 重寄，較晚 → 忽略
+        s.insert(0, Sample { period_end: d("2025-10-31"), received: d("2025-11-01") }); // 第 13 期，較舊 → 不用
+        let Outcome::Forecast(f) = forecast(&s, d("2026-11-30")) else { panic!() };
+        assert_eq!((f.sample_count, f.day_low, f.date), (12, 18, d("2026-12-25")));
+    }
+
+    #[test]
+    fn calendar_plan_next_step_routes_review_payment_invoice() {
+        let st = |r: &'static str, a: &'static str, t: &'static str| BillStage { review_status: r, approval_state: a, doc_type: t, ..Default::default() };
+        assert_eq!(next_step(&st("pendingMatch", "pending", "renewableSurplus"))["key"], "match");
+        assert_eq!(next_step(&st("pendingContract", "pending", "renewableSurplus"))["key"], "contract");
+        assert_eq!(next_step(&st("pendingReview", "pending", "renewableSurplus"))["key"], "review");
+        assert_eq!(next_step(&st("reviewed", "pending", "renewableSurplus"))["key"], "approve");
+        assert_eq!(next_step(&st("reviewed", "approved", "renewableSurplus"))["key"], "invoice");
+        assert_eq!(next_step(&st("reviewed", "approved", "consumptionDevice"))["label"], "付款申請：匯款或核對自扣");
+        let auto = BillStage { auto_debit: true, ..st("reviewed", "approved", "consumptionDevice") };
+        assert_eq!(next_step(&auto)["label"], "付款申請：核對自動扣款");
+        let invoiced = BillStage { invoice_on: Some(d("2026-12-03")), ..st("reviewed", "approved", "retailerSale") };
+        let v = next_step(&invoiced);
+        assert_eq!((v["key"].as_str(), v["done"].as_bool()), (Some("invoiced"), Some(true)));
+        assert!(v["label"].as_str().unwrap().contains("2026-12-03"));
+        let paid = BillStage { ef_state: Some("submitted"), ..st("reviewed", "approved", "renewableNoSurplus") };
+        assert_eq!(next_step(&paid)["done"], true);
+        assert_eq!(next_step(&st("reviewed", "approved", "unclassified"))["key"], "classify");
+    }
 }
