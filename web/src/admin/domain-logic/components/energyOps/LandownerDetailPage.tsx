@@ -41,7 +41,10 @@ const LandownerDetailPage: React.FC = () => {
   const [loading, setLoading] = React.useState(false);
   const [denied, setDenied] = React.useState(false);
   const [data, setData] = React.useState<any>(null);
-  const [tab, setTab] = React.useState<LoTab>('info');
+  // 卡 MPW84：行事曆合約事件帶 `?tab=contracts&contract=<id>` 直接落在合約頁籤並標示那一份；讀 hash（不依賴 Router context）。
+  const hashQuery = React.useMemo(() => new URLSearchParams(window.location.hash.split('?')[1] ?? ''), []);
+  const focusContract = Number(hashQuery.get('contract')) || null;
+  const [tab, setTab] = React.useState<LoTab>(() => (['info', 'stations', 'contracts', 'flow'].includes(hashQuery.get('tab') ?? '') ? hashQuery.get('tab') as LoTab : 'info'));
 
   const base = energyBase(orgId);
 
@@ -217,7 +220,11 @@ const LandownerDetailPage: React.FC = () => {
             <Table size="small">
               <TableBody>
                 {(data?.contracts ?? []).length ? data.contracts.map((c: any) => (
-                  <TableRow key={c.id} data-testid="landowner-contract">
+                  <TableRow
+                    key={c.id} data-testid="landowner-contract" data-contract-id={c.id}
+                    data-focused={focusContract === c.id ? 'true' : undefined}
+                    sx={focusContract === c.id ? { outline: `2px solid ${jvTokens.primary}`, outlineOffset: '-2px', background: jvTokens.hoverBg } : undefined}
+                  >
                     <TableCell>
                       <Typography variant="body2" sx={{ fontWeight: 600 }}>{c.contractNo}</Typography>
                       <Period from={c.validFrom} to={c.validTo} />

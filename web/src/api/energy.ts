@@ -72,6 +72,8 @@ export const ENERGY_ROUTES: EnergyRoute[] = [
   // 儀表板、工作台
   { method: 'GET', path: '/dashboard' },
   { method: 'GET', path: '/calendar-events', adapt: unwrapItems },
+  // 卡 MPW84：行事曆資料流（items＋stats＋pendingConfirm＋options，不拆 items）。
+  { method: 'GET', path: '/calendar-feed' },
   { method: 'POST', path: '/calendar-events' },
   { method: 'PATCH', path: '/calendar-events/:eventId' },
   { method: 'GET', path: '/me/landing' },
