@@ -137,10 +137,14 @@ pub async fn feed(tx: &mut Tx<'_>, ctx: &Ctx, from: NaiveDate, to: NaiveDate, f:
     let mut pending: Vec<Value> = Vec::new();
 
     // ── 1. 既有儲存事件（範圍內全部，不截斷） ──
-    let rows: Vec<(i64, NaiveDate, String, String, String, Option<i64>, Option<String>, Option<i64>, Option<NaiveDate>, Value)> = sqlx::query_as(
-        "SELECT e.id, e.event_date, e.kind, e.title, e.status, e.landowner_id, l.name, e.station_id, e.occurred_on, COALESCE(e.data,'{}'::jsonb)
+    #[allow(clippy::type_complexity)]
+    let rows: Vec<(i64, NaiveDate, String, String, String, Option<i64>, Option<String>, Option<i64>, Option<NaiveDate>, Value, Option<i64>, Option<i64>)> = sqlx::query_as(
+        "SELECT e.id, e.event_date, e.kind, e.title, e.status, e.landowner_id, l.name, e.station_id, e.occurred_on, COALESCE(e.data,'{}'::jsonb),
+                c.id,
+                COALESCE(c.landowner_id, (SELECT cl.landowner_id FROM mn_energy_contract_landowner cl WHERE cl.contract_id = c.id AND cl.deleted_at IS NULL ORDER BY cl.id LIMIT 1))
            FROM tbl_energy_calendar_event e
            LEFT JOIN tbl_energy_landowner l ON l.id = e.landowner_id AND l.organization_id = e.organization_id AND l.deleted_at IS NULL
+           LEFT JOIN tbl_energy_contract c ON c.id = e.contract_id AND c.organization_id = e.organization_id AND c.deleted_at IS NULL
           WHERE e.organization_id = $1 AND e.deleted_at IS NULL AND e.event_date BETWEEN $2 AND $3
           ORDER BY e.event_date, e.id",
     )
@@ -151,7 +155,7 @@ pub async fn feed(tx: &mut Tx<'_>, ctx: &Ctx, from: NaiveDate, to: NaiveDate, f:
     .await?;
     let mut planned_rent: HashSet<String> = HashSet::new();
     let mut stored_checks: HashSet<(i64, NaiveDate)> = HashSet::new();
-    for (id, date, kind, title, status, owner, owner_name, sid, occurred, data) in rows {
+    for (id, date, kind, title, status, owner, owner_name, sid, occurred, data, contract, contract_owner) in rows {
         if kind == "billExpected" {
             if let Some(s) = sid {
                 stored_checks.insert((s, date));
@@ -180,7 +184,7 @@ pub async fn feed(tx: &mut Tx<'_>, ctx: &Ctx, from: NaiveDate, to: NaiveDate, f:
         o.insert("occurredOn".into(), json!(occurred.map(day)));
         o.insert("editable".into(), json!(true));
         o.insert("formal".into(), json!(true));
-        o.insert("source".into(), if sid.is_some() { json!({ "type": "energyStation", "id": sid }) } else { Value::Null });
+        o.insert("source".into(), event_source(&kind, sid, owner, contract, contract_owner));
         items.push(v);
     }
 
@@ -467,7 +471,7 @@ async fn bill_items(
             pending.push(json!({ "kind": "billForecast", "stationId": sid, "stationName": st.name, "title": format!("{}（{}）", doc_label(&doc), st.name),
                 "nextStep": { "key": "setup", "label": "待補應收週期（月或雙月）", "done": false },
                 "reason": if usable.len() == 1 { "只有 1 期收信歷史，又沒有設定應收週期（月或雙月），不猜週期、不出預估" } else { "歷史期距不一致，又沒有設定應收週期，不出預估" },
-                "source": { "type": "energyStation", "id": sid } }));
+                "source": { "type": "energyStationBill", "id": sid } }));
             continue;
         };
         let mut target = last.period_end;
@@ -503,13 +507,13 @@ async fn bill_items(
                         json!({ "key": "await", "label": "等待來信；收到後校對", "done": false }),
                     );
                     o.insert("editable".into(), json!(false));
-                    o.insert("source".into(), json!({ "type": "energyStation", "id": sid }));
+                    o.insert("source".into(), json!({ "type": "energyStationBill", "id": sid }));
                     items.push(v);
                 }
                 Outcome::Unstable { sample_count } => {
                     pending.push(json!({ "kind": "billForecast", "stationId": sid, "stationName": st.name, "title": format!("{}（{}）", doc_label(&doc), st.name),
                         "nextStep": { "key": "check25", "label": "依 25 日檢查追蹤", "done": false },
-                        "reason": format!("最近 {sample_count} 期到件月份分布不穩，不出預估"), "source": { "type": "energyStation", "id": sid } }));
+                        "reason": format!("最近 {sample_count} 期到件月份分布不穩，不出預估"), "source": { "type": "energyStationBill", "id": sid } }));
                     break;
                 }
                 Outcome::NoHistory => break,
@@ -527,7 +531,7 @@ async fn bill_items(
         }
         pending.push(json!({ "kind": "billForecast", "stationId": sid, "stationName": st.name, "title": format!("收單時程（{}）", st.name),
             "nextStep": { "key": "setup", "label": "待補收單設定（首次期別、月或雙月）", "done": false },
-            "reason": "沒有收信歷史，也沒有設定 25 日檢查", "source": { "type": "energyStation", "id": sid } }));
+            "reason": "沒有收信歷史，也沒有設定 25 日檢查", "source": { "type": "energyStationBill", "id": sid } }));
     }
     Ok(())
 }
@@ -613,7 +617,7 @@ async fn b03_planned(
                     o.insert("period".into(), json!(format!("{ps}～{pe}")));
                     o.insert("nextStep".into(), next);
                     o.insert("editable".into(), json!(false));
-                    o.insert("source".into(), json!({ "type": "energyStation", "id": sid }));
+                    o.insert("source".into(), json!({ "type": "energyStationBill", "id": sid }));
                     items.push(v);
                 }
             }
@@ -622,6 +626,24 @@ async fn b03_planned(
         }
     }
     Ok(())
+}
+
+/// 正式事件的來源入口：依實際關聯指到最相關的頁面（前端決定路由，這裡只回資源與 id）。
+/// 合約到期／續約／保證金期數 → 合約（落在受款對象的合約頁籤並標示該合約）；25 日檢查 → 案場電費頁籤；
+/// 租金類 → 案場租金頁籤；其他（手動等）→ 有案場給案場、只有受款對象給受款對象，都沒有就不給連結（不造假）。
+pub fn event_source(kind: &str, station: Option<i64>, landowner: Option<i64>, contract: Option<i64>, contract_owner: Option<i64>) -> Value {
+    match kind {
+        "contractExpiry" | "contractRenewal" | "installmentDue" if contract.is_some() => {
+            json!({ "type": "energyContract", "id": contract, "landownerId": contract_owner.or(landowner) })
+        }
+        "billExpected" if station.is_some() => json!({ "type": "energyStationBill", "id": station }),
+        "rentCalculationReady" | "rentPaymentDue" | "rentVoucherDue" if station.is_some() => json!({ "type": "energyStationRent", "id": station }),
+        _ => match (station, landowner) {
+            (Some(s), _) => json!({ "type": "energyStation", "id": s }),
+            (None, Some(l)) => json!({ "type": "energyLandowner", "id": l }),
+            _ => Value::Null,
+        },
+    }
 }
 
 /// 單上有明確自動扣款的欄位才算自扣（不推定）。

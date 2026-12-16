@@ -585,3 +585,64 @@ async fn calendar_feed_tianneng_receipt_uses_effective_saved_date_not_mail_windo
     let r: Vec<&Value> = of_kind(&v, "billReceiptExpected").into_iter().filter(|r| r["billId"] == me).collect();
     assert_eq!((r.len(), r[0]["date"].as_str()), (1, Some("2026-12-15")), "{v}");
 }
+
+/// 追加交辦：事件來源逐類指到最相關的資源，唯讀角色可以讀落點頁的資料、不能寫。
+#[actix_web::test]
+async fn calendar_feed_event_sources_matrix_and_viewer_can_read_landing() {
+    let app = TestApp::new().await;
+    let (owner, org) = app.energy_org("cal-src").await;
+    let lo = app.landowner(org, "來源出租方").await;
+    let lo2 = app.landowner(org, "只掛受款對象").await;
+    let sid = app.station(org, lo, "SRC-0001", "來源案場").await;
+    let c1 = app.contract(org, lo, "SRC-C1", "2026-01-01", Some("2026-12-20")).await;
+    // 合約沒有直接 landowner_id、只有多對多連結：landownerId 取連結。
+    let c2 = app.contract(org, lo, "SRC-C2", "2026-01-01", Some("2026-12-21")).await;
+    app.exec_sql(&format!("UPDATE tbl_energy_contract SET landowner_id=NULL WHERE id={c2}")).await;
+    app.exec_sql(&format!("INSERT INTO mn_energy_contract_landowner(contract_id,landowner_id) VALUES ({c2},{lo2})")).await;
+    let ins = |kind: &str, day: &str, st: Option<i64>, lw: Option<i64>, ct: Option<i64>, title: &str| {
+        format!("INSERT INTO tbl_energy_calendar_event(organization_id,station_id,landowner_id,contract_id,event_date,kind,title,status) VALUES ({org},{},{},{},'{day}','{kind}','{title}','pending')",
+            st.map(|x| x.to_string()).unwrap_or("NULL".into()), lw.map(|x| x.to_string()).unwrap_or("NULL".into()), ct.map(|x| x.to_string()).unwrap_or("NULL".into()))
+    };
+    for sql in [
+        ins("contractExpiry", "2026-12-20", Some(sid), Some(lo), Some(c1), "合約到期"),
+        ins("contractRenewal", "2026-12-21", Some(sid), None, Some(c2), "續約提醒"),
+        ins("installmentDue", "2026-12-22", None, None, Some(c1), "保證金期數"),
+        ins("rentPaymentDue", "2026-12-23", Some(sid), None, None, "租金付款"),
+        ins("rentVoucherDue", "2026-12-24", Some(sid), None, None, "憑證後補"),
+        ins("manual", "2026-12-26", Some(sid), None, None, "手動－案場"),
+        ins("manual", "2026-12-27", None, Some(lo2), None, "手動－受款對象"),
+        ins("manual", "2026-12-28", None, None, None, "手動－無關聯"),
+    ] {
+        app.exec_sql(&sql).await;
+    }
+    let v = feed_of(&app, &owner, org, "2026-12-01", "2026-12-31", Filters::default()).await;
+    let src = |title: &str| v["items"].as_array().unwrap().iter().find(|i| i["title"] == title).unwrap_or_else(|| panic!("{title}: {v}"))["source"].clone();
+    assert_eq!(src("合約到期"), json!({"type":"energyContract","id":c1,"landownerId":lo}));
+    assert_eq!(src("續約提醒"), json!({"type":"energyContract","id":c2,"landownerId":lo2}), "多對多連結的受款對象");
+    assert_eq!(src("保證金期數"), json!({"type":"energyContract","id":c1,"landownerId":lo}));
+    assert_eq!(src("租金付款"), json!({"type":"energyStationRent","id":sid}));
+    assert_eq!(src("憑證後補"), json!({"type":"energyStationRent","id":sid}));
+    assert_eq!(src("手動－案場"), json!({"type":"energyStation","id":sid}));
+    assert_eq!(src("手動－受款對象"), json!({"type":"energyLandowner","id":lo2}));
+    assert_eq!(src("手動－無關聯"), Value::Null, "無關聯不造假連結");
+    // 電費原單、25 日檢查與預估。
+    let (bill, _) = received_bill(&app, org, sid, "consumptionDevice", "2026-11-01", "2026-11-30", "2026-12-05").await;
+    rule(&app, &owner, org, true).await;
+    schedule(&app, sid, json!({"state":"active","intervalMonths":1,"firstDueMonth":"2026-12","firstPeriodStart":"2026-11-01","firstPeriodEnd":"2026-11-30"})).await;
+    let v = feed_of(&app, &owner, org, "2026-12-01", "2026-12-31", Filters::default()).await;
+    assert_eq!(of_kind(&v, "billReceived")[0]["source"], json!({"type":"energyBill","id":bill}));
+    assert_eq!(of_kind(&v, "billExpected")[0]["source"], json!({"type":"energyStationBill","id":sid}));
+    // 唯讀角色：可讀落點頁的資料（行事曆、原單、案場、受款對象），不能寫。
+    let viewer = app.member(org, "來源唯讀者", Some("energy:viewer")).await;
+    expect_status!(app.get(&viewer, &app.e(org, "/calendar-feed?from=2026-12-01&to=2026-12-31")).await, 200);
+    let b = expect_status!(app.get(&viewer, &app.e(org, &format!("/bills/{bill}"))).await, 200);
+    assert_eq!(b["id"], bill);
+    let s = expect_status!(app.get(&viewer, &app.e(org, &format!("/stations/{sid}/overview"))).await, 200);
+    assert!(s.to_string().contains("來源案場"));
+    let l = expect_status!(app.get(&viewer, &app.e(org, &format!("/landowners/{lo}/overview"))).await, 200);
+    assert!(l.to_string().contains("SRC-C1"), "受款對象頁看得到合約 SRC-C1");
+    let eid = app.scalar_i64(&format!("SELECT id FROM tbl_energy_calendar_event WHERE organization_id={org} AND title='手動－案場'")).await;
+    let (st, _) = app.patch(&viewer, &app.e(org, &format!("/calendar-events/{eid}")), json!({"status":"done"})).await;
+    assert_eq!(st.as_u16(), 403, "唯讀不能改事件");
+    expect_status!(app.post(&viewer, &app.e(org, "/calendar-events"), json!({"title":"x","kind":"manual","eventDate":"2026-12-30"})).await, 403);
+}

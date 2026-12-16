@@ -28,7 +28,7 @@ export interface FeedItem {
   occurredOn?: string | null;
   editable?: boolean;
   period?: string;
-  source?: { type: string; id: number } | null;
+  source?: SourceRef;
   forecast?: { sampleCount: number; dayLow: number; dayHigh: number; confidence: string; dayMedian: number };
   /** true＝事件表裡的正式事件（照提醒規則發通知）；false＝推算（只顯示、不寫表、不發通知）。 */
   formal?: boolean;
@@ -36,7 +36,7 @@ export interface FeedItem {
 
 export interface PendingItem {
   kind: string; title: string; reason: string; nextStep?: NextStep;
-  stationId?: number | null; stationName?: string | null; billId?: number; source?: { type: string; id: number } | null;
+  stationId?: number | null; stationName?: string | null; billId?: number; source?: SourceRef;
 }
 
 export interface Feed {
@@ -220,15 +220,30 @@ export function initialState(p: URLSearchParams, today: string): { view: Calenda
   return { view, anchor };
 }
 
-/** 事件的來源入口（前端決定路由，後端只回資源與 id）。 */
-export function sourceHref(it: { source?: { type: string; id: number } | null }): string | null {
+/** 來源（後端只回資源與 id；要跳去哪由前端決定）。 */
+export type SourceRef = { type: string; id: number; landownerId?: number | null } | null;
+
+/** 事件的來源入口：落在最相關的頁面（合約→受款對象合約頁籤並標示該合約；案場電費／租金→對應頁籤）。 */
+export function sourceHref(it: { source?: SourceRef }): string | null {
   const s = it.source;
   if (!s) return null;
-  if (s.type === 'energyBill') return `#/energyBillConsole/${s.id}/show`;
-  if (s.type === 'energyStation') return `#/energyStationConsole/${s.id}/show`;
-  if (s.type === 'energyStationRent') return `#/energyStationConsole/${s.id}/show?tab=rent`;
-  return null;
+  switch (s.type) {
+    case 'energyBill': return `#/energyBillConsole/${s.id}/show`;
+    case 'energyStation': return `#/energyStationConsole/${s.id}/show`;
+    case 'energyStationBill': return `#/energyStationConsole/${s.id}/show?tab=bill`;
+    case 'energyStationRent': return `#/energyStationConsole/${s.id}/show?tab=rent`;
+    case 'energyLandowner': return `#/energyLandowners/${s.id}`;
+    case 'energyContract': return s.landownerId ? `#/energyLandowners/${s.landownerId}?tab=contracts&contract=${s.id}` : '#/energyContractConsole';
+    default: return null;
+  }
 }
 
-export const sourceLabel = (it: { source?: { type: string } | null }) =>
-  it.source?.type === 'energyBill' ? '開啟原單' : it.source?.type === 'energyStationRent' ? '開啟租金申請' : it.source ? '開啟案場處理' : '';
+const SOURCE_LABELS: Record<string, string> = {
+  energyBill: '開啟原單',
+  energyStation: '開啟案場處理',
+  energyStationBill: '開啟案場電費',
+  energyStationRent: '開啟租金申請',
+  energyLandowner: '開啟受款對象',
+  energyContract: '開啟合約',
+};
+export const sourceLabel = (it: { source?: SourceRef }) => (it.source ? SOURCE_LABELS[it.source.type] ?? '' : '');

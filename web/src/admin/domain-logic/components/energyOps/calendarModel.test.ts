@@ -55,6 +55,12 @@ describe('calendarModel（卡 MPW84）', () => {
     expect(sourceHref({ source: { type: 'energyBill', id: 5 } })).toBe('#/energyBillConsole/5/show');
     expect(sourceHref({ source: { type: 'energyStationRent', id: 9 } })).toBe('#/energyStationConsole/9/show?tab=rent');
     expect(sourceHref({ source: null })).toBeNull();
+    // 追加交辦：合約落在受款對象合約頁籤並標示該合約；案場電費頁籤；受款對象；未知型別不造連結。
+    expect(sourceHref({ source: { type: 'energyContract', id: 12, landownerId: 4 } })).toBe('#/energyLandowners/4?tab=contracts&contract=12');
+    expect(sourceHref({ source: { type: 'energyContract', id: 12, landownerId: null } })).toBe('#/energyContractConsole');
+    expect(sourceHref({ source: { type: 'energyStationBill', id: 3 } })).toBe('#/energyStationConsole/3/show?tab=bill');
+    expect(sourceHref({ source: { type: 'energyLandowner', id: 4 } })).toBe('#/energyLandowners/4');
+    expect(sourceHref({ source: { type: 'whatever', id: 1 } })).toBeNull();
     expect(taiwanToday(new Date('2026-12-31T18:30:00Z'))).toBe('2027-01-01');
   });
 });
