@@ -9,7 +9,7 @@
 - 每次點進來源頁，都核實際落點（網址裡的 ID、頁面上的名稱或被標示的那一列），寫進 landing.json；
   不只看按鈕的 href。看完一律點左側「行事曆」回來。
 
-資料：只用隔離測試庫（EO_DEMO_SEED=1，示範 seed 的案場等已軟刪）與 calendar-shots.mjs SEED_ONLY=1 建的假資料
+資料：只用隔離測試庫（EO_DEMO_SEED=1，示範 seed 的案場等已軟刪）與 video/calendar-shots.mjs 建的假資料
 （名稱全帶「假」字），seed.json 給落點核對用的 ID。帳密由環境變數給，不進 repo、不出現在畫面上。
 
 環境變數：E2E_BASE_URL、E2E_ORG_ID、E2E_DEMO_EMAIL／E2E_DEMO_PASSWORD（承辦）、E2E_VIEWER_EMAIL／E2E_VIEWER_PASSWORD（唯讀）、
@@ -85,8 +85,19 @@ export async function run() {
   fs.mkdirSync(SHOTS, { recursive: true });
   const browser = await launch();
   const page = hardenPage(await browser.newPage());
+  // 示範資料以台灣 2026/12/16 為今天。每次換頁與重新登入都在應用啟動前安裝。
+  // 只平移無參數的 new Date()，保留明訂日期、認證用 Date.now() 和錄影計時。
+  await page.evaluateOnNewDocument(() => {
+    const NativeDate = window.Date;
+    const offset = NativeDate.parse('2026-12-16T12:00:00+08:00') - NativeDate.now();
+    window.Date = new Proxy(NativeDate, {
+      construct(target, args, newTarget) {
+        return Reflect.construct(target, args.length ? args : [target.now() + offset], newTarget);
+      },
+    });
+  });
   await page.setViewport({ width: 1440, height: 900 });
-  const recorder: any = await (page as any).screencast({ path: OUT, format: 'mp4', ffmpegPath: process.env.FFMPEG || '/opt/homebrew/bin/ffmpeg' });
+  const recorder: any = await (page as any).screencast({ path: OUT, format: 'mp4', ffmpegPath: process.env.FFMPEG || 'ffmpeg' });
   const t0 = Date.now();
   const chapters: Array<{ t: number; title: string }> = [];
   const landings: Array<Record<string, unknown>> = [];
