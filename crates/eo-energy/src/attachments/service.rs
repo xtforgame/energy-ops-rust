@@ -140,6 +140,7 @@ pub enum Owner {
     Batch(i64),
     Contract(i64),
     RentStation(i64),
+    BillInvoice(i64, chrono::NaiveDateTime, rust_decimal::Decimal),
 }
 
 /// 儲存前綴：流程進行中掛上去的、收件時的原始掃描檔（那時 execution 還不存在）、合約檔。
@@ -149,6 +150,7 @@ pub fn build_storage_key(owner: Owner, mime_type: &str) -> String {
     match owner {
         Owner::Execution(e) => format!("energy/executions/{e}/{id}.{ext}"),
         Owner::Batch(b) => format!("energy/batches/{b}/{id}.{ext}"),
+        Owner::BillInvoice(b, ..) => format!("energy/bill-invoices/{b}/{id}.{ext}"),
         Owner::RentStation(s) => format!("energy/rent/{s}/{id}.{ext}"),
         Owner::Contract(c) => format!("energy/contracts/{c}/{id}.{ext}"),
     }
@@ -199,6 +201,7 @@ pub async fn upload(ctx: &Ctx, store: &dyn AttachmentStore, input: UploadInput) 
         Owner::Batch(b) => ("ingest_batch_id", b),
         Owner::Contract(c) => ("contract_id", c),
         Owner::RentStation(s) => ("rent_station_id", s),
+        Owner::BillInvoice(b, ..) => ("invoice_bill_id", b),
     };
     let (count, total): (i64, Option<i64>) = sqlx::query_as(&format!(
         "SELECT COUNT(*), SUM(size)::bigint FROM tbl_energy_attachment WHERE {owner_col} = $1 AND deleted_at IS NULL"
@@ -214,6 +217,11 @@ pub async fn upload(ctx: &Ctx, store: &dyn AttachmentStore, input: UploadInput) 
     }
 
     let hash = sha256_hex(&input.bytes);
+    if let Owner::BillInvoice(id, ..) = input.owner {
+        let exists:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM tbl_energy_attachment WHERE organization_id=$1 AND invoice_bill_id=$2 AND hash=$3 AND deleted_at IS NULL AND status='active')")
+            .bind(ctx.org_id()).bind(id).bind(&hash).fetch_one(&ctx.core.pool).await?;
+        if exists { return Err(err(409,"invoice_already_archived")); }
+    }
     let storage_key = build_storage_key(input.owner, &input.mime_type);
     store.put(&storage_key, input.bytes.clone(), &input.mime_type).await?;
     // post-verify：put 回報成功但物件沒落地是真的會發生的。
@@ -240,15 +248,20 @@ async fn insert_rows(tx: &mut Tx<'_>, ctx: &Ctx, input: &UploadInput, storage_ke
         Owner::Execution(e) => (Some(e), None, None),
         Owner::Batch(b) => (None, Some(b), None),
         Owner::Contract(c) => (None, None, Some(c)),
-        Owner::RentStation(_) => (None,None,None),
+        Owner::RentStation(_) | Owner::BillInvoice(..) => (None,None,None),
     };
     let role = input.role.clone().filter(|r| !r.is_empty()).unwrap_or_else(|| "submitted".into());
-    let (category, data) = initial_classification(&role, &input.mime_type, ctx);
+    let (category, mut data) = initial_classification(&role, &input.mime_type, ctx);
+    let invoice_bill_id = if let Owner::BillInvoice(id, issued, net) = input.owner {
+        data["invoiceIssuedAt"] = json!(issued.format("%Y-%m-%d %H:%M").to_string());
+        data["invoiceNet"] = json!(net.normalize().to_string());
+        Some(id)
+    } else { None };
     let attachment: AttachmentRow = sqlx::query_as(&format!(
         "INSERT INTO tbl_energy_attachment
            (organization_id, execution_id, ingest_batch_id, contract_id, storage_key, original_filename, mime_type, size, hash, hash_algo,
-            uploaded_by_user_id, uploaded_at, status, category, supersedes_attachment_id, data, rent_station_id)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'sha256', $10, $11, 'active', $12, $13, $14, $15) RETURNING {ATTACHMENT_COLS}"
+            uploaded_by_user_id, uploaded_at, status, category, supersedes_attachment_id, data, rent_station_id, invoice_bill_id)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'sha256', $10, $11, 'active', $12, $13, $14, $15, $16) RETURNING {ATTACHMENT_COLS}"
     ))
     .bind(ctx.org_id())
     .bind(execution_id)
@@ -265,6 +278,7 @@ async fn insert_rows(tx: &mut Tx<'_>, ctx: &Ctx, input: &UploadInput, storage_ke
     .bind(input.supersedes_attachment_id)
     .bind(&data)
     .bind(if let Owner::RentStation(s)=input.owner{Some(s)}else{None})
+    .bind(invoice_bill_id)
     .fetch_one(&mut **tx)
     .await?;
 

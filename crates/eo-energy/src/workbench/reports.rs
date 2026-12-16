@@ -164,7 +164,7 @@ async fn report(core:&CoreRef,user:&CurrentUser,org:i64,f:&Filters)->ApiResult<V
    if !dated {issues.push(json!("未確認完整計算期間；公式參考金額未計入系統租金合計"));}
    // Canonical preview nulls an auto candidate overlapping a manual worksheet.
    // Keep that missing/conflicting source visible, but never invent an amount.
-   rows.push(json!({"kind":"rent","stationId":sid,"stationName":s["name"],"companyId":s["companyId"],"companyName":s["companyName"],"periodStart":r["periodStart"],"periodEnd":r["periodEnd"],"payee":r["payee"],"ruleId":r["ruleId"],"generationKwh":null,"systemRentAmount":if dated{r["grossRent"].clone()}else{Value::Null},"systemRentReferenceAmount":if dated{Value::Null}else{r["grossRent"].clone()},"actualPaidAmount":null,"paymentState":"unknown","issues":issues}));
+   rows.push(json!({"kind":"rent","stationId":sid,"stationName":s["name"],"companyId":s["companyId"],"companyName":s["companyName"],"periodStart":r["periodStart"],"periodEnd":r["periodEnd"],"payee":r["payee"],"ruleId":r["ruleId"],"generationKwh":null,"systemRentAmount":if dated{r["grossRent"].clone()}else{Value::Null},"systemRentReferenceAmount":if dated{Value::Null}else if r["grossRent"].is_null(){r["systemRentReferenceAmount"].clone()}else{r["grossRent"].clone()},"actualPaidAmount":null,"paymentState":"unknown","issues":issues}));
   }
  }
  let generation:Vec<_>=rows.iter().filter(|r|r["kind"]=="generation").cloned().collect();let rental:Vec<_>=rows.iter().filter(|r|r["kind"]=="rent").cloned().collect();

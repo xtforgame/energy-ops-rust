@@ -15,7 +15,12 @@ import {
 import { billRoute, executionRoute } from './routes';
 import { CardTable, FilterPills, OutlinedFields, PageHeader } from './uiKit';
 
+import {BillInvoice,type Ledger} from './BillInvoice';
+
 export interface BillRow {
+  ledger?:Ledger;
+  detailFields?:{nextReadingDate?:string;purchaseEnergyFee?:string};
+  docType?:string;
   id: number;
   stationId: number | null;
   customerNumberRaw: string | null;
@@ -115,6 +120,7 @@ const BillsPage: React.FC = () => {
    * `reviewStatus='pendingMatch'`。做成兩份狀態的話，
    * 下拉與頁籤遲早會互相打架（選了頁籤又改下拉，畫面說不出自己在篩什麼）。
    */
+  const stationFilter=searchParams.get('stationId');
   const tabParam = searchParams.get('tab');
   const tab: 'all' | 'pendingMatch' | 'pendingContract' =
     tabParam === 'pendingMatch' ? 'pendingMatch' : tabParam === 'pendingContract' ? 'pendingContract' : 'all';
@@ -149,6 +155,8 @@ const BillsPage: React.FC = () => {
     try {
       const { data } = await energyHttp.get(`${energyBase(orgId)}/bills`, {
         params: {
+          limit: 500,
+          ...(stationFilter?{stationId:stationFilter}:{}),
           ...(effectiveReviewStatus ? { reviewStatus: effectiveReviewStatus } : {}),
           // 期間用**半開區間**送（`from` 含、`to` 不含）——不要送 `-31`：
           // 2 月沒有 31 號，後端會回 400 `invalid_date`（踩過）。
@@ -181,9 +189,9 @@ const BillsPage: React.FC = () => {
     // 找不到生效合約那一格 —— 沒有獨立端點，用同一支 `/bills` 篩選後數長度。
     try {
       const { data } = await energyHttp.get(`${energyBase(orgId)}/bills`, { params: { reviewStatus: 'pendingContract', limit: 500 } });
-      setNoContractCount(Array.isArray(data?.items) ? data.items.length : 0);
+      setNoContractCount(Array.isArray(data) ? data.length : 0);
     } catch { setNoContractCount(0); }
-  }, [orgId, effectiveReviewStatus, month, notify]);
+  }, [orgId, effectiveReviewStatus, month, stationFilter, notify]);
 
   React.useEffect(() => { load(); }, [load]);
 
@@ -203,14 +211,15 @@ const BillsPage: React.FC = () => {
     } finally { setBusyId(null); }
   };
 
-  // 關鍵字在前端過濾（清單上限 100 筆，不為了搜尋多開一支端點）。
+  // 關鍵字在前端過濾（清單上限 500 筆，不為了搜尋多開一支端點）。
   const kw = keyword.trim().toLowerCase();
   const rows = bills.filter((b) => {
     if (correctedOnly && !(b.changedFields?.length)) return false;
     if (!kw) return true;
     const name = b.stationId != null ? (stationName[b.stationId] ?? '') : '';
     const owner = b.stationId != null ? (ownerName[b.stationId] ?? '') : '';
-    return `${b.customerNumberRaw ?? ''}${name}${owner}`.toLowerCase().includes(kw);
+    return `${b.customerNumberRaw ?? ''}${name}${owner}`.toLowerCase().includes(kw)
+      || (/^\d+$/.test(kw) && (b.customerNumberRaw??'').replace(/\D/g,'').includes(kw));
   });
 
   return (
@@ -221,15 +230,20 @@ const BillsPage: React.FC = () => {
         title={translate('energy.bills.title')}
         subtitle={`共 ${rows.length} 張${unmatchedCount ? `・待指認 ${unmatchedCount}` : ''}${noContractCount ? `・找不到合約 ${noContractCount}` : ''}`}
         actions={
+          <Stack direction="row" flexWrap="wrap">
+          <Button onClick={()=>navigate('/energyNotificationConsole')}>通知</Button>
+          <Button onClick={()=>navigate('/energyArchiveConsole')}>公槽歸檔</Button>
           <Tooltip title={translate('ra.action.refresh')}>
             <span><IconButton onClick={load} disabled={loading} aria-label={translate('ra.action.refresh')}><RefreshIcon /></IconButton></span>
-          </Tooltip>
+          </Tooltip></Stack>
         }
       />
 
       {/* 例外件併進來的那一格（§7.4）。數字寫在頁籤上 ——
           「有幾件等我指認」是承辦每天第一個要知道的事。 */}
       <Box sx={{ mb: 1.5, minWidth: 0 }}>
+        {stationFilter&&<Chip label={'案場 · '+(stationName[Number(stationFilter)]??stationFilter)} onDelete={()=>{const q=new URLSearchParams(searchParams);q.delete('stationId');setSearchParams(q);}}/>}
+        {bills.length===500&&<Alert severity="info">目前只顯示最近 500 筆，請縮小查詢範圍。</Alert>}
         <FilterPills<'all' | 'pendingMatch' | 'pendingContract'>
           value={tab}
           onChange={setTab}
@@ -301,7 +315,7 @@ const BillsPage: React.FC = () => {
           </Stack>
           </OutlinedFields>
 
-          <CardTable testId="bills-table" minWidth={980} labels={['', translate('energy.bills.customerNumber'), translate('energy.bills.landowner'), translate('energy.bills.period'), translate('energy.bills.amount'), translate('energy.bills.kwh'), translate('energy.bills.issuedAt'), translate('energy.bills.reviewStatus'), translate('energy.bills.execution')]}>
+          <CardTable testId="bills-table" minWidth={1470} labels={['', translate('energy.bills.customerNumber'), translate('energy.bills.landowner'), translate('energy.bills.period'), translate('energy.bills.amount'), '購電未稅','實際開票（未稅）與時間','收件日／下次抄表日', translate('energy.bills.kwh'), translate('energy.bills.issuedAt'), translate('energy.bills.reviewStatus'), translate('energy.bills.execution')]}>
             <Table size="small">
               <TableHead>
                 <TableRow>
@@ -310,6 +324,9 @@ const BillsPage: React.FC = () => {
                   <TableCell>{translate('energy.bills.landowner')}</TableCell>
                   <TableCell>{translate('energy.bills.period')}</TableCell>
                   <TableCell align="right">{translate('energy.bills.amount')}</TableCell>
+                  <TableCell align="right">購電未稅</TableCell>
+                  <TableCell>實際開票（未稅）與時間</TableCell>
+                  <TableCell>收件日／下次抄表日</TableCell>
                   <TableCell align="right">{translate('energy.bills.kwh')}</TableCell>
                   <TableCell>{translate('energy.bills.issuedAt')}</TableCell>
                   <TableCell>{translate('energy.bills.reviewStatus')}</TableCell>
@@ -352,6 +369,11 @@ const BillsPage: React.FC = () => {
                     </TableCell>
                     <TableCell><Period from={b.billingPeriodStart} to={b.billingPeriodEnd} /></TableCell>
                     <TableCell align="right"><Money value={b.totalAmount} /></TableCell>
+                    <TableCell align="right"><Money value={b.detailFields?.purchaseEnergyFee??null}/></TableCell>
+                    <TableCell sx={{minWidth:165}} onClick={e=>e.stopPropagation()}>
+                      <BillInvoice base={energyBase(orgId)} bill={b} station={stationName[b.stationId??0]??('#'+b.id)} reload={load}/>
+                    </TableCell>
+                    <TableCell sx={{whiteSpace:'nowrap'}}>收件　{b.ledger?.received??'未提供'}<br/>下次　{b.detailFields?.nextReadingDate||(b.docType==='retailerSale'?'不適用':'未提供')}</TableCell>
                     <TableCell align="right"><Money value={b.generationKwh} /></TableCell>
                     <TableCell>
                       <Typography variant="body2">
@@ -424,7 +446,7 @@ const BillsPage: React.FC = () => {
                       )}
                     </TableCell>
                   </TableRow>
-                )) : <EmptyRow colSpan={9} loading={loading} />}
+                )) : <EmptyRow colSpan={12} loading={loading} />}
               </TableBody>
             </Table>
           </CardTable>

@@ -1015,6 +1015,7 @@ const StationDetailPage: React.FC = () => {
         {flat(`全部未來事件（${events.length}）`, eventTable(events, 'station-upcoming-events', 'station-upcoming-event-row'), 'station-events-card')}
         {flat('電費單與流程單', (
           <Stack direction="row" gap={1} sx={{ flexWrap: 'wrap', rowGap: 1 }}>
+            <Button variant="outlined" size="small" onClick={() => navigate('/energyReportsConsole?stationId='+id)}>本案場歷年報表</Button>
             <Button variant="outlined" size="small" onClick={() => navigate(billListRoute({ stationId: id }))} data-testid="station-open-bills">全部電費單</Button>
             <Button variant="outlined" size="small" onClick={() => navigate(executionListRoute({ stationId: id }))} data-testid="station-open-executions">全部流程單</Button>
           </Stack>

@@ -39,10 +39,10 @@ pub async fn save_config(core:web::Data<CoreRef>,u:CurrentUser,m:RequestMeta,org
  Ok(HttpResponse::Ok().json(config(&core,ctx.org_id()).await?))
 }
 #[derive(Deserialize)]pub struct Page{#[serde(default)]after:i64}
-const SOURCE:&str="a.deleted_at IS NULL AND a.status='active' AND a.mime_type='application/pdf' AND a.ingest_batch_id IS NOT NULL";
+const SOURCE:&str="a.deleted_at IS NULL AND a.status='active' AND a.mime_type='application/pdf' AND (a.ingest_batch_id IS NOT NULL OR a.invoice_bill_id IS NOT NULL OR a.rent_station_id IS NOT NULL)";
 pub async fn list(core:web::Data<CoreRef>,u:CurrentUser,m:RequestMeta,org:web::Path<i64>,q:web::Query<Page>)->ApiResult<HttpResponse>{
  let ctx=context(&core,&u,*org,&m,false).await?;
- let rows:Vec<Value>=sqlx::query_scalar(&format!("SELECT jsonb_build_object('id',a.id,'originalFilename',a.original_filename,'state',COALESCE(t.state,'queued'),'result',t.result,'updatedAt',t.updated_at,'retryAt',t.retry_at,'attempt',COALESCE(t.attempt,0)) FROM tbl_energy_attachment a LEFT JOIN tbl_energy_archive_task t ON t.organization_id=a.organization_id AND t.attachment_id=a.id WHERE a.organization_id=$1 AND {SOURCE} AND a.id>$2 ORDER BY a.id LIMIT 100"))
+ let rows:Vec<Value>=sqlx::query_scalar(&format!("SELECT jsonb_build_object('id',a.id,'originalFilename',a.original_filename,'kind',CASE WHEN a.invoice_bill_id IS NOT NULL THEN 'billInvoice' WHEN a.rent_station_id IS NOT NULL THEN 'rentInvoice' ELSE 'source' END,'state',COALESCE(t.state,'queued'),'result',t.result,'updatedAt',t.updated_at,'retryAt',t.retry_at,'attempt',COALESCE(t.attempt,0)) FROM tbl_energy_attachment a LEFT JOIN tbl_energy_archive_task t ON t.organization_id=a.organization_id AND t.attachment_id=a.id WHERE a.organization_id=$1 AND {SOURCE} AND a.id>$2 ORDER BY a.id LIMIT 100"))
  .bind(ctx.org_id()).bind(q.after).fetch_all(&core.pool).await?;
  Ok(HttpResponse::Ok().json(json!({"items":rows,"nextAfter":if rows.len()==100 {rows.last().unwrap()["id"].clone()}else{Value::Null}})))
 }
@@ -83,7 +83,9 @@ async fn snapshot(core:&CoreRef,ctx:&Ctx,id:i64,c:&Value)->ApiResult<(Value,Stri
  let mut tx=core.pool.begin().await?;
  let mut p:Value=sqlx::query_scalar(&format!("SELECT jsonb_build_object('id',id,'hash',hash,'hashAlgorithm',hash_algo,'originalFilename',original_filename) FROM tbl_energy_attachment a WHERE organization_id=$1 AND id=$2 AND {SOURCE}"))
  .bind(ctx.org_id()).bind(id).fetch_optional(&mut *tx).await?.ok_or_else(||err(404,"archive_source_not_found"))?;
- let ids:Vec<i64>=sqlx::query_scalar("SELECT id FROM tbl_energy_bill WHERE organization_id=$1 AND source_attachment_id=$2 AND deleted_at IS NULL ORDER BY id").bind(ctx.org_id()).bind(id).fetch_all(&mut *tx).await?;
+ let (invoice,rent):(Option<i64>,Option<i64>)=sqlx::query_as("SELECT invoice_bill_id,rent_station_id FROM tbl_energy_attachment WHERE organization_id=$1 AND id=$2")
+    .bind(ctx.org_id()).bind(id).fetch_one(&mut *tx).await?;
+ let ids:Vec<i64>=if let Some(bid)=invoice {vec![bid]}else if rent.is_some(){vec![]}else{sqlx::query_scalar("SELECT id FROM tbl_energy_bill WHERE organization_id=$1 AND source_attachment_id=$2 AND deleted_at IS NULL ORDER BY id").bind(ctx.org_id()).bind(id).fetch_all(&mut *tx).await?};
  let mut documents=Vec::new();
  for bid in ids{
   let b=super::bills::bill_in_org(&mut tx,ctx.org_id(),bid,false).await?;
@@ -96,8 +98,20 @@ async fn snapshot(core:&CoreRef,ctx:&Ctx,id:i64,c:&Value)->ApiResult<(Value,Stri
   documents.push(json!({"bill":{"id":bid,"stationId":bill["stationId"],"station":bill["station"],"reviewStatus":bill["reviewStatus"],"docType":bill["docType"],"billingPeriodStart":bill["billingPeriodStart"],"billingPeriodEnd":bill["billingPeriodEnd"],"issuedAt":bill["issuedAt"],"noticeYearMonth":notice_month(&b.detail_fields,&b.ocr_raw)},"application":{"fields":app["fields"].as_array().into_iter().flatten().filter(|f|f["key"]=="companyName").cloned().collect::<Vec<_>>()}}));
  }
  let incomplete:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM tbl_energy_ingest_item WHERE organization_id=$1 AND attachment_id=$2 AND deleted_at IS NULL AND status IN ('uploaded','recognizing','failed','unclassified'))").bind(ctx.org_id()).bind(id).fetch_one(&mut *tx).await?;
+ if let Some(sid)=rent {
+    // Only a saved application supplies the rental period. Never infer from upload time.
+    let rows:Vec<Value>=sqlx::query_scalar(r#"SELECT DISTINCT jsonb_build_object('invoiceKind','rent','station',s.name,
+      'periodStart',r->>'periodStart','periodEnd',r->>'periodEnd')
+      FROM tbl_energy_station s CROSS JOIN LATERAL jsonb_array_elements(
+        CASE WHEN jsonb_typeof(s.data->'rentApplications')='array' THEN s.data->'rentApplications' ELSE '[]'::jsonb END) r
+      WHERE s.organization_id=$1 AND s.id=$2 AND s.deleted_at IS NULL
+        AND r->'voucherAttachmentIds' @> jsonb_build_array($3::bigint)"#)
+      .bind(ctx.org_id()).bind(sid).bind(id).fetch_all(&mut *tx).await?;
+    documents=if rows.len()==1 {rows} else {vec![json!({"invoiceKind":"rent","unlinked":rows.is_empty(),"ambiguous":rows.len()>1})]};
+ }
+ if invoice.is_some(){documents[0]["invoiceKind"]=json!("bill");}
  p["incomplete"]=json!(incomplete);
- p["documents"]=json!(documents);p["config"]=c.clone();tx.commit().await?;
+ p["documents"]=json!(documents);p["config"]=c.clone();if invoice.is_some()||rent.is_some(){p["config"]["stampStation"]=json!(false);}tx.commit().await?;
  let mut identity=p.clone();if let Some(c)=identity["config"].as_object_mut(){c.remove("enabled");c.remove("version");}
  let rev=format!("{:x}",Sha256::digest(serde_json::to_vec(&identity).unwrap()));Ok((p,rev))
 }

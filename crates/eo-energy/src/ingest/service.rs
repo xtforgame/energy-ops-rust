@@ -1030,7 +1030,9 @@ pub async fn list_batches(tx: &mut Tx<'_>, access: &OrgAccess, limit: Option<i64
         .iter()
         .map(|r| {
             let mine: Vec<&ItemRow> = items.iter().filter(|i| i.batch_id == r.id).collect();
-            let pending = mine.iter().filter(|i| i.data["splitDocument"].as_bool()!=Some(true) && (!is_closed(&i.status) || (i.status=="submitted" && summaries.iter().any(|s|s["itemId"]==i.id && s["approvalState"]!="approved")))).count();
+            let pending = mine.iter().filter(|i| !is_closed(&i.status) && i.data["splitDocument"]!=true).count();
+            let reviewing = mine.iter().filter(|i| i.status=="submitted" && i.data["splitDocument"]!=true &&
+                summaries.iter().any(|s|s["itemId"]==i.id && s["approvalState"]!="approved")).count();
             let mut wf = Map::new();
             for i in &mine {
                 if i.data["splitDocument"].as_bool()==Some(true) { continue; }
@@ -1048,7 +1050,7 @@ pub async fn list_batches(tx: &mut Tx<'_>, access: &OrgAccess, limit: Option<i64
                 "note": r.note,
                 "counts": counts_of(&mine),
                 // 角標的數字由後端算：前端加總 counts 的版本會在多一個狀態時默默漏掉那一類。
-                "pendingCount": pending,
+                "pendingCount": pending, "reviewingCount": reviewing,
                 "billIds": mine.iter().filter_map(|i| i.bill_id).collect::<Vec<_>>(),
                 "workflowCounts": wf,
                 "attachments": summaries.iter().filter(|x|x["batchId"]==r.id).collect::<Vec<_>>(),

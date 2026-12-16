@@ -160,3 +160,13 @@ it('恩富須附本期 ERP 發票，明細保留地主與指定收款人',async(
  fireEvent.click(confirm);
  await waitFor(()=>expect(energyHttp.post).toHaveBeenLastCalledWith('/energy/stations/70/rent-payment/application',expect.objectContaining({action:'confirm',invoiceTiming:'before',voucherAttachmentIds:[77]})));
 });
+
+it('一般案場可從後補改為先附發票並下載已上傳檔案',async()=>{
+ vi.mocked(energyHttp.post).mockResolvedValueOnce({data:{id:234}} as any).mockResolvedValueOnce({data:{}} as any);
+ const {container}=render(<RentalApplicationPanel base="/energy" r={rental()} onSaved={()=>{}} onDirty={()=>{}}/>);
+ edit();
+ fireEvent.change(container.querySelector('input[type=file]')!,{target:{files:[new File(['%PDF-'],'本期.pdf')]}});
+ expect(await screen.findByText(/下載憑證 · 本期.pdf/)).toHaveAttribute('href','/energy/attachments/234/download');
+ fireEvent.click(screen.getByRole('button',{name:'儲存租金申請草稿'}));
+ await waitFor(()=>expect(energyHttp.post).toHaveBeenLastCalledWith(expect.stringContaining('/rent-payment/application'),expect.objectContaining({invoiceTiming:'before',voucherAttachmentIds:[42,234]})));
+});

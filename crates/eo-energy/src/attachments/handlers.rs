@@ -354,3 +354,23 @@ pub async fn rent_invoice(core:Core,user:CurrentUser,meta:RequestMeta,path:web::
     staged::finish(&core,&f).await;
     Ok(HttpResponse::Ok().json(service::summary(&result?,ctx.now())))
 }
+
+pub async fn bill_invoice(core:Core,user:CurrentUser,meta:RequestMeta,path:web::Path<(i64,i64)>,q:web::Query<Value>,req:HttpRequest,payload:web::Payload)->ApiResult<HttpResponse>{
+    let (org,bid)=path.into_inner();
+    let ctx=gate(&core,&user,org,gates::ATTACHMENT_UPLOAD,&meta).await?;
+    core.rbac.authorize_org(&user,org,gates::FLOW_ACT).await?;
+    let mut tx=core.pool.begin().await?;
+    let bill=crate::ingest::bills::bill_in_org(&mut tx,org,bid,false).await?;
+    let id=crate::ingest::handlers::invoice_group(&mut tx,&ctx,&bill).await?.and_then(|g|g["leaderBillId"].as_i64()).unwrap_or(bid);
+    tx.commit().await?;
+    let issued=chrono::NaiveDateTime::parse_from_str(q["issued"].as_str().unwrap_or(""),"%Y-%m-%dT%H:%M")
+        .map_err(|_|err(422,"invalid_invoice_time"))?;
+    let net=q["net"].as_str().and_then(|v|v.parse::<rust_decimal::Decimal>().ok())
+        .filter(|n|!n.is_sign_negative() && n.scale()<=2).ok_or_else(||err(422,"invalid_invoice_amount"))?;
+    let f=staged::read_incoming(&core,&req,payload,user.id,&format!("invoice-{id}")).await?;
+    let result=if f.content_type=="application/pdf" && f.file_name.to_lowercase().ends_with(".pdf") && f.bytes.starts_with(b"%PDF-"){
+        service::upload(&ctx,&core.storage,UploadInput{owner:Owner::BillInvoice(id,issued,net),bytes:f.bytes.clone(),original_filename:f.file_name.clone(),mime_type:f.content_type.clone(),task_id:None,role:None,note:Some("電費發票".into()),supersedes_attachment_id:None}).await
+    }else{Err(err(422,"invalid_invoice_pdf"))};
+    staged::finish(&core,&f).await;
+    Ok(HttpResponse::Ok().json(service::summary(&result?,ctx.now())))
+}

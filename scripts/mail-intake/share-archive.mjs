@@ -26,6 +26,15 @@ export function classifyArchive(documents,config){
  if(!dates.includes(config.dateField))throw Error('missing_or_invalid_dateField');
  if(!['gregorian','roc'].includes(config.yearFormat))throw Error('invalid_yearFormat');
  if(!documents?.length)throw Error('missing_bills');
+ if(documents.length===1&&documents[0].invoiceKind==='rent'){
+  const d=documents[0];
+  if(d.ambiguous)throw Error('ambiguous_rent_invoice');
+  if(d.unlinked)throw Error('unlinked_rent_invoice');
+  const valid=s=>typeof s==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(s)&&Number.isFinite(Date.parse(s))&&new Date(s).toISOString().slice(0,10)===s;
+  if(!valid(d.periodStart)||!valid(d.periodEnd)||d.periodEnd<d.periodStart)throw Error('invalid_rent_period');
+  const root=config.layout==='finance'&&config.root?.replace(/[\\/]+$/,'').split(/[\\/]/).at(-1)!=='案場電費單據'?['案場電費單據']:[];
+  return [...root,'租金發票',component(d.station,'stationName'),d.periodStart+'_'+d.periodEnd];
+ }
  const routes=documents.map(({bill,application})=>{
   if(!bill?.stationId)throw Error('missing_stationId');
   if(bill.reviewStatus!=='reviewed')throw Error('awaiting_review');
@@ -47,6 +56,7 @@ export function classifyArchive(documents,config){
  });
  if(new Set(routes.map(r=>JSON.stringify(r))).size!==1)throw Error('mixed_pdf_requires_split');
  const parts=routes[0].parts;
+ if(documents[0].invoiceKind==='bill')parts.push('發票');
  if(config.layout==='finance'&&config.root?.replace(/[\\/]+$/,'').split(/[\\/]/).at(-1)==='案場電費單據')return parts.slice(1);
  return parts;
 }
@@ -91,6 +101,7 @@ async function archiveOriginal(job,config){
 }
 
 export async function archiveFile(job,config){
+ if(job.documents?.[0]?.invoiceKind)config={...config,stampStation:false};
  const original=await archiveOriginal(job,config);
  if(!config.stampStation)return original;
  const parts=classifyArchive(job.documents,config),root=path.resolve(config.root);

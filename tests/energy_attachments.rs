@@ -249,3 +249,29 @@ async fn batch_attachment_download_is_org_level() {
     let (s, _) = upload_as(&fx.app, &fx.nobody, &fx.u(&format!("/ingest-batches/{}/attachments", b["id"])), "raw.pdf", "application/pdf", PDF.to_vec()).await;
     assert_eq!(s, 403);
 }
+
+#[actix_web::test]
+async fn invoice_ledger_round_trip() {
+    let fx=fixture().await;
+    let b=fx.run(vec![("scan.jpg",fx.bill_ocr(KNOWN,5000.0,None))]).await;
+    let id=b["items"][0]["billId"].as_i64().unwrap();
+    let url=fx.u(&format!("/bills/{id}/invoice-pdf?issued=2026-12-15T09:12&net=4762"));
+    for expected in [200,409] {
+        let (s,v)=upload_as(&fx.app,&fx.admin,&url,"invoice.pdf","application/pdf",PDF.to_vec()).await;
+        assert_eq!(s,expected,"{v}");
+    }
+    let list=expect_status!(fx.app.get(&fx.admin,&fx.u("/bills")).await,200);
+    let record=&list["items"][0]["ledger"];
+    assert!(record["received"].is_null());
+    let doc=&record["invoices"][0];
+    assert_eq!(doc["issued"],"2026-12-15 09:12","{list}");
+    assert_eq!(doc["net"],"4762");
+    let mut cfg=fx.app.get(&fx.admin,&fx.u("/archive/config")).await.1["config"].clone();
+    cfg["enabled"]=json!(true); cfg["root"]=json!("Z:\\"); cfg["stampStation"]=json!(true);
+    expect_status!(fx.app.post(&fx.admin,&fx.u("/archive/config"),cfg).await,200);
+    let t=expect_status!(fx.app.post(&fx.admin,&fx.u(&format!("/archive/tasks/{}/claim",doc["id"])),json!({})).await,200);
+    assert_eq!(t["task"]["payload"]["documents"][0]["invoiceKind"],"bill");
+    assert_eq!(t["task"]["payload"]["config"]["stampStation"],false);
+    let key=storage_key(&fx,doc["id"].as_i64().unwrap()).await;
+    assert!(fx.app.core.storage.head(&key).await.unwrap().is_some());
+}

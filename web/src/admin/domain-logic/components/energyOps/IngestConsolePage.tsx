@@ -27,6 +27,7 @@ export interface BatchRow {
   counts: Record<string, number>;
   /** 還沒送出去的筆數 —— 角標與置頂都看這個（後端算，見 `IngestService.openCount`）。 */
   pendingCount: number;
+  reviewingCount?: number;
   billIds: number[];
   workflowCounts: Record<string, number>;
   attachments?: {itemId:number;filename:string;attachmentId:number|null;stationName:string|null;customerNumber:string|null;periodStart:string|null;periodEnd:string|null;reviewStatus:string|null;approvalState:string|null;status:string}[];
@@ -298,7 +299,7 @@ const IngestConsolePage: React.FC = () => {
             options={[
               { key: 'all', label: '全部', count: rows.length, testId: 'ingest-filter-all' },
               { key: 'pending', label: '還有待處理', count: pendingBatches, testId: 'ingest-filter-pending', warn: pendingBatches > 0 },
-              { key: 'done', label: '已處理完', count: rows.length - pendingBatches, testId: 'ingest-filter-done' },
+              { key: 'done', label: '收件處理完畢', count: rows.length - pendingBatches, testId: 'ingest-filter-done' },
             ]}
           />
         }
@@ -350,6 +351,7 @@ const IngestConsolePage: React.FC = () => {
                       <Stack direction="row" gap={0.5} flexWrap="wrap" alignItems="center">
                         {/* 角標：還有幾筆等他處理。這是這一列**最重要的數字** ——
                             「上傳了幾份」不告訴他今天還要不要回來。 */}
+                        {!!b.reviewingCount&&<Chip size="small" color="info" label={'審核中 '+b.reviewingCount}/>}
                         {pending > 0 && (
                           <Chip
                             size="small"

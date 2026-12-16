@@ -99,6 +99,8 @@
 
 | 方法 | 新路徑 | 閘 |
 |---|---|---|
+| POST | `E/bills/{billId}/invoice-pdf?issued=YYYY-MM-DDTHH:mm&net=未稅金額`（multipart PDF，開票時間為台灣時間，合併單歸主單，同檔重複回 409） | ATTACHMENT_UPLOAD + FLOW_ACT |
+| POST | `E/stations/{stationId}/rent-invoice`（multipart PDF，之後以 voucherAttachmentIds 儲存至本期） | ATTACHMENT_UPLOAD + FLOW_ACT |
 | POST | `E/bills/ingest` | FLOW_ACT |
 | GET | `E/bills` | FLOW_VIEW |
 | GET | `E/bills/unmatched` | FLOW_VIEW |

@@ -251,7 +251,8 @@ async fn batch_status_is_derived_and_pending_sorts_first() {
     let fx = fixture().await;
     let done = fx.run(vec![("done.jpg", fx.bill_ocr(KNOWN, 60000.0, Some("2099-06")))]).await;
     assert_eq!(done["status"], "ready");
-    fx.submit_item(&item(&done, 0), Some("2099-06-28")).await;
+    let (status,reply)=fx.submit_item(&item(&done, 0), Some("2099-06-28")).await;
+    assert_eq!(status,200,"{reply}");
     let pending = fx.run(vec![("pending.jpg", fx.bill_ocr(KNOWN, 60000.0, Some("2099-05")))]).await;
     let two = fx.run(vec![("a.jpg", fx.bill_ocr(KNOWN, 60000.0, None)), ("b.jpg", fx.bill_ocr(KNOWN, 70000.0, None))]).await;
     fx.submit_item(&item(&two, 0), Some("2026-02-28")).await;
@@ -262,6 +263,7 @@ async fn batch_status_is_derived_and_pending_sorts_first() {
     assert_eq!(v["status"], "completed");
 
     let rows = expect_status!(fx.app.get(&fx.clerk, &fx.u("/ingest-batches")).await, 200)["items"].as_array().unwrap().clone();
+    assert_eq!(rows.iter().find(|r|r["id"]==done["id"]).unwrap()["reviewingCount"],1);
     let of = |id: &Value| rows.iter().find(|r| &r["id"] == id).unwrap()["pendingCount"].as_i64().unwrap();
     assert_eq!((of(&done["id"]), of(&pending["id"])), (0, 1));
     let flags: Vec<i64> = rows.iter().map(|r| i64::from(r["pendingCount"].as_i64().unwrap() == 0)).collect();

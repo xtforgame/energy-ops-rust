@@ -15,6 +15,7 @@ it('keeps exact decimals and sends selected filters',async()=>{
  fireEvent.change(screen.getByLabelText('付款狀態'),{target:{value:'unknown'}});
  fireEvent.change(screen.getByLabelText('年度'),{target:{value:'2026'}});
  fireEvent.change(screen.getByLabelText('月份'),{target:{value:'10'}});
+ expect(screen.getByRole('button',{name:'匯出 CSV'})).toBeDisabled();
  fireEvent.click(screen.getByRole('button',{name:'查詢'}));
  await waitFor(()=>expect(energyHttp.get).toHaveBeenLastCalledWith('/energy/reports?stationId=7&companyId=8&year=2026&month=10&paymentState=unknown'));
 });

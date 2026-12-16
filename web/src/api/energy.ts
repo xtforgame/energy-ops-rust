@@ -109,6 +109,8 @@ export const ENERGY_ROUTES: EnergyRoute[] = [
   { method: 'POST', path: '/uploads/sign', intake: true },
   // 電費單與收件
   { method: 'POST', path: '/bills/ingest', intake: true },
+  { method: 'POST', path: '/bills/:billId/invoice-pdf' },
+  { method: 'POST', path: '/stations/:stationId/rent-invoice' },
   { method: 'GET', path: '/bills', adapt: unwrapItems, intake: true },
   { method: 'GET', path: '/bills/unmatched', adapt: unwrapItems, intake: true },
   { method: 'GET', path: '/bills/:billId', intake: true },

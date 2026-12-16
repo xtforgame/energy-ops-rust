@@ -2,7 +2,7 @@ import {useState} from 'react';
 import {Alert,Box,Button,MenuItem,Stack,TextField,Typography} from '@mui/material';
 import {energyHttp} from '@/api/energy';
 
-type Line={parcel:string;owner:string;payee:string;area:string;amount?:string};
+type Line={parcel:string;owner:string;payee:string;area:string;approvedRent?:string;adjustment?:string;priorAdjustment?:string;amount?:string};
 type Change={effectiveFrom?:string;owner?:string;payee?:string;kind?:string;reason:string;periodStart?:string;periodEnd?:string;owners?:Line[];grossRent?:string;at:string};
 type Entry={id:number;version:number;rule:{payee?:string|null;sourceProjectCode?:string;recipientHistory?:Change[]}};
 const projects:Record<string,string>={'111BNF0001':'蚵寮','111BNF0002':'三寮灣 S1','112BNF0003':'三寮灣 S2'};
@@ -16,9 +16,10 @@ export default function RentRecipients({entry,endpoint,canManage,reload}:{entry:
   setBusy(true);setError('');
   try{
    const owners=sheet.trim().split(/\r?\n/).map(line=>{
-    const [parcel,owner,payee,area,...extra]=line.split('\t').map(x=>x.trim());
-    if(project&&(!parcel||!owner||!payee||!area||extra.length))throw Error('請從 Excel 複製四欄明細，不含標題列。');
-    return {parcel,owner,payee,area};
+    const [parcel,owner,payee,area,approvedRent,adjustment,priorAdjustment,...extra]=line.split('\t').map(x=>x.trim());
+    if(project&&(!parcel||!owner||!payee||!area||extra.length))throw Error('請從 Excel 複製四至七欄明細，不含標題列。');
+    const number=(v?:string)=>v?.replace(/,/g,'');
+    return {parcel,owner,payee,area:number(area),approvedRent:number(approvedRent),adjustment:number(adjustment),priorAdjustment:number(priorAdjustment)};
    });
    await energyHttp.post(endpoint,{id:entry.id,expectedVersion:entry.version,recipientChange:project?{periodStart:start,periodEnd:end,owners,reason}:{owner,payee,kind,effectiveFrom:start,reason}});
    await reload();setOpen(false);setStart('');setEnd('');setReason('');setSheet('');setOwner('');setPayee('');
@@ -35,8 +36,8 @@ export default function RentRecipients({entry,endpoint,canManage,reload}:{entry:
  <Alert severity="info">{project?'從土地所有權人清單核對全案。沿用上期時請檢查繼承或代收異動。同一期再存會保留歷次明細。':'以計算期末日適用的最新異動為準。原合約與歷史紀錄保留。'}</Alert>
  <TextField required type="date" label={project?'租期起日':'生效日'} slotProps={{inputLabel:{shrink:true}}} value={start} onChange={e=>setStart(e.target.value)}/>
  {project?<><TextField required type="date" label="租期迄日（完整一年）" slotProps={{inputLabel:{shrink:true}}} value={end} onChange={e=>setEnd(e.target.value)}/>
- {latest?.owners&&<Button onClick={()=>setSheet(latest.owners!.map(o=>[o.parcel,o.owner,o.payee,o.area].join('\t')).join('\n'))}>帶入上次明細</Button>}
- <TextField multiline minRows={4} required label="貼上全案地主明細" helperText="Excel 四欄依序為地號／持分識別、現地主、實際收款人、租用公頃數。每列識別須唯一。" value={sheet} onChange={e=>setSheet(e.target.value)}/></>:<>
+ {latest?.owners&&<Button onClick={()=>setSheet(latest.owners!.map(o=>[o.parcel,o.owner,o.payee,o.area,o.approvedRent,o.adjustment,o.priorAdjustment].join('\t')).join('\n'))}>帶入上次明細</Button>}
+ <TextField multiline minRows={4} required label="貼上全案地主明細" helperText="Excel 四欄依序為地號／持分識別、現地主、實際收款人、租用公頃數。每列識別須唯一。可再貼上核定年租、本期差額、前期差額（整數元，可負）。平方公尺請先除以 10,000。" value={sheet} onChange={e=>setSheet(e.target.value)}/></>:<>
  <TextField required label="目前土地所有權人" value={owner} onChange={e=>setOwner(e.target.value)}/>
  <TextField required label="實際收款人" value={payee} onChange={e=>setPayee(e.target.value)}/>
  <TextField select label="收款人類型" value={kind} onChange={e=>setKind(e.target.value)}><MenuItem value="individual">個人</MenuItem><MenuItem value="company">公司</MenuItem></TextField></>}

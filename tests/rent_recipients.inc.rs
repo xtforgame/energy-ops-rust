@@ -34,6 +34,15 @@ async fn agency_project_invoice_and_calculation(){
  let frozen=json!({"id":r["id"],"expectedVersion":2,"recipientChange":{"periodStart":"2027-01-01","periodEnd":"2027-12-31","reason":"禁止改已確認期間","owners":[{"parcel":"A","owner":"甲","payee":"丁","area":"1"}]}});
  expect_status!(app.post(&admin,&rules,frozen).await,409);
  let job=expect_status!(app.post(&admin,&app.e(org,"/ef-tasks/claim"),json!({"worker":"test-agency"})).await,200);
+ let cfg=app.e(org,"/archive/config");
+ let mut c=app.get(&admin,&cfg).await.1["config"].clone();
+ c["enabled"]=json!(true);c["root"]=json!("Z:\\");c["stampStation"]=json!(true);
+ expect_status!(app.post(&admin,&cfg,c).await,200);
+ let t=expect_status!(app.post(&admin,&app.e(org,&format!("/archive/tasks/{}/claim",inv["id"])),json!({})).await,200);
+ let payload=&t["task"]["payload"];
+ assert_eq!(payload["documents"][0]["periodStart"],"2027-01-01","{payload}");
+ assert_eq!(payload["documents"][0]["invoiceKind"],"rent");
+ assert_eq!(payload["config"]["stampStation"],false);
  let p=&job["task"]["payload"];assert_eq!(p["attachments"][0]["id"],inv["id"]);assert_eq!(p["rental"]["payee"],"雲豹能源科技股份有限公司");assert_eq!(p["rental"]["ownerDetails"][0]["payee"],"乙");
  }
 }

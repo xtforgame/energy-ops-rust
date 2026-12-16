@@ -38,7 +38,7 @@ async fn undated_fixed_rule_reference_never_adds_to_manual_rental_period(){
  assert_eq!(report["summary"]["systemRentAmount"]["missingCount"],1);
  let reference=report["items"].as_array().unwrap().iter().find(|r|r["ruleId"].is_number()).unwrap();
  assert!(reference["periodStart"].is_null());assert!(reference["systemRentAmount"].is_null());
- assert_eq!(reference["systemRentReferenceAmount"],"1000");assert!(!reference["issues"].as_array().unwrap().is_empty());
+ assert_eq!(reference["systemRentReferenceAmount"],"1000","{report}");assert!(!reference["issues"].as_array().unwrap().is_empty());
  let month=expect_status!(app.get(&admin,&app.e(org,&format!("/reports?stationId={sid}&year=2026&month=1"))).await,200);
  assert_eq!(month["summary"]["systemRentAmount"]["knownTotal"],"1000","dated auto/manual overlap must not double count either");
  assert_eq!(month["summary"]["systemRentAmount"]["knownCount"],1);

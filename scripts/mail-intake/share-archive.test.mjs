@@ -73,3 +73,18 @@ test('changed classification of a completed file is reported, not silently copie
  assert.equal(r[0].status,'classification_changed_needs_review');
  await assert.rejects(fs.stat(path.join(x.root,'台電電費單','2026','11')));
 });
+
+test('invoice folders, recovery, no stamp, no overwrite',async t=>{
+ const {root,job,bytes}=await setup(t),c={...config,layout:'finance',root,stampStation:true};
+ const rent={invoiceKind:'rent',station:'麻豆',periodStart:'2026-10-01',periodEnd:'2026-10-31'};
+ assert.throws(()=>classifyArchive([{...rent,unlinked:true}],c),/unlinked/);
+ assert.throws(()=>classifyArchive([{...rent,station:'..'}],c),/unsafe/);
+ for(const [doc,folder] of [[rent,'租金發票/麻豆/2026-10-01_2026-10-31'],...['renewableSurplus','retailerSale'].map(docType=>[{invoiceKind:'bill',bill:{...bill,noticeYearMonth:'115年12月',docType},application:app},docType==='retailerSale'?'轉供電費單/京承能源/麻豆/2026年12月/發票':'台電電費單/2026年電費單/2026年12月_京承能源/發票'])]){
+  const j={...job,documents:[doc],originalFilename:'發票.pdf'};
+  await assert.rejects(archiveFile(j,{...c,root:path.join(root,'offline')}));
+  const first=await archiveFile(j,c);
+  assert.equal(first.destination,path.join(root,'案場電費單據',folder,'發票.pdf'));
+  assert.deepEqual(await fs.readFile(first.destination),bytes);
+  assert.equal((await archiveFile(j,c)).status,'duplicate');
+ }
+});

@@ -1030,10 +1030,39 @@ pub async fn list_bills(tx: &mut Tx<'_>, access: &OrgAccess, f: &BillFilter) -> 
     for (id, sid) in execs {
         latest.entry(sid).or_insert(id);
     }
+    // 只查本頁。合併開票的不同電號沿用同一張發票，不重算開票總額。
+    let records: Vec<(i64,Value)> = sqlx::query_as(r#"
+        SELECT b.id,jsonb_build_object(
+          'received', (SELECT min(src->>'receivedDate') FROM tbl_energy_ingest_item i
+             JOIN tbl_energy_ingest_batch batch ON batch.id=i.batch_id AND batch.organization_id=i.organization_id
+             CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(batch.data->'mailSources')='array'
+                THEN batch.data->'mailSources' ELSE '[]'::jsonb END) src
+             WHERE i.attachment_id=b.source_attachment_id AND i.organization_id=$1
+               AND i.deleted_at IS NULL AND batch.deleted_at IS NULL),
+          'destination',t.result->>'destination','archiveState',t.state,
+          'leader',coalesce(g.leader,b.id),
+          'invoices',(SELECT jsonb_agg(jsonb_build_object('id',a.id,'name',a.original_filename,
+              'issued',a.data->>'invoiceIssuedAt','net',a.data->>'invoiceNet',
+              'destination',ar.result->>'destination','state',ar.state) ORDER BY a.id DESC)
+             FROM tbl_energy_attachment a LEFT JOIN tbl_energy_archive_task ar ON ar.attachment_id=a.id AND ar.organization_id=a.organization_id WHERE a.organization_id=$1 AND a.invoice_bill_id=coalesce(g.leader,b.id)
+               AND a.status='active' AND a.deleted_at IS NULL))
+        FROM tbl_energy_bill b
+        LEFT JOIN tbl_energy_archive_task t ON t.organization_id=$1 AND t.attachment_id=b.source_attachment_id
+        LEFT JOIN LATERAL (SELECT min(m.id) leader FROM tbl_energy_bill m WHERE m.organization_id=$1
+          AND m.source_attachment_id=b.source_attachment_id AND m.deleted_at IS NULL
+          AND m.ocr_raw#>'{meterGroup,meters}'=b.ocr_raw#>'{meterGroup,meters}'
+          AND NOT (coalesce(m.data,'{}') ? 'supersededByRecognitionBillId')) g
+          ON jsonb_array_length(CASE WHEN jsonb_typeof(b.ocr_raw#>'{meterGroup,meters}')='array'
+          THEN b.ocr_raw#>'{meterGroup,meters}' ELSE '[]'::jsonb END)>1
+        WHERE b.organization_id=$1 AND b.id=ANY($2)"#)
+        .bind(access.org_id()).bind(rows.iter().map(|b|b.id).collect::<Vec<_>>()).fetch_all(&mut **tx).await?;
+    let mut records: HashMap<_,_> = records.into_iter().collect();
     Ok(rows
         .iter()
         .map(|r| {
             let mut v = to_view(r);
+            v["ledger"] = records.remove(&r.id).unwrap_or_default();
+            v["ledger"]["combined"] = json!(r.ocr_raw["meterGroup"]["meters"].as_array().is_some_and(|m|m.len()>1));
             v["executionId"] = json!(latest.get(&r.id.to_string()));
             v
         })

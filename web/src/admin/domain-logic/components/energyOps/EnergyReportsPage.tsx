@@ -16,7 +16,8 @@ export default function EnergyReportsPage(){
  const sequence=React.useRef(0);
  const query=()=>{const q=new URLSearchParams();Object.entries(filters).forEach(([k,v])=>{if(v)q.set(k,v);});return q.toString();};
  const load=React.useCallback(async(q:string)=>{if(!org)return;const id=++sequence.current;setLoading(true);setError('');setData(null);try{const r=await energyHttp.get(`${base}/reports${q?'?'+q:''}`);if(id===sequence.current){setData(r.data);setApplied(q);}}catch(e:any){if(id===sequence.current)setError(e?.response?.status===403?'無權限讀取報表':'無法讀取報表，請確認篩選條件後重試');}finally{if(id===sequence.current)setLoading(false);}},[base,org]);
- React.useEffect(()=>{setData(null);setFilters({stationId:'',companyId:'',year:'',month:'',paymentState:''});void load('');return()=>{sequence.current++;};},[load]);
+ const station=new URLSearchParams(window.location.hash.split('?')[1]||window.location.search).get('stationId')||'';
+ React.useEffect(()=>{setData(null);setFilters({stationId:station,companyId:'',year:'',month:'',paymentState:''});void load(station?new URLSearchParams({stationId:station}).toString():'');return()=>{sequence.current++;};},[load,station]);
  const download=async()=>{const id=sequence.current;try{const r=await energyHttp.get(`${base}/reports.csv${applied?'?'+applied:''}`,{responseType:'blob'});if(id!==sequence.current)return;const url=URL.createObjectURL(r.data);const a=document.createElement('a');a.href=url;a.download='energy-report.csv';a.click();URL.revokeObjectURL(url);}catch{if(id===sequence.current)setError('匯出失敗，請重新查詢');}};
  const change=(key:keyof typeof filters,value:string)=>setFilters(f=>({...f,[key]:value}));
  // 卡 20261216-0757（第 2 批）：統一頁首（匯出在右上）；篩選列圓角外框（原生下拉保留 aria／label，螢幕閱讀器與測試照舊）；
@@ -27,7 +28,7 @@ export default function EnergyReportsPage(){
  const CELL_SX:any[]=[nw,{minWidth:{md:120}},{minWidth:{md:90}},{...nw,fontVariantNumeric:'tabular-nums'},{...nw,fontVariantNumeric:'tabular-nums'},{minWidth:{md:120}},num,num,num,nw,{minWidth:{md:220},maxWidth:{md:320}}];
  return <EnergyPageFrame orgId={org} denied={false} loading={false}>
  <PageHeader testId="reports-page-header" title="發電與租金報表" subtitle="依期間起日歸屬年月；缺值不當成零。"
-  actions={<Button variant="outlined" startIcon={<DownloadIcon/>} onClick={()=>void download()} disabled={!data||loading} data-testid="reports-export">匯出 CSV</Button>}/>
+  actions={<Button variant="outlined" startIcon={<DownloadIcon/>} onClick={()=>void download()} disabled={!data||loading||query()!==applied} data-testid="reports-export">匯出 CSV</Button>}/>
  <Alert severity="info" sx={{mb:2}}>依期間起日歸屬年月，跨月週期整筆列入，不按月拆算。發電量只採已儲存的實際發電度數；租金為系統計算額。付款狀態尚未串接付款憑證，未知不等於未付，系統租金不代表實付。</Alert>
  <SectionCard sx={{mb:2}} testId="reports-filters">
  <OutlinedFields>
@@ -40,9 +41,10 @@ export default function EnergyReportsPage(){
  </Box>
  </OutlinedFields>
  </SectionCard>
+ {data&&query()!==applied&&<Alert severity="info">篩選條件已變更，請按「查詢」更新報表後再匯出。</Alert>}
  {error&&<Alert severity="error" sx={{mb:2}}>{error}</Alert>}{loading&&<Typography sx={{mb:2}}>載入中…</Typography>}
  {data&&<><StatGrid testId="reports-summary" min={240}>{(['generationKwh','systemRentAmount'] as const).map(k=><StatCard key={k} testId={`reports-sum-${k}`} label={k==='generationKwh'?'已知發電量合計（kWh）':'已知系統租金合計'} value={data.summary[k].knownTotal??'—'} hint={`缺值 ${data.summary[k].missingCount} 筆；缺值不當成零。`}/>)}</StatGrid>
- <CardTable testId="reports-table" minWidth={1280} labels={COLS}><Table size="small"><TableHead><TableRow>{COLS.map(x=><TableCell key={x} sx={{whiteSpace:{md:'nowrap'}}}>{x}</TableCell>)}</TableRow></TableHead><TableBody>{data.items.map((r,i)=><TableRow key={i} hover data-testid="report-row">{[r.kind==='rent'?'租金':'發電',r.stationName,r.companyName,r.periodStart,r.periodEnd,r.payee,r.generationKwh,r.systemRentAmount,r.actualPaidAmount,'未知',(r.issues??[]).join('；')].map((v,j)=><TableCell key={j} sx={CELL_SX[j]}>{v??'—'}</TableCell>)}</TableRow>)}{!data.items.length&&<TableRow><TableCell colSpan={COLS.length}><EmptyState testId="reports-empty" title="此條件沒有資料。"/></TableCell></TableRow>}</TableBody></Table></CardTable></>}
+ <CardTable testId="reports-table" minWidth={1280} labels={COLS}><Table size="small"><TableHead><TableRow>{COLS.map(x=><TableCell key={x} sx={{whiteSpace:{md:'nowrap'}}}>{x}</TableCell>)}</TableRow></TableHead><TableBody>{data.items.map((r,i)=><TableRow key={i} hover data-testid="report-row">{[r.kind==='rent'?'租金':'發電',r.stationName,r.companyName,r.periodStart,r.periodEnd,r.payee,r.generationKwh,r.systemRentAmount??(r.systemRentReferenceAmount?'參考 '+r.systemRentReferenceAmount+'（不計入）':null),r.actualPaidAmount,'未知',(r.issues??[]).join('；')].map((v,j)=><TableCell key={j} sx={CELL_SX[j]}>{v??'—'}</TableCell>)}</TableRow>)}{!data.items.length&&<TableRow><TableCell colSpan={COLS.length}><EmptyState testId="reports-empty" title="此條件沒有資料。"/></TableCell></TableRow>}</TableBody></Table></CardTable></>}
  </EnergyPageFrame>;
 }
 
