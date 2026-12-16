@@ -30,6 +30,8 @@ export interface FeedItem {
   period?: string;
   source?: { type: string; id: number } | null;
   forecast?: { sampleCount: number; dayLow: number; dayHigh: number; confidence: string; dayMedian: number };
+  /** true＝事件表裡的正式事件（照提醒規則發通知）；false＝推算（只顯示、不寫表、不發通知）。 */
+  formal?: boolean;
 }
 
 export interface PendingItem {
@@ -176,7 +178,7 @@ const rank = (it: FeedItem) => {
 export function groupByDate(items: FeedItem[]): Record<string, FeedItem[]> {
   const m: Record<string, FeedItem[]> = {};
   items.forEach((it) => { (m[it.date] = m[it.date] || []).push(it); });
-  Object.values(m).forEach((arr) => arr.sort((a, b) => rank(a) - rank(b) || a.id.localeCompare(b.id)));
+  Object.values(m).forEach((arr) => arr.sort((a, b) => rank(a) - rank(b) || a.id.localeCompare(b.id, undefined, { numeric: true })));
   return m;
 }
 

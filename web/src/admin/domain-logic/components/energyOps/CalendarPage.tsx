@@ -21,6 +21,7 @@ import {
 } from './calendarModel';
 
 const EVENT_STATUSES = ['pending', 'overdue', 'done', 'cancelled'];
+const PENDING_PAGE = 50;
 const WEEKDAY_KEYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
 
 /** 狀態色：逾期燒橘（不是紅）、完成綠、取消灰、預估／試算淡色虛線框、其餘主色。 */
@@ -44,7 +45,7 @@ const EventChip: React.FC<{ it: FeedItem; onOpen: (it: FeedItem) => void; wrap?:
         ...(wrap ? { whiteSpace: 'normal', wordBreak: 'break-word' } : { whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }),
       }}
     >
-      {it.dateType === 'estimated' || it.dateType === 'trial' ? `［${dateTypeLabel(it.dateType)}］` : ''}{it.title}
+      {it.dateType === 'estimated' || it.dateType === 'trial' ? `［${dateTypeLabel(it.dateType)}］` : (it.formal === false && it.kind === 'billExpected' ? '［推算］' : '')}{it.title}
     </Box>
   </Tooltip>
 );
@@ -97,6 +98,8 @@ const CalendarPage: React.FC = () => {
   const [saving, setSaving] = React.useState(false);
   const [creating, setCreating] = React.useState(false);
   const [draft, setDraft] = React.useState({ title: '', eventDate: '', stationId: '' });
+  /** 待確認分頁（每頁 PENDING_PAGE 筆）；資料或篩選變了回到第 1 頁。 */
+  const [pendingPage, setPendingPage] = React.useState(0);
 
   const base = energyBase(orgId);
   const range = React.useMemo(() => {
@@ -132,6 +135,7 @@ const CalendarPage: React.FC = () => {
         estimated: items.filter((e) => e.status === 'estimated').length,
       };
       setFeed(merged);
+      setPendingPage(0);
     } catch (e: any) {
       if (e?.response?.status === 403) setDenied(true);
       else notify(apiErrorCode(e) || e?.message || 'load failed', { type: 'error' });
@@ -357,26 +361,42 @@ const CalendarPage: React.FC = () => {
         )}
       </SectionCard>
 
-      {!!feed?.pendingConfirm?.length && (
-        <SectionCard testId="calendar-pending" title={`待確認（沒有期限，不推定逾期）・${feed.pendingConfirm.length} 件`}>
-          <Stack gap={0.75}>
-            {feed.pendingConfirm.slice(0, 50).map((p, i) => {
-              const href = sourceHref(p);
-              return (
-                // eslint-disable-next-line react/no-array-index-key
-                <Box key={i} data-testid="calendar-pending-row" sx={{ display: 'flex', flexWrap: 'wrap', gap: 1, alignItems: 'baseline' }}>
-                  <Chip size="small" label={kindLabel(p.kind)} />
-                  <Typography variant="body2" sx={{ fontWeight: 600 }}>{p.title}</Typography>
-                  <Typography variant="body2" color="text.secondary">{p.reason}</Typography>
-                  {p.nextStep && <Typography variant="body2">→ {p.nextStep.label}</Typography>}
-                  {href && <Link href={href} variant="body2">{sourceLabel(p)}</Link>}
-                </Box>
-              );
-            })}
-            {feed.pendingConfirm.length > 50 && <Typography variant="caption" color="text.secondary">只列前 50 件，請用篩選縮小範圍</Typography>}
-          </Stack>
-        </SectionCard>
-      )}
+      {!!feed?.pendingConfirm?.length && (() => {
+        const all = feed.pendingConfirm;
+        const pages = Math.max(1, Math.ceil(all.length / PENDING_PAGE));
+        const page = Math.min(pendingPage, pages - 1);
+        const rows = all.slice(page * PENDING_PAGE, (page + 1) * PENDING_PAGE);
+        return (
+          <SectionCard
+            testId="calendar-pending"
+            title={`待確認（沒有期限，不推定逾期）・${all.length} 件`}
+            meta={<Typography variant="caption" color="text.secondary">不受日期範圍限制；套用公司、案場、種類、狀態篩選</Typography>}
+          >
+            <Stack gap={0.75}>
+              {rows.map((p, i) => {
+                const href = sourceHref(p);
+                return (
+                  // eslint-disable-next-line react/no-array-index-key
+                  <Box key={`${page}-${i}`} data-testid="calendar-pending-row" sx={{ display: 'flex', flexWrap: 'wrap', gap: 1, alignItems: 'baseline' }}>
+                    <Chip size="small" label={kindLabel(p.kind)} />
+                    <Typography variant="body2" sx={{ fontWeight: 600 }}>{p.title}</Typography>
+                    <Typography variant="body2" color="text.secondary">{p.reason}</Typography>
+                    {p.nextStep && <Typography variant="body2">→ {p.nextStep.label}</Typography>}
+                    {href && <Link href={href} variant="body2">{sourceLabel(p)}</Link>}
+                  </Box>
+                );
+              })}
+              {pages > 1 && (
+                <Stack direction="row" gap={1} alignItems="center" justifyContent="center" data-testid="calendar-pending-pager">
+                  <Button size="small" disabled={page === 0} onClick={() => setPendingPage(page - 1)} data-testid="calendar-pending-prev">上一頁</Button>
+                  <Typography variant="body2" data-testid="calendar-pending-page">第 {page + 1}／{pages} 頁（{page * PENDING_PAGE + 1}～{Math.min(all.length, (page + 1) * PENDING_PAGE)}）</Typography>
+                  <Button size="small" disabled={page >= pages - 1} onClick={() => setPendingPage(page + 1)} data-testid="calendar-pending-next">下一頁</Button>
+                </Stack>
+              )}
+            </Stack>
+          </SectionCard>
+        );
+      })()}
 
       {/* ＋N 展開：當日全部，點任一筆開詳情。 */}
       <Dialog open={!!dayOpen} onClose={() => setDayOpen(null)} fullWidth maxWidth="sm" fullScreen={narrow} data-testid="calendar-day-dialog">
@@ -402,6 +422,8 @@ const CalendarPage: React.FC = () => {
                 <Chip size="small" label={kindLabel(detail.kind)} data-testid="calendar-detail-kind" />
                 <Chip size="small" color={detail.dateType === 'actual' ? 'success' : detail.dateType === 'explicit' ? 'primary' : 'default'} variant={detail.dateType === 'estimated' || detail.dateType === 'trial' ? 'outlined' : 'filled'} label={dateTypeLabel(detail.dateType)} data-testid="calendar-detail-date-type" />
                 <Chip size="small" label={statusLabel(detail.status)} data-testid="calendar-detail-status" />
+                <Chip size="small" variant="outlined" color={detail.formal ? 'primary' : 'default'} data-testid="calendar-detail-formal"
+                  label={detail.formal ? '正式事件（會提醒）' : '推算（只顯示、不催辦）'} />
               </Stack>
               <Typography variant="body2"><b>日期</b>：{detail.date}{detail.period ? `（${detail.period}）` : ''}</Typography>
               <Typography variant="body2" data-testid="calendar-detail-basis"><b>日期依據</b>：{detail.basis || '—'}</Typography>

@@ -50,7 +50,9 @@ async fn calendar_feed_q50_forecast_with_separate_25th_check() {
         );
         received_bill(&app, org, sid, "renewableSurplus", &start.to_string(), &end.to_string(), &recv.to_string()).await;
     }
-    app.exec_sql(&format!("INSERT INTO tbl_energy_calendar_event(organization_id,station_id,event_date,kind,title,status,data) VALUES ({org},{sid},'2026-12-25','billExpected','預期收到電費單（Q50 案場）','pending','{{\"periodStart\":\"2026-11-01\",\"periodEnd\":\"2026-11-30\"}}')")).await;
+    // B03：照真的啟用規則＋案場設定，不手塞事件。
+    expect_status!(app.put(&owner, &app.e(org, "/reminder-rules"), json!({"rules":[{"kind":"billExpected","enabled":true}]})).await, 200);
+    app.exec_sql(&format!("UPDATE tbl_energy_station SET enabled=true, data=jsonb_set(COALESCE(data,'{{}}'::jsonb),'{{billReminderSchedule}}','{{\"state\":\"active\",\"intervalMonths\":1,\"firstDueMonth\":\"2026-12\",\"firstPeriodStart\":\"2026-11-01\",\"firstPeriodEnd\":\"2026-11-30\"}}'::jsonb) WHERE id={sid}")).await;
     let v = feed_of(&app, &owner, org, "2026-12-01", "2026-12-31", Filters::default()).await;
     let fc = of_kind(&v, "billForecast");
     assert_eq!(fc.len(), 1, "{v}");
@@ -65,6 +67,8 @@ async fn calendar_feed_q50_forecast_with_separate_25th_check() {
     assert_eq!(check.len(), 1, "25 日檢查是獨立事件");
     assert_eq!(check[0]["date"], "2026-12-25");
     assert!(check[0]["basis"].as_str().unwrap().contains("25 日"));
+    assert_eq!(check[0]["formal"], false, "未建正式事件前是推算");
+    assert_eq!(fc[0]["formal"], false);
     // 預估只顯示：不寫事件表、不發通知。
     assert_eq!(app.scalar_i64(&format!("SELECT count(*) FROM tbl_energy_calendar_event WHERE organization_id={org} AND kind='billForecast'")).await, 0);
     assert_eq!(app.scalar_i64(&format!("SELECT count(*) FROM tbl_energy_notification WHERE organization_id={org}")).await, 0);
@@ -280,8 +284,9 @@ async fn calendar_feed_tianneng_receipt_date_and_company_exception() {
     let recv = of_kind(&v, "billReceived");
     assert_eq!(recv[0]["date"], "2027-01-31");
     assert_eq!(recv[0]["nextStep"]["key"], "invoice", "開票是另一個下一步");
-    // 綠青（049）：申請當月月底（測試時鐘 2026-11-04 → 2026-11-30）。
+    // 綠青（049）：申請當月月底（測試時鐘 2026-11-04 → 2026-11-30）。收件日放在申請之前（11/02），符合實際順序。
     sqlx::query("UPDATE tbl_energy_station SET data=$1 WHERE id=$2").bind(json!({"easyflowDefaults":{"companyCode":"049"}})).bind(sid).execute(&app.core.pool).await.unwrap();
+    sqlx::query("UPDATE tbl_energy_ingest_batch SET data=jsonb_set(data,'{mailSources}','[{\"messageId\":\"first\",\"receivedDate\":\"2026-11-02\"}]'::jsonb) WHERE id=(SELECT batch_id FROM tbl_energy_ingest_item WHERE bill_id=$1 LIMIT 1)").bind(id).execute(&app.core.pool).await.unwrap();
     let v = feed_of(&app, &owner, org, "2026-11-01", "2026-11-30", Filters::default()).await;
     let r = of_kind(&v, "billReceiptExpected");
     assert_eq!(r.len(), 1, "{v}");
@@ -304,4 +309,203 @@ fn calendar_rent_payment_basis_marks_only_mail_plus_ten_as_trial() {
         let (t, _, trial) = payment_basis(src, &mail);
         assert_eq!((t, trial), ("explicit", false), "{src}");
     }
+}
+
+async fn rule(app: &TestApp, owner: &crate::support::TestUser, org: i64, on: bool) {
+    expect_status!(app.put(owner, &app.e(org, "/reminder-rules"), json!({"rules":[{"kind":"billExpected","enabled":on}]})).await, 200);
+}
+async fn schedule(app: &TestApp, sid: i64, v: Value) {
+    sqlx::query("UPDATE tbl_energy_station SET enabled=true, data=jsonb_set(COALESCE(data,'{}'::jsonb),'{billReminderSchedule}',$1) WHERE id=$2").bind(v).bind(sid).execute(&app.core.pool).await.unwrap();
+}
+fn on<'a>(v: &'a Value, kind: &str, date: &str) -> Vec<&'a Value> {
+    v["items"].as_array().unwrap().iter().filter(|i| i["kind"] == kind && i["date"] == date).collect()
+}
+
+/// 驗收退回 1：B03 未來月份依真實啟用規則與案場設定推算（月／雙月、來源到齊、作廢），已有正式事件不重複，不寫表不通知。
+#[actix_web::test]
+async fn calendar_feed_b03_future_checks_follow_rule_schedule_and_arrival() {
+    let app = TestApp::new().await;
+    let (owner, org) = app.energy_org("cal-b03").await;
+    let lo = app.landowner(org, "B03 出租方").await;
+    let sid = app.station(org, lo, "B03METER", "B03 月案場").await;
+    let sid2 = app.station(org, lo, "B03METER2", "B03 雙月案場").await;
+    schedule(&app, sid, json!({"state":"active","intervalMonths":1,"firstDueMonth":"2026-12","firstPeriodStart":"2026-11-01","firstPeriodEnd":"2026-11-30","expectedDocTypes":["renewableSurplus","retailerSale"]})).await;
+    schedule(&app, sid2, json!({"state":"active","intervalMonths":2,"firstDueMonth":"2026-12","firstPeriodStart":"2026-10-01","firstPeriodEnd":"2026-11-30"})).await;
+    // 規則沒啟用：不推算。
+    let v = feed_of(&app, &owner, org, "2026-11-30", "2027-03-07", Filters::default()).await;
+    assert!(of_kind(&v, "billExpected").is_empty(), "{v}");
+    rule(&app, &owner, org, true).await;
+    // 無歷史：月案場 12/25、1/25、2/25；雙月 12/25、2/25（1 月沒有）。全是推算。
+    let v = feed_of(&app, &owner, org, "2026-11-30", "2027-03-07", Filters::default()).await;
+    let checks = of_kind(&v, "billExpected");
+    let dates = |s: i64| checks.iter().filter(|i| i["stationId"] == s).map(|i| i["date"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+    assert_eq!(dates(sid), vec!["2026-12-25", "2027-01-25", "2027-02-25"]);
+    assert_eq!(dates(sid2), vec!["2026-12-25", "2027-02-25"]);
+    assert!(checks.iter().all(|i| i["formal"] == false && i["status"] == "pending"));
+    assert!(checks[0]["basis"].as_str().unwrap().contains("不寫表、不發通知"));
+    assert_eq!(app.scalar_i64(&format!("SELECT count(*) FROM tbl_energy_calendar_event WHERE organization_id={org} AND kind='billExpected'")).await, 0);
+    // 跨月範圍（12/28～1/31）也看得到下月 25 日。
+    let w = feed_of(&app, &owner, org, "2026-12-28", "2027-01-31", Filters::parse(Some(&sid.to_string()), None, None, None)).await;
+    assert_eq!(on(&w, "billExpected", "2027-01-25").len(), 1);
+    // 檢查器到 12/25 建正式事件：12/25 只剩正式一筆，不重複。
+    let ctx = app.ctx(&owner, org).await;
+    let mut tx = app.core.pool.begin().await.unwrap();
+    eo_energy::reminders::check::run_check(&mut tx, &ctx, date("2026-12-25")).await.unwrap();
+    tx.commit().await.unwrap();
+    let v = feed_of(&app, &owner, org, "2026-12-01", "2027-01-31", Filters::parse(Some(&sid.to_string()), None, None, None)).await;
+    let dec = on(&v, "billExpected", "2026-12-25");
+    assert_eq!(dec.len(), 1, "{v}");
+    assert_eq!(dec[0]["formal"], true);
+    assert_eq!(on(&v, "billExpected", "2027-01-25")[0]["formal"], false);
+    // 1 月那一期（計費期 12/1～12/31）部分到件：缺售電業 → 待處理、下一步寫缺哪一種。
+    received_bill(&app, org, sid, "renewableSurplus", "2026-12-01", "2026-12-31", "2027-01-10").await;
+    let v = feed_of(&app, &owner, org, "2027-01-01", "2027-01-31", Filters::parse(Some(&sid.to_string()), None, None, None)).await;
+    let jan = on(&v, "billExpected", "2027-01-25");
+    assert_eq!((jan[0]["status"].as_str(), jan[0]["nextStep"]["key"].as_str()), (Some("pending"), Some("partial")), "{v}");
+    assert!(jan[0]["nextStep"]["label"].as_str().unwrap().contains("缺 售電業購售電單"));
+    // 齊件 → 已完成。
+    let (_, item) = received_bill(&app, org, sid, "retailerSale", "2026-12-01", "2026-12-31", "2027-01-12").await;
+    let v = feed_of(&app, &owner, org, "2027-01-01", "2027-01-31", Filters::parse(Some(&sid.to_string()), None, None, None)).await;
+    assert_eq!(on(&v, "billExpected", "2027-01-25")[0]["status"], "done");
+    // 作廢售電業那份 → 回到部分到件。
+    app.exec_sql(&format!("UPDATE tbl_energy_ingest_item SET status='discarded' WHERE id={item}")).await;
+    let v = feed_of(&app, &owner, org, "2027-01-01", "2027-01-31", Filters::parse(Some(&sid.to_string()), None, None, None)).await;
+    assert_eq!(on(&v, "billExpected", "2027-01-25")[0]["nextStep"]["key"], "partial");
+    // 推算不發通知：通知只來自正式事件。
+    let n = app.scalar_i64(&format!("SELECT count(*) FROM tbl_energy_notification n JOIN tbl_energy_calendar_event e ON e.id=n.event_id WHERE n.organization_id={org} AND e.event_date>'2026-12-25'")).await;
+    assert_eq!(n, 0);
+    // 規則關掉：推算消失，正式事件照舊。
+    rule(&app, &owner, org, false).await;
+    let v = feed_of(&app, &owner, org, "2026-12-01", "2027-03-07", Filters::default()).await;
+    assert!(of_kind(&v, "billExpected").iter().all(|i| i["formal"] == true), "{v}");
+}
+
+/// 驗收退回 2：天能預計收款與開票分開——登錄發票後仍顯示收款、不再催開票；無期限的開票待辦列待確認；合併電號沿用主單不另催。
+#[actix_web::test]
+async fn calendar_feed_tianneng_receipt_survives_invoice_and_merged_meters_follow_leader() {
+    let app = TestApp::new().await;
+    let (owner, org) = app.energy_org("cal-tn2").await;
+    let lo = app.landowner(org, "合成開票公司二").await;
+    let sid = app.station(org, lo, "11-22-3333-44-5", "天能假案場二").await;
+    sqlx::query("UPDATE tbl_energy_station SET spv_payee_id=$1,data=$2 WHERE id=$3").bind(lo).bind(json!({"easyflowDefaults":{"companyCode":"002"}})).bind(sid).execute(&app.core.pool).await.unwrap();
+    let batch = app.post(&owner, &app.e(org, "/ingest-batches"), json!({"fileCount":1})).await.1;
+    let base = app.e(org, &format!("/ingest-batches/{}", batch["id"]));
+    let (_, attachment) = crate::energy_recognition::upload_as(&app, &owner, &format!("{base}/attachments"), "tn2.pdf", "application/pdf", b"%PDF-1.4 tn-cal-2".to_vec()).await;
+    let aid = attachment["id"].as_i64().unwrap();
+    let raw = json!({"record":{"fields":{"buyerName":{"value":"天能綠電股份有限公司"}},"sourcePages":[{"pageNumber":1,"text":"天能綠電股份有限公司 售電電費單 未稅電能費 11-22-3333-44-5 2026年10月"}]}});
+    let id = app.bill(org, Some(sid), "2026-10-01", "2026-10-31", Some("100"), None).await;
+    sqlx::query("UPDATE tbl_energy_bill SET source_attachment_id=$1,doc_type='retailerSale',customer_number_raw='11-22-3333-44-5',detail_fields=$2,ocr_raw=$3,approval_state='approved' WHERE id=$4")
+        .bind(aid).bind(json!({"purchaseEnergyFee":100,"electricityFeeTotal":105})).bind(raw.clone()).bind(id).execute(&app.core.pool).await.unwrap();
+    sqlx::query("UPDATE tbl_energy_ingest_item SET data=$1,bill_id=$2 WHERE attachment_id=$3").bind(json!({"ocrRaw":raw})).bind(id).bind(aid).execute(&app.core.pool).await.unwrap();
+    expect_status!(app.post(&owner, &format!("{base}/mail-source"), json!({"mailSources":[{"messageId":"first","receivedDate":"2027-01-31"}]})).await, 200);
+    // 登錄前：開票待辦沒有期限 → 待確認；收款 2/28（跨月：收件 1/31 → 收款 2/28，只查 2 月也看得到）。
+    let v = feed_of(&app, &owner, org, "2027-02-01", "2027-02-28", Filters::default()).await;
+    let r = of_kind(&v, "billReceiptExpected");
+    assert_eq!((r.len(), r[0]["date"].as_str()), (1, Some("2027-02-28")), "{v}");
+    assert_eq!(r[0]["nextStep"]["key"], "collect");
+    assert!(v["pendingConfirm"].as_array().unwrap().iter().any(|p| p["billId"] == id && p["kind"] == "billReceived" && p["reason"].as_str().unwrap().contains("不推定逾期")));
+    // 登錄發票。
+    let (s, body) = crate::energy_recognition::upload_as(&app, &owner, &app.e(org, &format!("/bills/{id}/invoice-pdf?issued=2027-02-03T10:00&net=100")), "inv.pdf", "application/pdf", b"%PDF-1.4 invoice-tn2".to_vec()).await;
+    assert_eq!(s, 200, "{body}");
+    let v = feed_of(&app, &owner, org, "2027-01-01", "2027-02-28", Filters::default()).await;
+    let r = of_kind(&v, "billReceiptExpected");
+    assert_eq!(r.len(), 1, "登錄發票後仍顯示預計收款：{v}");
+    assert!(r[0]["nextStep"]["label"].as_str().unwrap().contains("已開票"));
+    let recv = of_kind(&v, "billReceived");
+    assert_eq!((recv[0]["nextStep"]["key"].as_str(), recv[0]["nextStep"]["done"].as_bool()), (Some("invoiced"), Some(true)));
+    assert!(!v["pendingConfirm"].as_array().unwrap().iter().any(|p| p["billId"] == id), "已開票不再催");
+
+    // 合併電號：同一附件、同一組電號兩張單，主單＝最小 id；另一張不另催、不出收款。
+    let sid3 = app.station(org, lo, "M-ONE", "合併甲").await;
+    let group = json!({"meters":["11223333445","99887766554"],"netTotal":300});
+    let mut ids = vec![];
+    for cn in ["11-22-3333-44-5", "99-88-7766-55-4"] {
+        let (b, _) = received_bill(&app, org, sid3, "retailerSale", "2026-11-01", "2026-11-30", "2026-12-10").await;
+        sqlx::query("UPDATE tbl_energy_bill SET source_attachment_id=$1, customer_number_raw=$2, ocr_raw=jsonb_build_object('meterGroup',$3::jsonb) WHERE id=$4")
+            .bind(aid).bind(cn).bind(&group).bind(b).execute(&app.core.pool).await.unwrap();
+        ids.push(b);
+    }
+    let v = feed_of(&app, &owner, org, "2026-12-01", "2026-12-31", Filters::parse(Some(&sid3.to_string()), None, None, None)).await;
+    let recv = of_kind(&v, "billReceived");
+    let step = |id: i64| recv.iter().find(|r| r["billId"] == id).unwrap()["nextStep"].clone();
+    assert_eq!(step(ids[0])["key"], "approve");
+    assert_eq!(step(ids[1])["key"], "approve", "未審核前各自審核");
+    app.exec_sql(&format!("UPDATE tbl_energy_bill SET approval_state='approved' WHERE id IN ({},{})", ids[0], ids[1])).await;
+    let v = feed_of(&app, &owner, org, "2026-12-01", "2026-12-31", Filters::parse(Some(&sid3.to_string()), None, None, None)).await;
+    let recv = of_kind(&v, "billReceived");
+    let step = |id: i64| recv.iter().find(|r| r["billId"] == id).unwrap()["nextStep"].clone();
+    assert_eq!(step(ids[0])["key"], "invoice");
+    assert_eq!((step(ids[1])["key"].as_str(), step(ids[1])["done"].as_bool()), (Some("invoiceByLeader"), Some(true)));
+    assert!(step(ids[1])["label"].as_str().unwrap().contains(&format!("主單 #{}", ids[0])));
+    let pend: Vec<&Value> = v["pendingConfirm"].as_array().unwrap().iter().filter(|p| p["kind"] == "billReceived").collect();
+    assert!(pend.iter().any(|p| p["billId"] == ids[0]) && !pend.iter().any(|p| p["billId"] == ids[1]), "只催主單");
+}
+
+/// 驗收退回 3：停用／已刪案場不出預估與待補設定、單指向已刪案場不崩；同電號新舊 station_meter_id 去重；未辨識電號不混組。
+#[actix_web::test]
+async fn calendar_feed_disabled_deleted_stations_and_meter_dedupe() {
+    let app = TestApp::new().await;
+    let (owner, org) = app.energy_org("cal-dedupe").await;
+    let lo = app.landowner(org, "去重出租方").await;
+    let sid = app.station(org, lo, "DEDUPE-01", "去重案場").await;
+    let meter = app.scalar_i64(&format!("INSERT INTO tbl_energy_station_meter(organization_id,station_id,customer_number) VALUES ({org},{sid},'11-22-3333-44-5') RETURNING id")).await;
+    // 7～9 月：前兩期沒有 station_meter_id、第三期有；同一電號 → 同一組。
+    for (s, e, r) in [("2026-07-01", "2026-07-31", "2026-08-20"), ("2026-08-01", "2026-08-31", "2026-09-20"), ("2026-09-01", "2026-09-30", "2026-10-20")] {
+        let (b, _) = received_bill(&app, org, sid, "renewableSurplus", s, e, r).await;
+        if s.starts_with("2026-09") {
+            app.exec_sql(&format!("UPDATE tbl_energy_bill SET station_meter_id={meter}, customer_number_raw=NULL WHERE id={b}")).await;
+        }
+    }
+    let v = feed_of(&app, &owner, org, "2026-11-01", "2026-11-30", Filters::default()).await;
+    let fc = of_kind(&v, "billForecast");
+    assert_eq!(fc.len(), 1, "同電號只一組：{v}");
+    assert_eq!((fc[0]["date"].as_str(), fc[0]["forecast"]["sampleCount"].as_u64()), (Some("2026-11-20"), Some(3)));
+    // 十月期實收（用 station_meter_id）→ 十一月預估消失，不留舊組。
+    let (b, _) = received_bill(&app, org, sid, "renewableSurplus", "2026-10-01", "2026-10-31", "2026-11-19").await;
+    app.exec_sql(&format!("UPDATE tbl_energy_bill SET station_meter_id={meter} WHERE id={b}")).await;
+    let v = feed_of(&app, &owner, org, "2026-11-01", "2026-11-30", Filters::default()).await;
+    assert!(of_kind(&v, "billForecast").is_empty(), "{v}");
+    // 未辨識電號（沒原始電號、沒 station_meter_id）的單不進預估、不混組。
+    let sid_u = app.station(org, lo, "UNKNOWN-0", "未辨識案場").await;
+    for (s, e, r) in [("2026-07-01", "2026-07-31", "2026-08-05"), ("2026-08-01", "2026-08-31", "2026-09-05"), ("2026-09-01", "2026-09-30", "2026-10-05")] {
+        let (b, _) = received_bill(&app, org, sid_u, "renewableSurplus", s, e, r).await;
+        app.exec_sql(&format!("UPDATE tbl_energy_bill SET customer_number_raw=NULL WHERE id={b}")).await;
+    }
+    let v = feed_of(&app, &owner, org, "2026-10-01", "2026-12-31", Filters::parse(Some(&sid_u.to_string()), None, None, None)).await;
+    assert!(of_kind(&v, "billForecast").is_empty(), "{v}");
+    // 停用：不出預估、不出待補設定。
+    let idle = app.station(org, lo, "IDLE-0001", "停用案場").await;
+    app.exec_sql(&format!("UPDATE tbl_energy_station SET enabled=false WHERE id IN ({sid},{idle})")).await;
+    let v = feed_of(&app, &owner, org, "2026-12-01", "2026-12-31", Filters::default()).await;
+    assert!(of_kind(&v, "billForecast").is_empty());
+    assert!(!v["pendingConfirm"].as_array().unwrap().iter().any(|p| p["stationId"] == idle || (p["stationId"] == sid && p["kind"] == "billForecast")), "{v}");
+    // 已刪案場上還掛著沒刪的單：整頁不崩。
+    app.exec_sql(&format!("UPDATE tbl_energy_station SET enabled=true WHERE id={sid}")).await;
+    app.exec_sql(&format!("UPDATE tbl_energy_station SET deleted_at=now() WHERE id={sid}")).await;
+    let v = expect_status!(app.get(&owner, &app.e(org, "/calendar-feed?from=2026-08-01&to=2026-12-31")).await, 200);
+    assert!(of_kind(&v, "billForecast").is_empty());
+}
+
+/// 驗收退回 4：待確認超過 50 筆全部回傳；種類、狀態篩選一致；不受日期範圍限制。
+#[actix_web::test]
+async fn calendar_feed_pending_confirm_over_50_and_filters() {
+    let app = TestApp::new().await;
+    let (owner, org) = app.energy_org("cal-pending").await;
+    let lo = app.landowner(org, "待確認出租方").await;
+    for i in 0..60 {
+        app.station(org, lo, &format!("PEND-{i:03}"), &format!("待確認案場 {i:02}")).await;
+    }
+    let v = feed_of(&app, &owner, org, "2026-12-01", "2026-12-31", Filters::default()).await;
+    let p = v["pendingConfirm"].as_array().unwrap();
+    assert_eq!(p.len(), 60, "超過 50 筆全部回");
+    assert!(p.iter().all(|x| x["status"] == "pending"));
+    assert!(v["pendingConfirmScope"].as_str().unwrap().contains("不受日期範圍限制"));
+    let other = feed_of(&app, &owner, org, "2027-06-01", "2027-06-30", Filters::default()).await;
+    assert_eq!(other["pendingConfirm"].as_array().unwrap().len(), 60);
+    let k = feed_of(&app, &owner, org, "2026-12-01", "2026-12-31", Filters::parse(None, None, Some("billPaymentDue"), None)).await;
+    assert_eq!(k["pendingConfirm"].as_array().unwrap().len(), 0, "種類篩選一致");
+    let s = feed_of(&app, &owner, org, "2026-12-01", "2026-12-31", Filters::parse(None, None, None, Some("done"))).await;
+    assert_eq!(s["pendingConfirm"].as_array().unwrap().len(), 0, "狀態篩選一致（待確認都算待處理）");
+    let s = feed_of(&app, &owner, org, "2026-12-01", "2026-12-31", Filters::parse(None, None, None, Some("pending"))).await;
+    assert_eq!(s["pendingConfirm"].as_array().unwrap().len(), 60);
 }

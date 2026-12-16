@@ -71,3 +71,20 @@ it('正式事件仍可記實際發生日；週與清單檢視', async () => {
   expect(screen.getAllByTestId('calendar-list-row')).toHaveLength(1);
   await waitFor(() => expect(energyHttp.get).toHaveBeenLastCalledWith('/energy/calendar-feed', { params: { from: '2026-12-01', to: '2027-02-28' } }));
 });
+
+it('待確認超過 50 筆可翻頁看全部；正式／推算標示', async () => {
+  const pending = Array.from({ length: 60 }, (_, i) => ({ kind: 'billForecast', title: `待補設定 ${i + 1}`, reason: '沒有收信歷史', status: 'pending', source: { type: 'energyStation', id: i + 1 } }));
+  const items = [ev(1, { id: 'billExpectedPlan:3:2026-12-25', kind: 'billExpected', formal: false, editable: false, eventId: undefined, title: '預期收到電費單（甲案場）' })];
+  vi.mocked(energyHttp.get).mockResolvedValue({ data: { ...feed(items).data, pendingConfirm: pending } } as any);
+  render(<MemoryRouter initialEntries={['/energyCalendarConsole?date=2026-12-16']}><CalendarPage /></MemoryRouter>);
+  await screen.findByTestId('calendar-pending');
+  expect(screen.getAllByTestId('calendar-pending-row')).toHaveLength(50);
+  expect(screen.getByTestId('calendar-pending-page').textContent).toContain('第 1／2 頁');
+  fireEvent.click(screen.getByTestId('calendar-pending-next'));
+  expect(screen.getAllByTestId('calendar-pending-row')).toHaveLength(10);
+  expect(screen.getByText('待補設定 60')).toBeTruthy();
+  expect(screen.getByTestId('calendar-pending').textContent).toContain('不受日期範圍限制');
+  fireEvent.click(screen.getByText('［推算］預期收到電費單（甲案場）'));
+  const detail = await screen.findByTestId('calendar-event-dialog');
+  expect(within(detail).getByTestId('calendar-detail-formal').textContent).toBe('推算（只顯示、不催辦）');
+});
