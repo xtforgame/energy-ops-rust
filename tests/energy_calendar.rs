@@ -646,3 +646,74 @@ async fn calendar_feed_event_sources_matrix_and_viewer_can_read_landing() {
     assert_eq!(st.as_u16(), 403, "唯讀不能改事件");
     expect_status!(app.post(&viewer, &app.e(org, "/calendar-events"), json!({"title":"x","kind":"manual","eventDate":"2026-12-30"})).await, 403);
 }
+
+/// 母場審查 1：同期已有有效手動單（沒有 mailSources）→ 該期不再預估「等待來信」；不補造實收日；25 日檢查與預估一致；作廢後預估恢復。
+#[actix_web::test]
+async fn calendar_feed_manual_bill_without_mail_clears_same_period_forecast() {
+    let app = TestApp::new().await;
+    let (owner, org) = app.energy_org("cal-manual").await;
+    let lo = app.landowner(org, "手動單出租方").await;
+    let sid = app.station(org, lo, "MANUAL-01", "手動單案場").await;
+    for (s, e, r) in [("2026-07-01", "2026-07-31", "2026-08-20"), ("2026-08-01", "2026-08-31", "2026-09-20"), ("2026-09-01", "2026-09-30", "2026-10-20")] {
+        received_bill(&app, org, sid, "renewableSurplus", s, e, r).await;
+    }
+    rule(&app, &owner, org, true).await;
+    schedule(&app, sid, json!({"state":"active","intervalMonths":1,"firstDueMonth":"2026-11","firstPeriodStart":"2026-10-01","firstPeriodEnd":"2026-10-31","expectedDocTypes":["renewableSurplus"]})).await;
+    let v = feed_of(&app, &owner, org, "2026-11-01", "2026-11-30", Filters::default()).await;
+    assert_eq!(on(&v, "billForecast", "2026-11-20").len(), 1, "修前基準：十月期還沒到 → 11/20 預估：{v}");
+    assert_eq!(on(&v, "billExpected", "2026-11-25")[0]["status"], "pending");
+    // 十月期：有效手動上傳單，同電號同單別，批次沒有 mailSources。
+    let manual = app.bill(org, Some(sid), "2026-10-01", "2026-10-31", None, None).await;
+    app.exec_sql(&format!("UPDATE tbl_energy_bill SET doc_type='renewableSurplus', customer_number_raw='11-22-3333-44-5' WHERE id={manual}")).await;
+    let batch = app.scalar_i64(&format!("INSERT INTO tbl_energy_ingest_batch(organization_id,submitted_at,data) VALUES ({org},clock_timestamp(),'{{}}'::jsonb) RETURNING id")).await;
+    let item = app.scalar_i64(&format!("INSERT INTO tbl_energy_ingest_item(organization_id,batch_id,bill_id,status) VALUES ({org},{batch},{manual},'extracted') RETURNING id")).await;
+    let v = feed_of(&app, &owner, org, "2026-11-01", "2026-11-30", Filters::default()).await;
+    assert!(of_kind(&v, "billForecast").is_empty(), "同期已有有效單：不再預估等待來信：{v}");
+    let chk = on(&v, "billExpected", "2026-11-25");
+    assert_eq!((chk[0]["status"].as_str(), chk[0]["nextStep"]["key"].as_str()), (Some("done"), Some("received")), "25 日檢查已到齊，與預估一致");
+    assert!(of_kind(&v, "billReceived").is_empty(), "不補造實收日");
+    assert!(v["pendingConfirm"].as_array().unwrap().iter().any(|p| p["billId"] == manual && p["reason"].as_str().unwrap().contains("沒有收信日")), "手動單照舊列待確認：{v}");
+    // 下一期（十一月期）照舊預估，樣本仍是 3 期有收信日的。
+    let d = feed_of(&app, &owner, org, "2026-12-01", "2026-12-31", Filters::default()).await;
+    let fc = of_kind(&d, "billForecast");
+    assert_eq!((fc.len(), fc[0]["period"].as_str(), fc[0]["forecast"]["sampleCount"].as_u64()), (1, Some("期末 2026-11-30"), Some(3)), "{d}");
+    // 作廢手動單：預估恢復、檢查回到未收。
+    app.exec_sql(&format!("UPDATE tbl_energy_ingest_item SET status='discarded' WHERE id={item}")).await;
+    let v = feed_of(&app, &owner, org, "2026-11-01", "2026-11-30", Filters::default()).await;
+    assert_eq!(on(&v, "billForecast", "2026-11-20").len(), 1, "作廢後預估恢復：{v}");
+    assert_eq!(on(&v, "billExpected", "2026-11-25")[0]["status"], "pending");
+    // 恢復（附件改回有效）：預估再消失。
+    app.exec_sql(&format!("UPDATE tbl_energy_ingest_item SET status='extracted' WHERE id={item}")).await;
+    let v = feed_of(&app, &owner, org, "2026-11-01", "2026-11-30", Filters::default()).await;
+    assert!(of_kind(&v, "billForecast").is_empty(), "{v}");
+}
+
+/// 母場審查 3：日期性質與是否通知分開。排定 12/25、記實際發生 12/22 → 排定日仍是明訂、實際日另列；
+/// B03 推算＝planned；有收信日的實收＝actual 且不是正式事件（不發通知），不再被當成推算。唯讀角色讀到同樣的分列。
+#[actix_web::test]
+async fn calendar_feed_date_nature_scheduled_vs_actual_and_notify_split() {
+    let app = TestApp::new().await;
+    let (owner, org) = app.energy_org("cal-nature").await;
+    let lo = app.landowner(org, "性質出租方").await;
+    let sid = app.station(org, lo, "NATURE-01", "性質案場").await;
+    let ev = expect_status!(app.post(&owner, &app.e(org, "/calendar-events"), json!({"title":"排定事件","kind":"manual","eventDate":"2026-12-25","stationId":sid})).await, 200);
+    let eid = ev["id"].as_i64().unwrap_or_else(|| panic!("{ev}"));
+    expect_status!(app.patch(&owner, &app.e(org, &format!("/calendar-events/{eid}")), json!({"occurredOn":"2026-12-22","status":"done"})).await, 200);
+    received_bill(&app, org, sid, "renewableSurplus", "2026-11-01", "2026-11-30", "2026-12-10").await;
+    rule(&app, &owner, org, true).await;
+    schedule(&app, sid, json!({"state":"active","intervalMonths":1,"firstDueMonth":"2027-01","firstPeriodStart":"2026-12-01","firstPeriodEnd":"2026-12-31"})).await;
+    let v = feed_of(&app, &owner, org, "2026-12-01", "2027-01-31", Filters::default()).await;
+    let e = v["items"].as_array().unwrap().iter().find(|i| i["eventId"] == eid).unwrap_or_else(|| panic!("{v}"));
+    assert_eq!((e["date"].as_str(), e["scheduledDate"].as_str(), e["occurredOn"].as_str()), (Some("2026-12-25"), Some("2026-12-25"), Some("2026-12-22")));
+    assert_eq!(e["dateType"], "explicit", "填了實際發生日，排定日仍是明訂，不標實際");
+    assert_eq!(e["formal"], true);
+    let r = of_kind(&v, "billReceived");
+    assert_eq!((r[0]["dateType"].as_str(), r[0]["formal"].as_bool()), (Some("actual"), Some(false)), "真實收件：實際、不發通知");
+    let p = on(&v, "billExpected", "2027-01-25");
+    assert_eq!((p[0]["dateType"].as_str(), p[0]["formal"].as_bool()), (Some("planned"), Some(false)), "B03 推算＝planned：{v}");
+    // 唯讀角色：讀到同樣的排定／實際分列。
+    let viewer = app.member(org, "性質唯讀者", Some("energy:viewer")).await;
+    let rv = expect_status!(app.get(&viewer, &app.e(org, "/calendar-feed?from=2026-12-01&to=2026-12-31")).await, 200);
+    let e = rv["items"].as_array().unwrap().iter().find(|i| i["eventId"] == eid).unwrap_or_else(|| panic!("{rv}"));
+    assert_eq!((e["scheduledDate"].as_str(), e["occurredOn"].as_str(), e["dateType"].as_str()), (Some("2026-12-25"), Some("2026-12-22"), Some("explicit")));
+}

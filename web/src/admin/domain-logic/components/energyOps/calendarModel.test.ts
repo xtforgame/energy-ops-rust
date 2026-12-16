@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  addMonths, cellSlice, chunkRange, feedQuery, filtersFromParams, groupByDate, initialState, monthGrid, periodTitle,
+  addMonths, cellSlice, chunkRange, datePrefix, feedQuery, notifyLabel, filtersFromParams, groupByDate, initialState, monthGrid, periodTitle,
   rangeFor, shiftAnchor, sourceHref, taiwanToday, toParams, weekDays, type FeedItem,
 } from './calendarModel';
 
@@ -63,4 +63,13 @@ describe('calendarModel（卡 MPW84）', () => {
     expect(sourceHref({ source: { type: 'whatever', id: 1 } })).toBeNull();
     expect(taiwanToday(new Date('2026-12-31T18:30:00Z'))).toBe('2027-01-01');
   });
+});
+
+it('手機月曆只查當月；桌機含前後月補格；日期性質前綴與通知標示分開', () => {
+  expect(rangeFor('month', '2026-12-16', true)).toEqual({ from: '2026-12-01', to: '2026-12-31' });
+  expect(rangeFor('month', '2026-12-16')).toEqual({ from: '2026-11-30', to: '2027-01-03' });
+  expect(rangeFor('week', '2026-12-31', true)).toEqual({ from: '2026-12-28', to: '2027-01-03' });
+  expect([datePrefix('estimated'), datePrefix('trial'), datePrefix('planned'), datePrefix('actual'), datePrefix('explicit')]).toEqual(['［預估］', '［試算］', '［推算］', '', '']);
+  expect(notifyLabel({ formal: true })).toBe('正式提醒（照提醒規則通知）');
+  expect(notifyLabel({ formal: false })).toBe('只顯示、不發通知');
 });

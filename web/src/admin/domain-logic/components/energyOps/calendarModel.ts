@@ -17,7 +17,10 @@ export interface FeedItem {
   kind: string;
   title: string;
   status: string;
-  dateType: 'estimated' | 'trial' | 'explicit' | 'actual' | string;
+  /** 日期本身的性質：estimated 預估、trial 試算、planned 依設定推算、explicit 明訂（排定）、actual 實際。是否通知另看 formal。 */
+  dateType: 'estimated' | 'trial' | 'planned' | 'explicit' | 'actual' | string;
+  /** 正式事件的排定日（＝date）；實際發生日另列 occurredOn，不改排定日的性質。 */
+  scheduledDate?: string | null;
   basis?: string;
   nextStep?: NextStep;
   stationId?: number | null;
@@ -30,7 +33,7 @@ export interface FeedItem {
   period?: string;
   source?: SourceRef;
   forecast?: { sampleCount: number; dayLow: number; dayHigh: number; confidence: string; dayMedian: number };
-  /** true＝事件表裡的正式事件（照提醒規則發通知）；false＝推算（只顯示、不寫表、不發通知）。 */
+  /** true＝事件表裡的正式事件（照提醒規則發通知）；false＝只顯示、不寫表、不發通知（日期性質另看 dateType，不一定是推算）。 */
   formal?: boolean;
 }
 
@@ -79,8 +82,12 @@ export const STATUS_LABELS: Record<string, string> = {
 };
 export const statusLabel = (s: string) => STATUS_LABELS[s] ?? s;
 
-export const DATE_TYPE_LABELS: Record<string, string> = { estimated: '預估', trial: '試算', explicit: '明訂', actual: '實際' };
+export const DATE_TYPE_LABELS: Record<string, string> = { estimated: '預估', trial: '試算', planned: '推算', explicit: '明訂', actual: '實際' };
 export const dateTypeLabel = (t: string) => DATE_TYPE_LABELS[t] ?? t;
+/** 格內標題前綴：只有非確定的日期（預估、試算、推算）才加［］。 */
+export const datePrefix = (t: string) => (t === 'estimated' || t === 'trial' || t === 'planned' ? `［${dateTypeLabel(t)}］` : '');
+/** 是否通知：跟日期性質分開講。 */
+export const notifyLabel = (it: { formal?: boolean }) => (it.formal ? '正式提醒（照提醒規則通知）' : '只顯示、不發通知');
 
 const pad = (n: number) => String(n).padStart(2, '0');
 export const toYmd = (d: Date) => `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}`;
@@ -129,9 +136,13 @@ export const weekDays = (anchor: string) => Array.from({ length: 7 }, (_, i) => 
 /** 清單一段：從錨點那個月起三個月。 */
 export const LIST_MONTHS = 3;
 
-/** 這個檢視要查哪一段日期（月曆含前後月補格，週可跨月）。 */
-export function rangeFor(view: CalendarView, anchor: string): { from: string; to: string } {
+/**
+ * 這個檢視要查哪一段日期（桌機月曆含前後月補格，週可跨月）。
+ * 手機（narrow）月曆只列當月的日子，就只查當月 1 日～月底——統計與逐日清單是同一段日期，數字對得回可見事件。
+ */
+export function rangeFor(view: CalendarView, anchor: string, narrow = false): { from: string; to: string } {
   if (view === 'week') { const s = weekStart(anchor); return { from: s, to: addDays(s, 6) }; }
+  if (view === 'month' && narrow) return { from: monthStart(anchor), to: monthEnd(anchor) };
   if (view === 'month') { const g = monthGrid(anchor); return { from: g[0].date, to: g[g.length - 1].date }; }
   const from = monthStart(anchor);
   return { from, to: monthEnd(addMonths(from, LIST_MONTHS - 1)) };
