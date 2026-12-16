@@ -299,24 +299,32 @@ export async function run(cfg: RealRunConfig, opts: { stopAfterSeg?: string } = 
     if (shouldStop('1')) return;
 
     currentSeg = '2';
-    hr('段 2：新增案場，不填電號');
-    await titleCard(page, '2', `員工新增案場「${cfg.station.name}」，先不填電號`, cfg.sources.station);
+    // 卡 20261216-0757：全站 UI 第 1 批起「新增案場」開的是 5 步 Wizard（不再是 station-form-dialog），
+    // 而 MPW68 起新增案場一律要填唯一電號——這一段改走 Wizard 第 1 步，電號填設定檔既有的 `match.customerNumberHint`
+    // （設定檔格式不變）。存完 Wizard 會進第 2 步，這裡按右上角關閉，地主照舊在段 3 由地主頁建。
+    // 因為電號已在建檔時填了，段 6 上傳時多半會直接對上；段 6 的指認對話框本來就是「有才做」。
+    hr('段 2：新增案場（Wizard 第 1 步：名稱＋電號）');
+    await titleCard(page, '2', `員工新增案場「${cfg.station.name}」，填名稱與電號`, cfg.sources.station);
     await goto(page, 'energyStationConsole', '[data-testid="station-new"]');
     await page.click('[data-testid="station-new"]');
-    await waitFor(page, '[data-testid="station-form-dialog"]');
-    await page.type('[data-testid="station-form-name"] input', cfg.station.name);
-    await caption(page, `段2：填案場名稱「${cfg.station.name}」，電號留空（之後上傳真單時才會知道）`);
+    await waitFor(page, '[data-testid="newsite-name"]');
+    await page.type('[data-testid="newsite-name"]', cfg.station.name);
+    await page.type('[data-testid="newsite-customerNumber"]', cfg.match.customerNumberHint);
+    await caption(page, `段2：Wizard 第 1 步填案場名稱「${cfg.station.name}」與電號（MPW68 起新增案場一律要有唯一電號）`);
     await sleep(1200);
     await shot('frame03-新增案場表單.png');
     const [stationResp] = await Promise.all([
       page.waitForResponse((r) => r.url().includes('/energy/stations') && r.request().method() === 'POST', { timeout: 10000 }),
-      page.click('[data-testid="station-form-save"]'),
+      page.click('[data-testid="newsite-save"]'),
     ]);
     if (stationResp.status() >= 300) throw new Error(`建案場失敗：HTTP ${stationResp.status()}`);
     const stationBody = await stationResp.json();
     log(`  >> 案場建立成功，id=${stationBody.id}`);
+    await waitFor(page, '[data-testid="wizard-step-2"][data-state="current"]');
     await sleep(800);
-    mark('段2 案場建立完成（已核對 POST /stations 回 2xx）');
+    await page.click('[data-testid="task-cancel"]');
+    await sleep(600);
+    mark('段2 案場建立完成（已核對 POST /stations 回 2xx；Wizard 進到第 2 步後關閉）');
     if (shouldStop('2')) return;
 
     currentSeg = '3';
@@ -389,6 +397,9 @@ export async function run(cfg: RealRunConfig, opts: { stopAfterSeg?: string } = 
     hr('段 5：案場 EasyFlow 預設值');
     await titleCard(page, '5', '員工設定案場的 EasyFlow 預設值', cfg.sources.easyflow);
     await goto(page, 'energyStationConsole/1/show', '[data-testid="station-name"]');
+    // 卡 20261216-0757：第 1 批起案場詳情分 5 頁籤（內容保持掛載但只顯示目前頁籤），先切到要操作的那一頁籤。
+    await page.click('[data-testid="station-tab-bill"]');
+    await sleep(400);
     await waitFor(page, '[data-testid="easyflow-defaults-section"]');
     await page.evaluate(() => document.querySelector('[data-testid="easyflow-defaults-section"]')?.scrollIntoView({ block: 'center' }));
     await sleep(800);
@@ -512,6 +523,9 @@ export async function run(cfg: RealRunConfig, opts: { stopAfterSeg?: string } = 
     hr('段 7b：查證——指認之後案場的流程綁定有沒有補上');
     await titleCard(page, '7b', '查證：指認綁電號之後，案場的流程綁定有沒有自動補上', cfg.sources.match);
     await goto(page, 'energyStationConsole/1/show', '[data-testid="station-name"]');
+    // 卡 20261216-0757：第 1 批起案場詳情分 5 頁籤（內容保持掛載但只顯示目前頁籤），先切到要操作的那一頁籤。
+    await page.click('[data-testid="station-tab-bill"]');
+    await sleep(400);
     await waitIdle(page);
     await sleep(1000);
     // [data-testid="axis-unbound"] 有兩種（工作流／策略）都用同一個 testid，用 data-axis="workflow-axis"
@@ -584,6 +598,9 @@ export async function run(cfg: RealRunConfig, opts: { stopAfterSeg?: string } = 
     const efBtn = await page.$('[data-testid="easyflow-prepare"]');
     if (efBtn) { await efBtn.click(); await waitFor(page, '.MuiDialog-root'); await sleep(1500); await shot('frame14-easyflow草稿.png'); await page.keyboard.press('Escape').catch(() => undefined); await sleep(500); }
     await goto(page, 'energyStationConsole/1/show', '[data-testid="station-name"]');
+    // 卡 20261216-0757：第 1 批起案場詳情分 5 頁籤（內容保持掛載但只顯示目前頁籤），先切到要操作的那一頁籤。
+    await page.click('[data-testid="station-tab-rent"]');
+    await sleep(400);
     await waitIdle(page);
     const rc = await clickByText(page, 'button', '租金週期試算');
     if (!rc) throw new Error('段9：找不到「租金週期試算」按鈕');

@@ -342,7 +342,7 @@ const ExecutionsPage: React.FC<ExecutionsPageProps> = ({ scope: forcedScope, emb
             </Typography>
           </Stack>
 
-          <CardTable testId="exec-table-card" minWidth={1000} labels={['', translate('energy.executions.kind'), translate('energy.executions.subject'), translate('energy.executions.station'), translate('energy.executions.landowner'), translate('energy.executions.amount'), translate('energy.executions.node'), translate('energy.executions.waitingDays'), translate('energy.executions.startedBy')]}>
+          <CardTable testId="exec-table-card" minWidth={1080} labels={['', translate('energy.executions.kind'), translate('energy.executions.subject'), translate('energy.executions.station'), translate('energy.executions.landowner'), translate('energy.executions.amount'), translate('energy.executions.node'), translate('energy.executions.waitingDays'), translate('energy.executions.startedBy')]}>
             {/* 整張表也給一個 testid：標註要一次指「這幾筆」時，得指得到整份清單。 */}
             <Table size="small" data-testid="exec-table">
               <TableHead>
@@ -388,7 +388,7 @@ const ExecutionsPage: React.FC<ExecutionsPageProps> = ({ scope: forcedScope, emb
                     onClick={() => open(r)}
                   >
                     <TableCell>
-                      <Typography variant="body2" sx={{ fontVariantNumeric: 'tabular-nums' }}>
+                      <Typography variant="body2" sx={{ fontVariantNumeric: 'tabular-nums', whiteSpace: { md: 'nowrap' } }}>
                         {r.displayId || '—'}
                       </Typography>
                     </TableCell>
@@ -422,7 +422,7 @@ const ExecutionsPage: React.FC<ExecutionsPageProps> = ({ scope: forcedScope, emb
                         )}
                       </Stack>
                     </TableCell>
-                    <TableCell>
+                    <TableCell sx={{ whiteSpace: { md: 'nowrap' }, fontVariantNumeric: 'tabular-nums' }}>
                       {r.subject.kind === 'energyInstallment' ? (
                         <Typography variant="body2">
                           {translate('energy.executions.installmentOf', {

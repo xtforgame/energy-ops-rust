@@ -235,7 +235,8 @@ export const CardTable: React.FC<{
           '& tbody tr:last-of-type td': { borderBottom: 0 },
         },
         [t.breakpoints.down('md')]: {
-          ...(card ? { bgcolor: 'transparent', border: 0, boxShadow: 'none' } : {}),
+          // 包在白卡裡（card）時外框讓給每列卡片；放在 flush 分區卡裡（!card）時留內距，卡片列不貼著分區卡邊。
+          ...(card ? { bgcolor: 'transparent', border: 0, boxShadow: 'none' } : { px: 1.5, pt: 1.5, pb: 0.5 }),
           '& table, & tbody': { display: 'block', width: '100%', minWidth: 0 },
           '& thead': { display: 'none' },
           '& tbody tr': {
@@ -243,7 +244,8 @@ export const CardTable: React.FC<{
             px: 1.5, py: 1, mb: 1, height: 'auto', minWidth: 0,
           },
           '& tbody td': {
-            display: 'flex', alignItems: 'flex-start', gap: 1.5, border: 0, px: 0, py: 0.5, minWidth: 0,
+            // align="right" 的格在 MUI 是 row-reverse：卡片列一律欄名在左、值在右側接著排。
+            display: 'flex', flexDirection: 'row !important', justifyContent: 'flex-start !important', alignItems: 'flex-start', gap: 1.5, border: 0, px: 0, py: 0.5, minWidth: 0,
             whiteSpace: 'normal !important', overflowWrap: 'anywhere', textAlign: 'left !important', maxWidth: 'none !important',
             width: 'auto !important', height: 'auto',
             '& > *': { minWidth: 0 },
@@ -275,9 +277,8 @@ export const StatCard: React.FC<{
   valueTestId?: string;
 }> = ({ label, value, hint, testId, tone, onClick, rootProps, valueTestId }) => (
   <Paper
+    // 可點的統計卡是「卡片」不是按鈕（照原 KPI Card 的語意，不掛 role="button"）；點了直達清單。
     elevation={1} {...rootProps} data-testid={testId} onClick={onClick}
-    role={onClick ? 'button' : undefined} tabIndex={onClick ? 0 : undefined}
-    onKeyDown={onClick ? (e: React.KeyboardEvent) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onClick(); } } : undefined}
     sx={{
       borderRadius: `${jvTokens.radiusCard}px`, px: 2, py: 1.5, minWidth: 0, height: '100%',
       cursor: onClick ? 'pointer' : 'default', '&:hover': onClick ? { borderColor: jvTokens.primary } : undefined,
@@ -312,8 +313,8 @@ export const DetailHero: React.FC<{
 }> = ({ title, leading, pills, summary, actions, children, testId = 'detail-hero', titleTestId }) => (
   <Paper elevation={1} data-testid={testId} sx={{ borderRadius: `${jvTokens.radiusCard}px`, px: { xs: 2, md: 2.5 }, py: 2, mt: '20px', mb: 2, minWidth: 0 }}>
     <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', columnGap: 2, rowGap: 1.25, minWidth: 0 }}>
-      <Stack direction="row" alignItems="center" gap={1} sx={{ minWidth: 0, flex: '1 1 260px' }}>
-        {leading}
+      <Stack direction="row" alignItems="flex-start" gap={1} sx={{ minWidth: 0, flex: '1 1 260px' }}>
+        {leading && <Box sx={{ flexShrink: 0, mt: '-2px' }}>{leading}</Box>}
         <Box sx={{ minWidth: 0 }}>
           <Stack direction="row" alignItems="center" gap={1} sx={{ flexWrap: 'wrap', rowGap: 0.5, minWidth: 0 }}>
             <Typography variant="h5" component="h1" data-testid={titleTestId} sx={{ fontSize: { xs: 19, md: 22 }, lineHeight: 1.3, overflowWrap: 'anywhere' }}>{title}</Typography>
@@ -336,8 +337,9 @@ export function DetailTabs<K extends string>({ tabs, value, onChange, prefix }: 
 }) {
   return (
     <Paper elevation={1} sx={{ borderRadius: `${jvTokens.radiusCard}px`, mb: 2, overflow: 'hidden', minWidth: 0 }}>
-      <Tabs value={value} onChange={(_, v) => onChange(v)} variant="scrollable" scrollButtons={false} data-testid={`${prefix}-tabs`}
-        sx={{ minHeight: 44, px: 1, '& .MuiTab-root': { minHeight: 44, whiteSpace: 'nowrap' } }}>
+      {/* 窄螢幕頁籤放不下時出現左右箭頭（看得出還有頁籤，不是被截斷） */}
+      <Tabs value={value} onChange={(_, v) => onChange(v)} variant="scrollable" scrollButtons="auto" allowScrollButtonsMobile data-testid={`${prefix}-tabs`}
+        sx={{ minHeight: 44, px: { xs: 0, md: 1 }, '& .MuiTab-root': { minHeight: 44, whiteSpace: 'nowrap' }, '& .MuiTabs-scrollButtons': { width: 28 }, '& .MuiTabs-scrollButtons.Mui-disabled': { opacity: 0.3 } }}>
         {tabs.map((t) => (
           <Tab key={t.key} value={t.key} label={t.label} id={`${prefix}-tab-${t.key}`} aria-controls={`${prefix}-panel-${t.key}`} data-testid={`${prefix}-tab-${t.key}`} />
         ))}

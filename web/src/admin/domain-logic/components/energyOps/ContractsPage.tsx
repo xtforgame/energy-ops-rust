@@ -285,7 +285,7 @@ const ContractsPage: React.FC = () => {
                 return (
                 <TableRow key={r.id} hover data-testid="contract-row" data-validity={v}>
                   <TableCell>
-                    <Typography variant="body2" fontWeight={600} sx={{ overflowWrap: 'anywhere' }}>{r.contractNo}</Typography>
+                    <Typography variant="body2" fontWeight={600} sx={{ overflowWrap: 'anywhere', whiteSpace: { md: 'nowrap' } }}>{r.contractNo}</Typography>
                     <Box sx={{ mt: 0.5 }}><StatusPill testId="contract-validity" tone={v === 'active' ? 'ok' : v === 'future' ? 'wait' : 'muted'} label={VALIDITY_LABEL[v]} /></Box>
                   </TableCell>
                   <TableCell>{r.contractType || '—'}</TableCell>
