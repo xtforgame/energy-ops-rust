@@ -345,7 +345,9 @@ T-11 cross-period bills (2026-11-26): a bill whose billing period is valid but f
 - `pendingConfirm[]`：沒有日期的下一步（`kind`、`title`、`reason`、`nextStep`、`source`、`status=pending`）；全部回傳、不受查詢日期範圍限制（`pendingConfirmScope` 說明），套用案場、公司、種類、狀態篩選（狀態篩選不含 `pending` 時為空）。有收信日但下一步沒有期限的未完成單（開票、校對、審核等）也列在這裡，不推定逾期。
 - `formal`：`true`＝事件表裡的正式事件，照既有提醒規則發通知、轉逾期；`false`＝推算（預估收單、實收與下一步、繳費期限、天能預計收款、租金付款日、B03 未來月份檢查），只顯示、不寫表、不發通知、不轉逾期。
 - B03 未來月份（驗收退回 1）：`billExpected` 規則啟用、案場啟用且 `billReminderSchedule` 有效時，依 `firstDueMonth`、月／雙月逐月推算查詢範圍內的 25 日檢查（`id=billExpectedPlan:*`、`formal=false`）；同案場同日已有正式事件不重複。到齊判斷同檢查器：同計費期、未作廢、`expectedDocTypes` 每一種都有 → `done`；部分到件 `nextStep.key=partial` 並列出缺的種類。
-- 天能預計收款（驗收退回 2）：開票（含登錄發票）不等於收款，登錄後仍顯示 `billReceiptExpected`（下一步「確認天能是否入帳」）；只看近 62 天內收件的單。合併電號（同附件、同一組 `meterGroup.meters`）主單＝最小 id，其他電號 `nextStep.key=invoiceByLeader`、`done=true`，不另催、不出收款。
+- 天能預計收款（驗收退回 2）：開票（含登錄發票）不等於收款，登錄後仍顯示 `billReceiptExpected`（下一步「確認天能是否入帳」）。合併電號（同附件、同一組 `meterGroup.meters`）主單＝最小 id，其他電號 `nextStep.key=invoiceByLeader`、`done=true`，不另催、不出收款。
+- `source`（追加交辦）：依實際關聯指到最相關的資源。`energyContract { id, landownerId }`（合約到期、續約、保證金期數；前端落在受款對象的合約頁籤並標示該合約，沒有受款對象時落合約清單）、`energyStationBill`（25 日檢查、預估收單、收單待補設定；案場電費頁籤）、`energyStationRent`（租金類；案場租金頁籤）、`energyBill`（實收、繳費期限、天能預計收款）、`energyStation`／`energyLandowner`（手動事件依掛的案場或受款對象）；都沒有關聯時是 `null`，不造假連結。落點頁沿用各頁原有權限（唯讀角色可讀、不能寫）。
+- 天能預計收款（驗收退回第 2 次）：依開票申請的有效 `expectedReceiptDate`（承辦手填／草稿已存值優先，其次收信日＋1 個月、綠青／綠順申請月底）判定是否落在查詢區間，不以收件日硬截、不要求一定有收信日；算不出也沒有已存值時列 `pendingConfirm`，不猜。已開票但申請日只是系統預設的「今天」、又走月底例外時，視為無有效日期（避免每天移動）。
 - 預估分組（驗收退回 3）：案場＋電號＋來源種類；電號取單上原始電號正規化，沒有才用 `station_meter_id` 查回電號；兩者皆無不分組。停用或已刪案場不出預估、不出待補設定；單指向已刪案場不會讓整頁失敗。
 
 ## 前端路由數

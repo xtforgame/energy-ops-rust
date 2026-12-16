@@ -409,7 +409,7 @@ const CalendarPage: React.FC = () => {
             </Box>
           ))}
         </DialogContent>
-        <DialogActions><Button onClick={() => setDayOpen(null)}>{translate('ra.action.close')}</Button></DialogActions>
+        <DialogActions><Button onClick={() => setDayOpen(null)} data-testid="calendar-day-close">{translate('ra.action.close')}</Button></DialogActions>
       </Dialog>
 
       {/* 事件詳情：依據、預估／明訂／實際、下一步、來源入口；正式事件可記實際發生日／改狀態（卡 E S1）。 */}
@@ -452,7 +452,7 @@ const CalendarPage: React.FC = () => {
         </DialogContent>
         <DialogActions sx={{ flexWrap: 'wrap', gap: 1 }}>
           {detail && sourceHref(detail) && <Button href={sourceHref(detail)!} data-testid="calendar-detail-source">{sourceLabel(detail)}</Button>}
-          <Button onClick={() => setDetail(null)}>{translate('ra.action.cancel')}</Button>
+          <Button onClick={() => setDetail(null)} data-testid="calendar-detail-close">{translate('ra.action.cancel')}</Button>
           {detail?.editable && detail.eventId && (
             <Button variant="contained" onClick={save} disabled={saving} data-testid="calendar-event-save">{translate('ra.action.save')}</Button>
           )}
