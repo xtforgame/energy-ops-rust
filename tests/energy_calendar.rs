@@ -251,3 +251,40 @@ async fn calendar_feed_rent_override_priority_and_missing_date() {
     assert_eq!(r[0]["kind"], "rentPaymentDue");
     assert_eq!(app.scalar_i64(&format!("SELECT count(*) FROM tbl_energy_calendar_event WHERE organization_id={org} AND kind='rentPaymentPlanned'")).await, 0);
 }
+
+/// 天能：沿用開票申請的預計收款日（主單首次收信日＋1 個月），綠青／綠順（049／050）月底例外；與開票步驟分列。
+#[actix_web::test]
+async fn calendar_feed_tianneng_receipt_date_and_company_exception() {
+    let app = TestApp::new().await;
+    let (owner, org) = app.energy_org("cal-tn").await;
+    let lo = app.landowner(org, "合成開票公司").await;
+    let sid = app.station(org, lo, "11-22-3333-44-5", "天能假案場").await;
+    sqlx::query("UPDATE tbl_energy_station SET spv_payee_id=$1,data=$2 WHERE id=$3")
+        .bind(lo).bind(json!({"easyflowDefaults":{"companyCode":"002"}})).bind(sid).execute(&app.core.pool).await.unwrap();
+    let batch = app.post(&owner, &app.e(org, "/ingest-batches"), json!({"fileCount":1})).await.1;
+    let base = app.e(org, &format!("/ingest-batches/{}", batch["id"]));
+    let (_, attachment) = crate::energy_recognition::upload_as(&app, &owner, &format!("{base}/attachments"), "tn.pdf", "application/pdf", b"%PDF-1.4 tn-cal".to_vec()).await;
+    let aid = attachment["id"].as_i64().unwrap();
+    let raw = json!({"record":{"fields":{"buyerName":{"value":"天能綠電股份有限公司"}},"sourcePages":[
+        {"pageNumber":1,"text":"天能綠電股份有限公司 售電電費單 未稅電能費 11-22-3333-44-5 2026年10月"}]}});
+    let id = app.bill(org, Some(sid), "2026-10-01", "2026-10-31", Some("100"), None).await;
+    sqlx::query("UPDATE tbl_energy_bill SET source_attachment_id=$1,doc_type='retailerSale',customer_number_raw='11-22-3333-44-5',detail_fields=$2,ocr_raw=$3,approval_state='approved' WHERE id=$4")
+        .bind(aid).bind(json!({"purchaseEnergyFee":100,"electricityFeeTotal":105})).bind(raw.clone()).bind(id).execute(&app.core.pool).await.unwrap();
+    sqlx::query("UPDATE tbl_energy_ingest_item SET data=$1,bill_id=$2 WHERE attachment_id=$3").bind(json!({"ocrRaw":raw})).bind(id).bind(aid).execute(&app.core.pool).await.unwrap();
+    expect_status!(app.post(&owner, &format!("{base}/mail-source"), json!({"mailSources":[{"messageId":"first","receivedDate":"2027-01-31"}]})).await, 200);
+    let v = feed_of(&app, &owner, org, "2027-01-01", "2027-02-28", Filters::default()).await;
+    let r = of_kind(&v, "billReceiptExpected");
+    assert_eq!(r.len(), 1, "{v}");
+    assert_eq!(r[0]["date"], "2027-02-28");
+    assert!(r[0]["basis"].as_str().unwrap().contains("天能主單收信日") && r[0]["basis"].as_str().unwrap().contains("與開票步驟分列"));
+    let recv = of_kind(&v, "billReceived");
+    assert_eq!(recv[0]["date"], "2027-01-31");
+    assert_eq!(recv[0]["nextStep"]["key"], "invoice", "開票是另一個下一步");
+    // 綠青（049）：申請當月月底（測試時鐘 2026-11-04 → 2026-11-30）。
+    sqlx::query("UPDATE tbl_energy_station SET data=$1 WHERE id=$2").bind(json!({"easyflowDefaults":{"companyCode":"049"}})).bind(sid).execute(&app.core.pool).await.unwrap();
+    let v = feed_of(&app, &owner, org, "2026-11-01", "2026-11-30", Filters::default()).await;
+    let r = of_kind(&v, "billReceiptExpected");
+    assert_eq!(r.len(), 1, "{v}");
+    assert_eq!(r[0]["date"], "2026-11-30");
+    assert!(r[0]["basis"].as_str().unwrap().contains("綠青"));
+}

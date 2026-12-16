@@ -329,7 +329,7 @@ async fn bill_items(
             items.push(v);
         };
         // 天能：沿用開票申請的預計收款日（含綠青／綠順月底例外），與開票步驟分列。
-        if received.is_some_and(|r| r <= to) && calendar_plan::is_invoice_doc(&doc) && !done && b.approval_state == "approved" {
+        if received.is_some() && calendar_plan::is_invoice_doc(&doc) && !done && b.approval_state == "approved" {
             if let Ok(app) = crate::ingest::handlers::application_variant(tx, ctx, b.id, "primary").await {
                 if app["invoiceSop"]["key"] == "tianneng_invoice" {
                     let field = app["fields"].as_array().and_then(|fs| fs.iter().find(|f| f["key"] == "expectedReceiptDate")).cloned().unwrap_or(Value::Null);
