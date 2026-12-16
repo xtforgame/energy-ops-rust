@@ -229,8 +229,8 @@ export const CardTable: React.FC<{
         minWidth: 0, maxWidth: '100%',
         ...(card ? { bgcolor: '#fff', border: `1px solid ${jvTokens.cardBorder}`, borderRadius: `${jvTokens.radiusCard}px`, boxShadow: jvTokens.cardShadow } : {}),
         [t.breakpoints.up('md')]: {
-          overflowX: 'auto',
-          ...(card ? { overflow: 'hidden', overflowX: 'auto' } : {}),
+          // 表格比卡片寬時只在卡內橫捲：contain 讓表格的最小寬不往外撐大頁面（零水平溢位）。
+          overflowX: 'auto', overflowY: 'hidden', contain: 'inline-size',
           '& table': { minWidth: minWidth ?? 'auto' },
           '& tbody tr:last-of-type td': { borderBottom: 0 },
         },
