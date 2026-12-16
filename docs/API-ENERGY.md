@@ -342,7 +342,11 @@ T-11 cross-period bills (2026-11-26): a bill whose billing period is valid but f
     - `billPaymentDue` 繳費期限：只依電費單 `dueDate`；沒有期限的付款類單列 `pendingConfirm`，不推定逾期。
     - `billReceiptExpected` 天能預計收款：沿用 EF 開票申請的 `expectedReceiptDate`（含綠青／綠順月底例外），與開票步驟分列。
     - `rentPaymentPlanned` 租金付款日：租金申請頁的有效付款日與來源（`paymentDateSource`：草稿＞案場設定＞明訂日期＞來源附件首次收信日最晚者＋10 日曆天）；只有收信日＋10 標 `trial=true`、`dateType=trial`、`status=estimated`。已存草稿的付款日已有正式 `rentPaymentDue` 事件，不重複列。缺日期列 `pendingConfirm`，不補固定天數（Q-21、Q-22、Q-54）。
-- `pendingConfirm[]`：沒有日期的下一步（`kind`、`title`、`reason`、`nextStep`、`source`）。
+- `pendingConfirm[]`：沒有日期的下一步（`kind`、`title`、`reason`、`nextStep`、`source`、`status=pending`）；全部回傳、不受查詢日期範圍限制（`pendingConfirmScope` 說明），套用案場、公司、種類、狀態篩選（狀態篩選不含 `pending` 時為空）。有收信日但下一步沒有期限的未完成單（開票、校對、審核等）也列在這裡，不推定逾期。
+- `formal`：`true`＝事件表裡的正式事件，照既有提醒規則發通知、轉逾期；`false`＝推算（預估收單、實收與下一步、繳費期限、天能預計收款、租金付款日、B03 未來月份檢查），只顯示、不寫表、不發通知、不轉逾期。
+- B03 未來月份（驗收退回 1）：`billExpected` 規則啟用、案場啟用且 `billReminderSchedule` 有效時，依 `firstDueMonth`、月／雙月逐月推算查詢範圍內的 25 日檢查（`id=billExpectedPlan:*`、`formal=false`）；同案場同日已有正式事件不重複。到齊判斷同檢查器：同計費期、未作廢、`expectedDocTypes` 每一種都有 → `done`；部分到件 `nextStep.key=partial` 並列出缺的種類。
+- 天能預計收款（驗收退回 2）：開票（含登錄發票）不等於收款，登錄後仍顯示 `billReceiptExpected`（下一步「確認天能是否入帳」）；只看近 62 天內收件的單。合併電號（同附件、同一組 `meterGroup.meters`）主單＝最小 id，其他電號 `nextStep.key=invoiceByLeader`、`done=true`，不另催、不出收款。
+- 預估分組（驗收退回 3）：案場＋電號＋來源種類；電號取單上原始電號正規化，沒有才用 `station_meter_id` 查回電號；兩者皆無不分組。停用或已刪案場不出預估、不出待補設定；單指向已刪案場不會讓整頁失敗。
 
 ## 前端路由數
 
