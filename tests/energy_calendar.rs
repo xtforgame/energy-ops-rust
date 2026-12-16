@@ -288,3 +288,20 @@ async fn calendar_feed_tianneng_receipt_date_and_company_exception() {
     assert_eq!(r[0]["date"], "2026-11-30");
     assert!(r[0]["basis"].as_str().unwrap().contains("綠青"));
 }
+
+/// 租金付款日依據：只有「來源附件首次收信日最晚者＋10 日曆天」標試算；草稿、案場設定、明訂日期都是明訂。
+#[test]
+fn calendar_rent_payment_basis_marks_only_mail_plus_ten_as_trial() {
+    use eo_energy::workbench::calendar_rent::payment_basis;
+    let mail = json!({ "mailReceivedDate": "2026-12-05", "mailDateEvidence": [
+        { "attachmentId": 7, "receivedDate": "2026-12-01" }, { "attachmentId": 9, "receivedDate": "2026-12-05" }] });
+    let (t, basis, trial) = payment_basis("system", &mail);
+    assert_eq!((t, trial), ("trial", true));
+    assert!(basis.contains("最晚者 2026-12-05 ＋10 日曆天") && basis.contains("附件 7 首次收信 2026-12-01") && basis.contains("附件 9 首次收信 2026-12-05"), "{basis}");
+    let (t, _, trial) = payment_basis("system", &json!({ "paymentDate": "2026-12-20" }));
+    assert_eq!((t, trial), ("explicit", false), "合約／規則明訂日期不是試算");
+    for src in ["draft", "draftSaved", "stationDefault", "stationDefaultSaved", "systemSaved"] {
+        let (t, _, trial) = payment_basis(src, &mail);
+        assert_eq!((t, trial), ("explicit", false), "{src}");
+    }
+}
