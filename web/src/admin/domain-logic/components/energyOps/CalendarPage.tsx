@@ -95,6 +95,9 @@ const CalendarPage: React.FC = () => {
   const [error, setError] = React.useState<string | null>(null);
   /** 查詢序號：只有最新一次查詢能寫資料、錯誤與載入狀態。 */
   const seq = React.useRef(0);
+  /** notify 放 ref：查詢只跟範圍、篩選、組織有關，不因 notify 參照變動重發。 */
+  const notifyRef = React.useRef(notify);
+  notifyRef.current = notify;
   /** 清單「再載入」多接的段落（每段 ≤ 400 天，分段查）。 */
   const [extraMonths, setExtraMonths] = React.useState(0);
   const [dayOpen, setDayOpen] = React.useState<string | null>(null);
@@ -154,12 +157,12 @@ const CalendarPage: React.FC = () => {
       else {
         const msg = apiErrorCode(e) || e?.message || 'load failed';
         setError(msg);
-        notify(msg, { type: 'error' });
+        notifyRef.current(msg, { type: 'error' });
       }
     } finally {
       if (latest()) setLoading(false);
     }
-  }, [orgId, base, range, filters, notify, queryKey]);
+  }, [orgId, base, range, filters, queryKey]);
 
   React.useEffect(() => { load(); }, [load]);
 
