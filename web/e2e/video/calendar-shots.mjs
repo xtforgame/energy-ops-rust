@@ -13,7 +13,7 @@ if (!/^eo-video-[a-f0-9]{16}$/.test(container) || !/^http:\/\/127\.0\.0\.1:[0-9]
 }
 const psql = sql => execFileSync('docker', ['exec', container, 'psql', '-U', 'energy',
   '-d', 'eo_video', '-v', 'ON_ERROR_STOP=1', '-qAt', '-c', sql], { encoding: 'utf8' }).trim();
-const report = { queries: {} };
+
 // ---------- 假資料 ----------
 const one = (sql) => Number(psql(sql).split('\n').pop());
 const company = one(`INSERT INTO tbl_energy_landowner (organization_id,name,status) VALUES (${ORG},'合成子公司甲（假）','active') RETURNING id`);
@@ -64,19 +64,22 @@ const scheduled = one(`INSERT INTO tbl_energy_calendar_event (organization_id,st
 
 const browser = await puppeteer.launch({ headless: true, args: [] });
 try {
-const page = H.hardenPage(await browser.newPage());
-await page.setViewport({ width: 1440, height: 900 });
-await H.loginAs(page, process.env.E2E_DEMO_EMAIL, process.env.E2E_DEMO_PASSWORD);
-await H.selectOrg(page, ORG);
-// 租金：用正式 API 建規則、案場預設付款日，跑一次檢查（產生期別；預估與試算不建通知）。
-const rule = { status: 'confirmed', validFrom: '2026-10-01', cycleAnchor: '2026-10-01', cycleMonths: 1, calculationType: 'fixed', fixedAmount: '8000', fixedUnit: 'month', taxPercent: '0', rounding: 'total', payee: '合成出租方（假）', ruleSource: 'MPW84 假資料', leaseEvidence: { status: 'missing', attachmentIds: [] } };
-report.queries.rentRule = (await H.eapi(page, 'POST', `/stations/${sC}/rent-rules`, rule)).status;
-psql(`UPDATE tbl_energy_station SET data=jsonb_set(COALESCE(data,'{}'::jsonb),'{easyflowDefaults}','{"paymentDate":"2026-12-28"}'::jsonb) WHERE id=${sC}`);
-report.queries.rules = (await H.eapi(page, 'PUT', '/reminder-rules', { rules: [{ kind: 'billExpected', enabled: true }] })).status;
-report.queries.runCheck = (await H.eapi(page, 'POST', '/reminders/run-check', { asOf: '2026-12-16' })).data;
-const seedOut = { org: ORG, sA, sB, sC, sM, sP, owner, company, contract, tianneng: tn, manualBill, manualItem, scheduledEvent: scheduled };
-for (const code of [report.queries.rentRule, report.queries.rules]) {
-  if (!(code >= 200 && code < 300)) throw new Error('假資料 API 回傳 ' + code);
-}
-fs.writeFileSync(path.join(OUT, 'seed.json'), JSON.stringify(seedOut, null, 2));
+  const page = H.hardenPage(await browser.newPage());
+  await page.setViewport({ width: 1440, height: 900 });
+  await H.loginAs(page, process.env.E2E_DEMO_EMAIL, process.env.E2E_DEMO_PASSWORD);
+  if (!await H.selectOrg(page, ORG)) throw new Error('選不到示範組織');
+  const request = async (method, endpoint, body) => {
+    const { status } = await H.eapi(page, method, endpoint, body);
+    if (!(status >= 200 && status < 300)) {
+      throw new Error(`假資料建立失敗：${method} ${endpoint} HTTP ${status}`);
+    }
+  };
+  // 租金：用正式 API 建規則、案場預設付款日，跑一次檢查（產生期別；預估與試算不建通知）。
+  const rule = { status: 'confirmed', validFrom: '2026-10-01', cycleAnchor: '2026-10-01', cycleMonths: 1, calculationType: 'fixed', fixedAmount: '8000', fixedUnit: 'month', taxPercent: '0', rounding: 'total', payee: '合成出租方（假）', ruleSource: 'MPW84 假資料', leaseEvidence: { status: 'missing', attachmentIds: [] } };
+  await request('POST', `/stations/${sC}/rent-rules`, rule);
+  psql(`UPDATE tbl_energy_station SET data=jsonb_set(COALESCE(data,'{}'::jsonb),'{easyflowDefaults}','{"paymentDate":"2026-12-28"}'::jsonb) WHERE id=${sC}`);
+  await request('PUT', '/reminder-rules', { rules: [{ kind: 'billExpected', enabled: true }] });
+  await request('POST', '/reminders/run-check', { asOf: '2026-12-16' });
+  const seedOut = { org: ORG, sA, sB, sC, sM, sP, owner, company, contract, tianneng: tn, manualBill, manualItem, scheduledEvent: scheduled };
+  fs.writeFileSync(path.join(OUT, 'seed.json'), JSON.stringify(seedOut, null, 2));
 } finally { await browser.close(); }

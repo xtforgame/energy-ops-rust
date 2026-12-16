@@ -85,6 +85,17 @@ export async function run() {
   fs.mkdirSync(SHOTS, { recursive: true });
   const browser = await launch();
   const page = hardenPage(await browser.newPage());
+  // 示範資料以台灣 2026/12/16 為今天。每次換頁與重新登入都在應用啟動前安裝。
+  // 只平移無參數的 new Date()，保留明訂日期、認證用 Date.now() 和錄影計時。
+  await page.evaluateOnNewDocument(() => {
+    const NativeDate = window.Date;
+    const offset = NativeDate.parse('2026-12-16T12:00:00+08:00') - NativeDate.now();
+    window.Date = new Proxy(NativeDate, {
+      construct(target, args, newTarget) {
+        return Reflect.construct(target, args.length ? args : [target.now() + offset], newTarget);
+      },
+    });
+  });
   await page.setViewport({ width: 1440, height: 900 });
   const recorder: any = await (page as any).screencast({ path: OUT, format: 'mp4', ffmpegPath: process.env.FFMPEG || 'ffmpeg' });
   const t0 = Date.now();

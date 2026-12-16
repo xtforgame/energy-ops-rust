@@ -45,3 +45,5 @@ python3 -B web/e2e/video/record.py site-lanes "$OUT/site"
 2. 對照 calendar-tour-h264.mp4，複製 login-cuts-video.json 為 reviewed.json，逐格確認開場登入與切換唯讀帳號兩段的 from、to（秒）。以影片為準，保留兩筆且第一段從 0 開始。勿沿用別次錄影的秒數。
 3. 執行 `python3 -B web/e2e/video/finish.py "$OUT/calendar" --cuts "$OUT/calendar/reviewed.json"`。產生 edited/calendar.mp4、章節檔、probe.json 與每章代表畫格。重新剪輯前移走既有 edited 目錄，工具不覆寫成片。
 4. 核對各章跳轉、兩個剪接處與片頭，確認沒有帳密或登入畫面。全流程與案場影片的章節安排不同，請另外檢視並裁去登入段。
+
+行事曆錄影專用頁面以台灣時間 2026/12/16 中午作為示範日，每次重新載入或換帳號都會套用。實際經過秒數、登入驗證與指定日期仍正常計算。建立租金規則、設定提醒或執行提醒檢查任一步回傳非 2xx，錄影前就會停止並列出失敗的 API 與狀態碼，請修正後使用新輸出目錄重跑。
