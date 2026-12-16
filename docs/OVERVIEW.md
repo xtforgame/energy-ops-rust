@@ -8,7 +8,7 @@
 這個 repo 是 Rust 版：後端是單一 binary，外部只依賴 Postgres 與 MinIO；前端是 Vite＋React（react-admin＋MUI）。
 另外有三個 Windows 端工具：Outlook 收信、EF 自動化、安全入口；還有離線更新整合包。
 
-狀態（2026-12-15，程式基準 `d0e73ca`；前端 2026-12-16 再更新，見第 6-1 節）：已交付客戶主機，用整合更新包持續更新。migration 到 `0118`。
+狀態（2026-12-15，程式基準 `d0e73ca`；前端 2026-12-16 再更新兩批，見第 6-1 節）：已交付客戶主機，用整合更新包持續更新。migration 到 `0118`。
 最新一輪的變更見 [2026-12-15-系統架構與規則更新總覽.md](2026-12-15-系統架構與規則更新總覽.md)；端點見 [API-ENERGY.md](API-ENERGY.md)。
 
 > 下面第 1～8 節中，沒有另外標日期的內容寫於 2026-11-04 移植完成時，架構部分仍然有效。2026-12 的增量集中在第 3-1 節、第 5 節增補、第 6-1 節（12/16 前端改版）、第 10 節導覽。
@@ -119,7 +119,7 @@ integrations/        OCR 與遠端更新的整合資料
 - 新增：多組織／專案切換器（記住上次選擇、吃 `?org=`）、成員與邀請、接受邀請（公開頁）、專案、RBAC 管理（角色、permission、授權）、個人資料、超級使用者帳號管理、成員的能源角色指派。
 - 所有能源呼叫經 `web/src/api/energy.ts`（路由表＋回應轉換，頁面拿到的仍是原本的形狀）。舊→新對照在 `web/ENERGY_API_CALLS.md`。
 
-## 6-1. 2026-12-16 前端改版（MPW68、MPW70、全站 UI 重構第 1 批）
+## 6-1. 2026-12-16 前端改版（MPW68、MPW70、全站 UI 重構第 1、2 批）
 
 **MPW68：新增案場一律必填唯一電號（方案 A，`963ec61`）**
 - 後端 `validate_station_entry`：電號正規化（只留英數、轉大寫）後是空的，回 400 `station_meter_required`；`POST E/stations` 與 `POST E/onboard` 都走這個檢查。
@@ -161,9 +161,13 @@ integrations/        OCR 與遠端更新的整合資料
   - 5 步：案場與電號 → 地主與分配 → 合約與類型範本 → 租金規則 → EasyFlow 預設與總覽。
   - 外框：桌機是置中 Dialog（820px），手機全螢幕。上方是 Stepper，底部固定操作列：左「先存檔離開」「上一步」，右「跳過此步」「儲存並下一步 →」。
   - 存檔：每一步存完就落庫。「跳過」不寫資料，例如第 2 步的「業主自建／無地主，跳過此步 →」。
-  - 入口：清單、建檔首頁、詳情頁點任一補件任務（含建立／續作租金規則），都直接開到該步，不再跳頁；`RentRuleTaskPage` 路由保留，可以直連。
+  - 入口：
+    - 清單、建檔首頁、詳情頁點補件任務（補地主、補分配、補合約、補 EasyFlow 預設）：開 Wizard 並直達該步。
+    - 清單、建檔首頁、詳情頁的「設定／建立／續作租金規則」：直連專屬租金規則頁（清單與建檔首頁進交辦任務頁 `RentRuleTaskPage`，詳情頁進案場租金規則管理頁 `RentRuleManagePage`），不開 Wizard。
+    - Wizard 流程裡走到第 4 步時，內嵌的是同一套完整 3 階段表單（`RentRuleWizardStep`，含稅額處理、租約備件與附件、分階段擋關）。
+  - 「先存檔離開」存檔失敗時，使用者接著自己按任何一顆按鈕都會清掉「存完就關」，改按主按鈕存成功會照常進下一步（第 2 批順修）。
   - 第 3 步：合約租金類型是卡片選擇器（R-A、R-B、R-C、R-D、R-0、還不知道）。
-  - 第 4 步：承接第 3 步選的類型，就地填寫；合約 R-0 時標示「不需設定」。
+  - 第 4 步：承接第 3 步選的類型，用租金規則頁同一套 3 階段表單就地填寫；合約 R-0 時標示「不需設定」。
   - 第 5 步：可略過；收尾畫面呈現兩條線摘要，按鈕「完成並查看案場」「返回清單」。
   - 建檔 N/5 由前端依 `station-readiness` 計算；後端回的 `onboarding` 說還缺地主或合約時，以後端為準。
   - 補電費代號不屬於 5 步，照舊是獨立面板。
@@ -178,12 +182,35 @@ integrations/        OCR 與遠端更新的整合資料
   - 手機改卡片列。
 - 說明版導覽腳本 `web/e2e/crawlers/record-site-lanes.ts` 改成只用自建假資料，走完新版流程（narrate 標題卡＋紅框編號＋真實點擊）。
 
+**全站 UI 重構第 2 批（卡 20261216-0757-ui-phase2-sitewide）**
+- 範圍：只動前端與測試腳本，不動後端、migration、`web/package.json`。MPW70 校對工作台（`IngestBatchDetailPage`、`BillDetailDrawer`、`ReviewConsolePage`）與第 1 批的 Wizard、案場詳情不動，只驗銜接。
+- `uiKit.tsx` 只新增，不改既有元件介面：
+  - `CardTable`：表格外框。md 以上是白卡內表格，窄時卡內橫捲；窄於 md（含 390 手機）用純 CSS 把每一列轉成卡片，每格一行、左側印欄名。表格 DOM 不變，列上的 testid、點擊、排序照舊。
+  - `StatCard`／`StatGrid`：統計小卡格線（桌機自動排、手機兩欄）。
+  - `DetailHero`：詳情頁英雄卡（返回、名稱、狀態膠囊、一行摘要、右上動作）。
+  - `DetailTabs`／`DetailTabPanel`：頁籤，CSS 切換、內容全部保持掛載。
+  - `StatusPill`／`toneOf`：任意狀態鍵對到膠囊色調；`CodeChip`：E／R／RP 代號標章，滑過看名稱。
+  - `FilterPills`、`SectionCard` 加了選填的 `rootProps`／`attrs`，讓既有選擇器（`data-count`、`data-active`、`data-section`）照舊找得到。
+- 套用的頁面（全部有 `PageHeader` 或 `DetailHero`，內容在白卡，篩選是單行膠囊，表格手機改卡片列）：
+  - 日常作業：我的工作（含它組的 `WorkbenchPage`、`PendingBillInbox`、內嵌的 `ExecutionsPage`）、送件（白底虛線上傳卡＋批次篩選膠囊）、電費單（待指認／找不到合約膠囊帶件數）、流程單清單與詳情（英雄卡＋下一步＋流程圖＋關卡紀錄）、EasyFlow 交接（狀態篩選膠囊、每筆一張卡）。
+  - 主檔：受款對象清單（類型膠囊）與詳情（英雄卡＋4 頁籤：基本資料與帳戶、案場與分配、合約、進行中流程與電費單）、合約（效期膠囊：生效中／尚未生效／已到期；代號標章）。
+  - 報表與追蹤：發電與租金報表（統計卡）、公槽歸檔（設定卡＋結果卡）、行事曆（月曆／清單膠囊＋統計卡，月曆格 `minmax(0,1fr)` 不撐破手機）、儀表板（KPI 統計卡，`kpi-card`／`data-kpi` 照舊）。
+  - 系統與設定：提醒設定、通知（未讀膠囊）、流程總覽、稽核、部門。
+- `contractCodes.ts`：R-D 名稱改成「度數×躉購費率」（原誤植「差購」）。`scripts/site-workflow-inventory/代號表.csv` 同字錯字未改（不在本批範圍）。
+- 全流程有說明版導覽腳本 `web/e2e/crawlers/record-full-tour.ts`：
+  - 100% 自建假資料（示範案場、`DEMO-*` 電號、示範地主、自畫的假電費單 PDF），不需要任何外部真檔。
+  - 流程：4 群側欄 → 5 步案場 Wizard → 送件頁上傳假單 → MPW70 全視窗校對工作台校對並送審 → 我的工作、電費單、流程單、EasyFlow 交接 → 受款對象（含詳情）、合約 → 報表、公槽歸檔、行事曆、儀表板、提醒設定、通知。
+  - 假辨識服務回的是真範本的值，這支腳本不用它：上傳後以「外部辨識管線回寫」介面（`POST E/ingest-items/:id/recognition`）送入假單自己的值與座標。
+  - 全程 narrate（標題卡、紅框編號、字幕、真實點擊），`node web/e2e/crawlers/lib/check-narrated.mjs web/e2e/crawlers/record-full-tour.ts` 要 0 筆。
+  - 環境：`npm run build`、docker compose 起 Postgres／MinIO、建獨立測試庫、`EO_DEMO_SEED=1`、`EO_DEMO_SAMPLE_BILLS=0`；錄影前在這個用完就丟的庫裡把示範 seed 的案場、地主、合約軟刪，避免露出範本電號；跑完刪庫。
+- `record-real-run.ts`：第 2 段改走 Wizard 第 1 步（MPW68 起電號必填，填設定檔既有的 `match.customerNumberHint`），設定檔格式不變。
+
 ## 7. 測試
 
 | 層 | 指令 | 數量 |
 |---|---|---|
 | Rust（純邏輯、平台、能源整合、layer guard） | `cargo test --workspace` | 266 |
-| 前端單元 | `cd web && npx vitest --run` | 463（50 檔，2026-12-16） |
+| 前端單元 | `cd web && npx vitest --run` | 479（52 檔，2026-12-16 全站 UI 第 2 批） |
 | 完整關卡 | `./scripts/gate.sh`（clippy、上兩者、前端 build；約 30 秒） | — |
 | e2e crawler（真瀏覽器，12 支，移植自 az） | `web/e2e/run-crawlers.sh [名稱…]`（全部約 14 分鐘） | 595 條斷言 |
 
@@ -207,7 +234,7 @@ crawler 每支在重建的專用資料庫 `eo_e2e` 上跑，自起假辨識服�
 - 多個流程綁在同一案場時，分支預覽取第一條（照 App 5）。
 - 解說影片腳本沒有移植（使用者決定不需要）。之後另寫了說明版腳本（`web/e2e/crawlers/record-*.ts`，見第 6-1 節）。
 - 修改電號時解除舊電號的既有綁定，仍是待辦（見第 6-1 節 MPW68）。
-- 全站 UI 重構第 1 批只改了導覽、案場清單、建檔工作、案場 Wizard 與詳情。其他頁只套新主題，版面沒改。
+- 全站 UI 重構第 1、2 批已涵蓋能源各頁。平台頁（組織成員、邀請、專案、權限、超管、個人資料）只套新主題，版面沒改。
 
 ## 10. `docs/` 文件導覽（2026-12-15）
 

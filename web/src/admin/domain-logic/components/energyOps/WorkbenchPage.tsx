@@ -1,6 +1,6 @@
 import * as React from 'react';
 import {
-  Box, Card, CardContent, Typography, Table, TableHead, TableBody, TableRow, TableCell,
+  Box, Typography, Table, TableHead, TableBody, TableRow, TableCell,
   Stack, Tooltip, IconButton, Chip, TableSortLabel, Button,
   Dialog, DialogTitle, DialogContent, DialogActions, TextField, Alert,
 } from '@mui/material';
@@ -14,6 +14,7 @@ import {
   EnergyPageFrame, EmptyRow, Money, Period, jvTokens,
 } from './shared';
 import ActionBar, { type TaskAction, type ActionBlocked } from './ActionBar';
+import { CardTable, PageHeader, SectionCard } from './uiKit';
 import BillDetailDrawer from './BillDetailDrawer';
 import { submitTaskAction } from './taskAction';
 
@@ -240,12 +241,9 @@ const WorkbenchPage: React.FC<WorkbenchPageProps> = ({ embedded, refreshKey = 0,
       ? rows.filter((r) => (r.waitingDays ?? 0) >= overdue).length : 0;
 
     return (
-      <Card sx={{ mb: 2 }} key={sec.key} data-testid="workbench-section" data-section={sec.key}>
-        <CardContent>
-          <Stack direction="row" alignItems="center" gap={1} mb={1}>
-            <Typography variant="subtitle1">
-              {translate(sec.titleKey)}（{rows.length}）
-            </Typography>
+      <SectionCard sx={{ mb: 2 }} key={sec.key} testId="workbench-section" flush rootProps={{ 'data-section': sec.key }}
+        title={<span>{translate(sec.titleKey)}（{rows.length}）</span>}
+        meta={<>
             {/* 「已放行超過 N 天未付」的專屬計數 ＋ 燒橘（不是紅）。 */}
             {overdue != null && overdueCount > 0 && (
               <Chip
@@ -255,10 +253,11 @@ const WorkbenchPage: React.FC<WorkbenchPageProps> = ({ embedded, refreshKey = 0,
                 sx={{ color: jvTokens.warn, borderColor: jvTokens.warn, fontWeight: 600 }}
               />
             )}
-          </Stack>
-          {/* 手機：欄名與關卡名不再被擠成一字一行；不換行、整張表可橫向捲動（欄位與資料不變）。 */}
-          <Box sx={{ overflowX: 'auto' }}>
-          <Table size="small" sx={{ '& th, & td': { whiteSpace: { xs: 'nowrap', md: 'normal' } } }}>
+        </>}
+      >
+          {/* 卡 20261216-0757：手機（< md）每列轉成一張卡片、欄名印在左側（CardTable 純 CSS，DOM 與 testid 不變）。 */}
+          <CardTable card={false} labels={['', translate('energy.landowners.name'), translate('energy.bills.amount'), translate('energy.myTasks.node'), translate('energy.myTasks.waiting'), '']}>
+          <Table size="small">
             <TableHead>
               <TableRow>
                 <TableCell>{translate('energy.bills.station')}</TableCell>
@@ -417,17 +416,15 @@ const WorkbenchPage: React.FC<WorkbenchPageProps> = ({ embedded, refreshKey = 0,
               }) : <EmptyRow colSpan={6} loading={loading} />}
             </TableBody>
           </Table>
-          </Box>
-        </CardContent>
-      </Card>
+          </CardTable>
+      </SectionCard>
     );
   };
 
   return (
     <EnergyPageFrame orgId={orgId} denied={denied} loading={loading}>
       {/* 內嵌在「我的工作」時：標題與重新整理都在組合頁頁首（頁籤列右側），這裡不再獨占一列。 */}
-      {!embedded && <Stack direction="row" alignItems="center" justifyContent="space-between" mb={2}>
-        <Typography variant="h6">{translate('energy.workbench.title')}</Typography>
+      {!embedded && <PageHeader testId="workbench-page-header" title={translate('energy.workbench.title')} actions={
         <Tooltip title={translate('ra.action.refresh')}>
           {/* 解說影片要指著它按：處理完的列會留在原位標「已處理」，
               按了這顆才會移走、也才會把**新輪到我的那一關**抓進來。 */}
@@ -435,7 +432,7 @@ const WorkbenchPage: React.FC<WorkbenchPageProps> = ({ embedded, refreshKey = 0,
             <RefreshIcon />
           </IconButton>
         </Tooltip>
-      </Stack>}
+      } />}
 
       {sections.map(renderSection)}
       {/* 內嵌時整頁空狀態由組合頁決定（另一區可能有資料）；讀取失敗也不能說成「沒有」。 */}

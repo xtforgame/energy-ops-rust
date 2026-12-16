@@ -4,7 +4,7 @@ import ReminderSettingsPage from './ReminderSettingsPage';
 import {energyHttp} from '@/api/energy';
 vi.mock('@/api/energy',()=>({energyBase:()=>'/api/test',energyHttp:{get:vi.fn(),put:vi.fn(),post:vi.fn(),delete:vi.fn()}}));
 vi.mock('@/platform/selection/store',()=>({useSelection:()=>({organizationId:1})}));
-vi.mock('react-admin',()=>({useNotify:()=>notify,useTranslate:()=>translate}));
+vi.mock('react-admin',async(orig)=>({...(await orig<any>()),useNotify:()=>notify,useTranslate:()=>translate}));
 vi.mock('./shared',()=>({EnergyPageFrame:({children}:any)=><div>{children}</div>,EmptyRow:()=>null}));
 const notify=vi.fn();
 const translate=(s:string)=>s;

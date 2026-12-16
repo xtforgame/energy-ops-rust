@@ -1,7 +1,7 @@
 import * as React from 'react';
 import {
-  Card, CardContent, Typography, Table, TableHead, TableBody, TableRow, TableCell,
-  Stack, Tooltip, IconButton, TextField, MenuItem, Chip, Button, Box, Tabs, Tab, Alert,
+  Typography, Table, TableHead, TableBody, TableRow, TableCell,
+  Stack, Tooltip, IconButton, TextField, MenuItem, Chip, Button, Box, Alert,
 } from '@mui/material';
 import RefreshIcon from '@mui/icons-material/Refresh';
 import { energyHttp, energyBase } from '@/api/energy';
@@ -13,6 +13,7 @@ import {
   EnergyPageFrame, EmptyRow, StatusChip, Money, Period, jvTokens,
 } from './shared';
 import { billRoute, executionRoute } from './routes';
+import { CardTable, FilterPills, OutlinedFields, PageHeader } from './uiKit';
 
 export interface BillRow {
   id: number;
@@ -214,54 +215,41 @@ const BillsPage: React.FC = () => {
 
   return (
     <EnergyPageFrame orgId={orgId} denied={denied} loading={loading}>
-      <Stack direction="row" alignItems="center" justifyContent="space-between" mb={2}>
-        <Typography variant="h6">{translate('energy.bills.title')}</Typography>
-        <Tooltip title={translate('ra.action.refresh')}>
-          <IconButton onClick={load} disabled={loading}><RefreshIcon /></IconButton>
-        </Tooltip>
-      </Stack>
+      {/* 卡 20261216-0757（第 2 批）：統一頁首；頁籤改單行膠囊（數字＝待處理件數，有件數時燒橘），搜尋列圓角外框。 */}
+      <PageHeader
+        testId="bills-page-header"
+        title={translate('energy.bills.title')}
+        subtitle={`共 ${rows.length} 張${unmatchedCount ? `・待指認 ${unmatchedCount}` : ''}${noContractCount ? `・找不到合約 ${noContractCount}` : ''}`}
+        actions={
+          <Tooltip title={translate('ra.action.refresh')}>
+            <span><IconButton onClick={load} disabled={loading} aria-label={translate('ra.action.refresh')}><RefreshIcon /></IconButton></span>
+          </Tooltip>
+        }
+      />
 
       {/* 例外件併進來的那一格（§7.4）。數字寫在頁籤上 ——
           「有幾件等我指認」是承辦每天第一個要知道的事。 */}
-      <Tabs
-        value={tab}
-        onChange={(_, v) => setTab(v)}
-        sx={{ mb: 2 }}
-        data-testid="bills-tabs"
-        data-active={tab}
-      >
-        <Tab value="all" data-testid="bills-tab-all" label={translate('energy.bills.tabAll')} />
-        <Tab
-          value="pendingMatch"
-          data-testid="bills-tab-pendingMatch"
-          data-count={unmatchedCount}
-          label={translate('energy.bills.tabPendingMatch', { count: unmatchedCount })}
-          sx={unmatchedCount > 0 ? { color: jvTokens.warn } : undefined}
+      <Box sx={{ mb: 1.5, minWidth: 0 }}>
+        <FilterPills<'all' | 'pendingMatch' | 'pendingContract'>
+          value={tab}
+          onChange={setTab}
+          testId="bills-tabs"
+          rootProps={{ 'data-active': tab }}
+          options={[
+            { key: 'all', label: translate('energy.bills.tabAll'), testId: 'bills-tab-all' },
+            { key: 'pendingMatch', label: translate('energy.bills.tabPendingMatch', { count: unmatchedCount }), testId: 'bills-tab-pendingMatch', attrs: { 'data-count': unmatchedCount }, warn: unmatchedCount > 0 },
+            { key: 'pendingContract', label: translate('energy.bills.tabPendingContract', { count: noContractCount }), testId: 'bills-tab-pendingContract', attrs: { 'data-count': noContractCount }, warn: noContractCount > 0 },
+          ]}
         />
-        <Tab
-          value="pendingContract"
-          data-testid="bills-tab-pendingContract"
-          data-count={noContractCount}
-          label={translate('energy.bills.tabPendingContract', { count: noContractCount })}
-          sx={noContractCount > 0 ? { color: jvTokens.warn } : undefined}
-        />
-      </Tabs>
+      </Box>
 
-      <Card>
-        <CardContent>
           {tab === 'pendingMatch' && (
             // 這一格堆積＝整條流程停住。用**燒橘**（紅是「壞掉」，這裡是「等人處理」）。
             <Alert
               severity="warning"
               icon={false}
               data-testid="bills-pendingmatch-note"
-              sx={{
-                mb: 2,
-                color: jvTokens.warn,
-                borderColor: jvTokens.warn,
-                border: '1px solid',
-                backgroundColor: 'transparent',
-              }}
+              sx={{ mb: 1.5, color: jvTokens.warn, borderColor: jvTokens.warn, border: '1px solid', backgroundColor: jvTokens.warnBg }}
             >
               {translate('energy.unmatched.blockingNote')}
             </Alert>
@@ -271,22 +259,16 @@ const BillsPage: React.FC = () => {
               severity="warning"
               icon={false}
               data-testid="bills-pendingcontract-note"
-              sx={{
-                mb: 2,
-                color: jvTokens.warn,
-                borderColor: jvTokens.warn,
-                border: '1px solid',
-                backgroundColor: 'transparent',
-              }}
+              sx={{ mb: 1.5, color: jvTokens.warn, borderColor: jvTokens.warn, border: '1px solid', backgroundColor: jvTokens.warnBg }}
             >
               {translate('energy.unmatched.noContractBlockingNote')}
             </Alert>
           )}
-          <Stack direction="row" gap={2} mb={2} flexWrap="wrap" alignItems="center">
+          <OutlinedFields>
+          <Stack direction="row" gap={1.5} mb={1.5} flexWrap="wrap" alignItems="center" sx={{ minWidth: 0 }}>
             <TextField
               select
-              size="small"
-              sx={{ minWidth: 180 }}
+              sx={{ width: { xs: '100%', sm: 200 } }}
               label={translate('energy.bills.reviewStatus')}
               value={effectiveReviewStatus}
               // 頁籤已經釘住 `pendingMatch`／`pendingContract` 時不讓下拉再改一次 ——
@@ -301,25 +283,25 @@ const BillsPage: React.FC = () => {
               ))}
             </TextField>
             <TextField
-              size="small"
-              sx={{ minWidth: 220 }}
+              sx={{ width: { xs: '100%', sm: 260 } }}
               label={translate('energy.bills.search')}
               value={keyword}
               onChange={(e) => setKeyword(e.target.value)}
+              inputProps={{ 'data-testid': 'bills-search' }}
             />
             <Chip
-              size="small"
               variant={correctedOnly ? 'filled' : 'outlined'}
               data-testid="bills-corrected-filter"
               label={translate('energy.bills.correctedOnly')}
               onClick={() => setCorrectedOnly(!correctedOnly)}
-              sx={correctedOnly
+              sx={{ height: 30, borderRadius: 999, ...(correctedOnly
                 ? { background: jvTokens.primary, color: '#fff' }
-                : { color: jvTokens.primary, borderColor: jvTokens.primary }}
+                : { color: jvTokens.primary, borderColor: jvTokens.primary }) }}
             />
           </Stack>
+          </OutlinedFields>
 
-          <Box sx={{ overflowX: 'auto' }}>
+          <CardTable testId="bills-table" minWidth={980} labels={['', translate('energy.bills.customerNumber'), translate('energy.bills.landowner'), translate('energy.bills.period'), translate('energy.bills.amount'), translate('energy.bills.kwh'), translate('energy.bills.issuedAt'), translate('energy.bills.reviewStatus'), translate('energy.bills.execution')]}>
             <Table size="small">
               <TableHead>
                 <TableRow>
@@ -377,7 +359,7 @@ const BillsPage: React.FC = () => {
                       </Typography>
                     </TableCell>
                     <TableCell>
-                      <Stack direction="row" gap={0.5} alignItems="center">
+                      <Stack direction="row" gap={0.5} alignItems="center" flexWrap="wrap">
                         <StatusChip i18nKey="energy.reviewStatus" value={b.reviewStatus} />
                         {/* 辨識值 vs 最終值：被改過要標記（`DESIGN.md §1.4` 三層值）。 */}
                         {b.changedFields?.length ? (
@@ -417,7 +399,7 @@ const BillsPage: React.FC = () => {
                           {translate('energy.bills.openExecution')}
                         </Button>
                       ) : (
-                        <Stack direction="row" gap={0.5} alignItems="center">
+                        <Stack direction="row" gap={0.5} alignItems="center" flexWrap="wrap">
                           {/* 「尚未送審」的家在這裡 —— 它是**電費單的狀態**。 */}
                           <Chip
                             size="small"
@@ -445,9 +427,7 @@ const BillsPage: React.FC = () => {
                 )) : <EmptyRow colSpan={9} loading={loading} />}
               </TableBody>
             </Table>
-          </Box>
-        </CardContent>
-      </Card>
+          </CardTable>
     </EnergyPageFrame>
   );
 };

@@ -54,6 +54,8 @@ export const SiteTaskPanel: React.FC<{
   const [billCode, setBillCode] = React.useState(false);
   const exitAfterSave = React.useRef(false);
   const primaryRef = React.useRef<HTMLDivElement | null>(null);
+  /** 卡 20261216-0757（MPW76 審查建議 1）：「先存檔離開」代按本步儲存鈕的那一下，與使用者自己的點擊分開。 */
+  const savingForExit = React.useRef(false);
 
   React.useEffect(() => {
     exitAfterSave.current = false;
@@ -110,10 +112,14 @@ export const SiteTaskPanel: React.FC<{
     onExit: close,
     requestSaveExit: () => {
       exitAfterSave.current = true;
-      // 觸發本步主按鈕（各任務自己的儲存邏輯與驗證）；存失敗旗標留著，下一次按主按鈕前會被 goto 清掉。
+      // 觸發本步主按鈕（各任務自己的儲存邏輯與驗證）。
+      // 卡 20261216-0757：存檔失敗時旗標不能留著——使用者接著自己按任何一顆（主按鈕、表單內的鈕）都先清掉旗標
+      // （見下方 onClickCapture），否則改按主按鈕存成功時 Wizard 會被誤關、不接下一步。
       const btns = primaryRef.current?.querySelectorAll<HTMLButtonElement>('[data-testid="wizard-footer"] [data-wizard-task="1"]:not([disabled])');
       const last = btns && btns.length ? btns[btns.length - 1] : null;
-      if (last) last.click(); else close();
+      if (!last) { close(); return; }
+      savingForExit.current = true;
+      try { last.click(); } finally { savingForExit.current = false; }
     },
     primaryLabel: step === STEP_COUNT ? '儲存並完成' : '儲存並下一步 →',
     hideExit: step === FINISH,
@@ -206,7 +212,11 @@ export const SiteTaskPanel: React.FC<{
       title={newSite ? '新增案場' : '補齊案場建檔'} site={item ? item.name : '5 步完成：每一步存完就算數，可隨時先存檔離開'}
       onJump={item ? goto : undefined}
     >
-      <div ref={primaryRef} style={{ display: 'contents' }}>
+      <div
+        ref={primaryRef} style={{ display: 'contents' }}
+        // 使用者自己的每一次點擊（不是「先存檔離開」代按的那一下）都代表他改做別的事：清掉「存完就關」。
+        onClickCapture={() => { if (!savingForExit.current) exitAfterSave.current = false; }}
+      >
         <WizardContext.Provider value={ctxFinal}>{body}</WizardContext.Provider>
       </div>
     </WizardShell>

@@ -1,7 +1,7 @@
 import * as React from 'react';
 import {
-  Box, Card, CardContent, Typography, Table, TableHead, TableBody, TableRow, TableCell,
-  Stack, Tooltip, IconButton, TextField, MenuItem, Collapse, Chip, Button,
+  Box, Typography, Table, TableHead, TableBody, TableRow, TableCell,
+  Tooltip, IconButton, TextField, MenuItem, Collapse, Chip, Button,
 } from '@mui/material';
 import RefreshIcon from '@mui/icons-material/Refresh';
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
@@ -10,6 +10,7 @@ import { useNotify, useTranslate } from 'react-admin';
 import { useNavigate } from 'react-router-dom';
 import { useSelection } from '@/platform/selection/store';
 import { apiErrorCode } from '../../../dataProvider/apiError';
+import { CardTable, OutlinedFields, PageHeader } from './uiKit';
 import { EnergyPageFrame, EmptyRow, jvTokens } from './shared';
 // 「哪個資源的哪一筆 → 去哪一頁」的**唯一一份對照**（各頁不自己拼字串）。
 import { auditTargetRoute } from './routes';
@@ -219,19 +220,23 @@ const AuditPage: React.FC = () => {
 
   return (
     <EnergyPageFrame orgId={orgId} denied={denied} loading={loading}>
-      <Stack direction="row" alignItems="center" justifyContent="space-between" mb={2}>
-        <Typography variant="h6">{translate('energy.audit.title')}</Typography>
-        <Tooltip title={translate('ra.action.refresh')}>
-          <IconButton onClick={load} disabled={loading}><RefreshIcon /></IconButton>
-        </Tooltip>
-      </Stack>
+      {/* 卡 20261216-0757（第 2 批）：統一頁首；篩選列圓角外框；紀錄表白卡＋手機卡片列（展開明細列不畫成空卡）。 */}
+      <PageHeader
+        testId="audit-page-header"
+        title={translate('energy.audit.title')}
+        subtitle={`${visible.length} 筆紀錄`}
+        actions={
+          <Tooltip title={translate('ra.action.refresh')}>
+            <span><IconButton onClick={load} disabled={loading} aria-label={translate('ra.action.refresh')}><RefreshIcon /></IconButton></span>
+          </Tooltip>
+        }
+      />
 
-      <Card>
-        <CardContent>
-          <Stack direction="row" gap={2} mb={2} flexWrap="wrap">
+      <OutlinedFields>
+          <Box sx={{ display: 'grid', gap: 1.5, mb: 1.5, gridTemplateColumns: { xs: 'repeat(2, minmax(0, 1fr))', md: 'repeat(5, minmax(0, 200px))' } }}>
             {/* 這裡列的是中文分組，不是 raw type。 */}
             <TextField
-              select size="small" sx={{ minWidth: 160 }}
+              select fullWidth
               label={translate('energy.audit.group')}
               value={group}
               onChange={(e) => setGroup(e.target.value)}
@@ -244,7 +249,7 @@ const AuditPage: React.FC = () => {
             </TextField>
             {/* 人名下拉，不是 id 輸入框。 */}
             <TextField
-              select size="small" sx={{ minWidth: 160 }}
+              select fullWidth
               label={translate('energy.audit.actor')}
               value={actorUserId}
               onChange={(e) => setActorUserId(e.target.value)}
@@ -256,7 +261,7 @@ const AuditPage: React.FC = () => {
               ))}
             </TextField>
             <TextField
-              select size="small" sx={{ minWidth: 140 }}
+              select fullWidth
               label={translate('energy.audit.outcome')}
               value={outcome}
               onChange={(e) => setOutcome(e.target.value)}
@@ -268,17 +273,19 @@ const AuditPage: React.FC = () => {
               ))}
             </TextField>
             <TextField
-              size="small" type="date" label={translate('energy.audit.from')}
+              fullWidth type="date" label={translate('energy.audit.from')}
               InputLabelProps={{ shrink: true }}
               value={from} onChange={(e) => setFrom(e.target.value)}
             />
             <TextField
-              size="small" type="date" label={translate('energy.audit.to')}
+              fullWidth type="date" label={translate('energy.audit.to')}
               InputLabelProps={{ shrink: true }}
               value={to} onChange={(e) => setTo(e.target.value)}
             />
-          </Stack>
+          </Box>
+      </OutlinedFields>
 
+          <CardTable testId="audit-list" minWidth={900} labels={['', translate('energy.review.when'), translate('energy.review.what'), translate('energy.review.who'), translate('energy.audit.target'), translate('energy.audit.outcome')]}>
           <Table size="small">
             <TableHead>
               <TableRow>
@@ -303,7 +310,7 @@ const AuditPage: React.FC = () => {
                     data-type={r.type}
                   >
                     <TableCell>
-                      <IconButton size="small" onClick={() => setOpen(open === r.id ? null : r.id)}>
+                      <IconButton size="small" onClick={() => setOpen(open === r.id ? null : r.id)} aria-label="展開明細">
                         <ExpandMoreIcon
                           fontSize="small"
                           sx={{ transform: open === r.id ? 'rotate(180deg)' : undefined }}
@@ -405,8 +412,7 @@ const AuditPage: React.FC = () => {
               )) : <EmptyRow colSpan={6} loading={loading} />}
             </TableBody>
           </Table>
-        </CardContent>
-      </Card>
+          </CardTable>
     </EnergyPageFrame>
   );
 };

@@ -4,7 +4,7 @@ import EfTasksPage from './EfTasksPage';
 import {energyHttp} from '@/api/energy';
 vi.mock('@/api/energy',()=>({energyBase:()=>'/energy',energyHttp:{get:vi.fn(),post:vi.fn()}}));
 vi.mock('@/platform/selection/store',()=>({useSelection:()=>({organizationId:1})}));
-vi.mock('react-admin',()=>({useNotify:()=>notify}));
+vi.mock('react-admin',async(orig)=>({...(await orig<any>()),useNotify:()=>notify}));
 vi.mock('./shared',()=>({EnergyPageFrame:({children}:any)=>children}));
 const notify=vi.fn();
 afterEach(()=>{cleanup();vi.clearAllMocks();});

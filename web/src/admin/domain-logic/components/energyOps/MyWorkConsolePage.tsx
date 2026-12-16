@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { Alert, Box, IconButton, Stack, Tab, Tabs, Tooltip } from '@mui/material';
+import { Alert, Box, Button, Paper, Tab, Tabs, Tooltip } from '@mui/material';
 import RefreshIcon from '@mui/icons-material/Refresh';
 import { useTranslate } from 'react-admin';
 import { useSearchParams } from 'react-router-dom';
@@ -7,6 +7,8 @@ import PendingBillInbox, { type SectionState } from './PendingBillInbox';
 import WorkbenchPage from './WorkbenchPage';
 import ExecutionsPage from './ExecutionsPage';
 import BillDetailDrawer from './BillDetailDrawer';
+import { PageHeader } from './uiKit';
+import { jvTokens } from '../../../themes/jvTheme';
 
 type TabKey = 'todo' | 'mine';
 const TABS: TabKey[] = ['todo', 'mine'];
@@ -88,22 +90,31 @@ const MyWorkConsolePage: React.FC = () => {
 
   return (
     <Box>
-      <Stack direction="row" alignItems="center" justifyContent="space-between" px={2} pt={2}>
-        <Tabs value={tab} onChange={(_, v) => setTab(v)} data-testid="mywork-tabs" data-active={tab}>
-          {TABS.map((t) => (
-            <Tab key={t} value={t} data-testid={`mywork-tab-${t}`} label={translate(`energy.myWork.tab.${t}`)} />
-          ))}
-        </Tabs>
-        {tab === 'todo' && (
-          <Tooltip title="重新整理（新收單據與待辦）">
-            <span>
-              <IconButton data-testid="mywork-refresh" aria-label="重新整理" onClick={() => setRefreshKey((n) => n + 1)} disabled={busy}>
-                <RefreshIcon />
-              </IconButton>
-            </span>
-          </Tooltip>
-        )}
-      </Stack>
+      {/* 卡 20261216-0757（第 2 批）：統一頁首＋白卡頁籤列；重新整理在頁首右側（只有「等我處理」需要）。 */}
+      <Box px={2}>
+        <PageHeader
+          testId="mywork-page-header"
+          title="我的工作"
+          subtitle={tab === 'todo' ? '新收到要核對的單據，與輪到你處理的待辦。點一列就在右側抽屜處理。' : '你發起、曾被指派或代理過的全部流程單（含已完成）。'}
+          actions={tab === 'todo' ? (
+            <Tooltip title="重新整理（新收單據與待辦）">
+              <span>
+                <Button variant="outlined" startIcon={<RefreshIcon />} data-testid="mywork-refresh" aria-label="重新整理" onClick={() => setRefreshKey((n) => n + 1)} disabled={busy}>
+                  重新整理
+                </Button>
+              </span>
+            </Tooltip>
+          ) : undefined}
+        />
+        <Paper elevation={1} sx={{ borderRadius: `${jvTokens.radiusCard}px`, overflow: 'hidden', minWidth: 0 }}>
+          <Tabs value={tab} onChange={(_, v) => setTab(v)} data-testid="mywork-tabs" data-active={tab} variant="scrollable" scrollButtons={false}
+            sx={{ minHeight: 44, px: 1, '& .MuiTab-root': { minHeight: 44, whiteSpace: 'nowrap' } }}>
+            {TABS.map((t) => (
+              <Tab key={t} value={t} data-testid={`mywork-tab-${t}`} label={translate(`energy.myWork.tab.${t}`)} />
+            ))}
+          </Tabs>
+        </Paper>
+      </Box>
       {/*
         兩個頁籤各自是**既有的整頁元件** —— 刻意不把它們拆開重組：
         「等我處理」那一格的規格（依角色變形的分區、四層優先序、退回理由印在列上）

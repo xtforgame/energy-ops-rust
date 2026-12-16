@@ -13,7 +13,8 @@ import MyWorkConsolePage from './MyWorkConsolePage';
 const st = vi.hoisted(() => ({ work: { loaded: true, loading: false, error: false, count: 0 }, keys: [] as number[] }));
 vi.mock('@/api/energy', () => ({ energyBase: () => '/energy', energyHttp: { get: vi.fn() } }));
 vi.mock('@/platform/selection/store', () => ({ useSelection: () => ({ organizationId: 2 }) }));
-vi.mock('react-admin', () => ({ useTranslate: () => (k: string) => k }));
+// 卡 20261216-0757：頁首用 uiKit（主題 token 取自 jvTheme，它要 react-admin 的 defaultTheme）→ 部分 mock。
+vi.mock('react-admin', async (orig) => ({ ...(await orig<any>()), useTranslate: () => (k: string) => k }));
 vi.mock('./BillDetailDrawer', () => ({ default: () => null }));
 vi.mock('./ExecutionsPage', () => ({ default: () => null }));
 vi.mock('./WorkbenchPage', () => ({

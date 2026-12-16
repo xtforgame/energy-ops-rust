@@ -96,6 +96,21 @@ describe('5 步直線 Wizard', () => {
     await waitFor(() => expect(energyHttp.put).toHaveBeenCalled());
     await waitFor(() => expect(onClose).toHaveBeenCalled());
   });
+  it('先存檔離開存失敗後，改按主按鈕存成功 → 進下一步，不被誤關（卡 20261216-0757，MPW76 審查建議 1）', async () => {
+    vi.mocked(energyHttp.get).mockImplementation(async (url: string) => (url.endsWith('/station-readiness') ? { data: { items: [site({ allocationOwnerIds: [7] })] } } : { data: { easyflowDefaults: {} } }) as any);
+    vi.mocked(energyHttp.put).mockRejectedValueOnce({ response: { status: 500, data: { error: { code: 'boom' } } } }).mockResolvedValue({ data: {} } as any);
+    const onClose = vi.fn();
+    render(<MemoryRouter><SiteTaskPanel base="/api/test" task={{ item: site(), action: { owner: 'builder', task: 'easyflow', label: 'x', lane: 'bill' } }} onClose={onClose} onChanged={() => {}} /></MemoryRouter>);
+    fireEvent.click(screen.getByTestId('wizard-save-exit'));
+    await waitFor(() => expect(energyHttp.put).toHaveBeenCalledTimes(1));
+    await new Promise((r) => setTimeout(r, 30));
+    expect(onClose).not.toHaveBeenCalled();
+    const btns = document.querySelectorAll<HTMLButtonElement>('[data-testid="wizard-footer"] [data-wizard-task="1"]:not([disabled])');
+    fireEvent.click(btns[btns.length - 1]);
+    await waitFor(() => expect(energyHttp.put).toHaveBeenCalledTimes(2));
+    expect(await screen.findByTestId('wizard-finish')).toBeTruthy();
+    expect(onClose).not.toHaveBeenCalled();
+  });
   it('補電費代號不屬於 5 步：照舊獨立面板', () => {
     vi.mocked(energyHttp.get).mockReturnValue(new Promise(() => {}) as any);
     openPanel(site({ contract: { id: 3 } }), 'billCode');

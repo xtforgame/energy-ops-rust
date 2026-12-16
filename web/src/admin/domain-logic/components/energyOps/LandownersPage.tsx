@@ -1,7 +1,7 @@
 import { FormDisclosure } from './FieldTierViews';
 import * as React from 'react';
 import {
-  Card, CardContent, Typography, Table, TableHead, TableBody, TableRow, TableCell,
+  Box, Typography, Table, TableHead, TableBody, TableRow, TableCell,
   Stack, Tooltip, IconButton, TextField, Chip, Button, Dialog, DialogTitle, DialogContent, DialogActions,
   MenuItem, Select, InputLabel, FormControl,
 } from '@mui/material';
@@ -16,6 +16,7 @@ import {
   EnergyPageFrame, EmptyRow, StatusChip, jvTokens,
 } from './shared';
 import { landownerRoute } from './routes';
+import { CardTable, FilterPills, OutlinedFields, PageHeader } from './uiKit';
 
 interface LandownerRow {
   id: number; name: string; taxId: string | null; contactName: string | null;
@@ -111,38 +112,42 @@ const LandownersPage: React.FC = () => {
 
   return (
     <EnergyPageFrame orgId={orgId} denied={denied} loading={loading}>
-      <Stack direction="row" alignItems="center" justifyContent="space-between" mb={2}>
-        <Typography variant="h6">{translate('energy.landowners.title')}</Typography>
-        <Stack direction="row" gap={1} alignItems="center">
-          <FormControl size="small" sx={{ minWidth: 140 }} data-testid="landowner-partytype-filter">
-            <InputLabel id="landowner-partytype-filter-label">{translate('energy.landowners.partyType')}</InputLabel>
-            <Select labelId="landowner-partytype-filter-label"
-              label={translate('energy.landowners.partyType')}
-              value={partyTypeFilter}
-              onChange={(e) => setPartyTypeFilter(e.target.value)}
-            >
-              <MenuItem value="">{translate('energy.common.all')}</MenuItem>
-              {PARTY_TYPES.map((t) => <MenuItem key={t} value={t}>{translate(`energy.partyType.${t}`)}</MenuItem>)}
-            </Select>
-          </FormControl>
+      {/* 卡 20261216-0757（第 2 批）：統一頁首（新增在右上）；搜尋圓角外框＋類型單行膠囊；表格白卡＋手機卡片列。 */}
+      <PageHeader
+        testId="landowner-page-header"
+        title={translate('energy.landowners.title')}
+        subtitle={`共 ${rows.length} 位${partyTypeFilter ? `・${translate(`energy.partyType.${partyTypeFilter}`)}` : ''}`}
+        actions={<>
+          <Tooltip title={translate('ra.action.refresh')}>
+            <span><IconButton onClick={load} disabled={loading} aria-label={translate('ra.action.refresh')}><RefreshIcon /></IconButton></span>
+          </Tooltip>
+          <Button variant="contained" startIcon={<AddIcon />} onClick={openCreate} data-testid="landowner-new">
+            {translate('energy.landowners.newLandowner')}
+          </Button>
+        </>}
+      />
+      <OutlinedFields>
+        <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 1.5, mb: 1.5, minWidth: 0 }}>
           <TextField
-            size="small"
+            sx={{ width: { xs: '100%', sm: 260 } }}
             label={translate('energy.landowners.search')}
             value={keyword}
             onChange={(e) => setKeyword(e.target.value)}
             inputProps={{ 'data-testid': 'landowner-search' }}
           />
-          <Tooltip title={translate('ra.action.refresh')}>
-            <IconButton onClick={load} disabled={loading}><RefreshIcon /></IconButton>
-          </Tooltip>
-          <Button variant="contained" startIcon={<AddIcon />} onClick={openCreate} data-testid="landowner-new">
-            {translate('energy.landowners.newLandowner')}
-          </Button>
-        </Stack>
-      </Stack>
+          <Box sx={{ minWidth: 0, flex: '1 1 320px' }}>
+            <FilterPills<string>
+              value={partyTypeFilter}
+              onChange={setPartyTypeFilter}
+              testId="landowner-partytype-filter"
+              options={[{ key: '', label: translate('energy.common.all'), testId: 'landowner-partytype-filter-all' },
+                ...PARTY_TYPES.map((t) => ({ key: t, label: translate(`energy.partyType.${t}`), testId: `landowner-partytype-filter-${t}` }))]}
+            />
+          </Box>
+        </Box>
+      </OutlinedFields>
 
-      <Card>
-        <CardContent>
+      <CardTable testId="landowner-list" minWidth={860} labels={['', translate('energy.landowners.partyType'), translate('energy.landowners.taxId'), translate('energy.landowners.contact'), translate('energy.landowners.stationCount'), translate('energy.landowners.contractCount'), translate('energy.landowners.status'), '']}>
           <Table size="small" data-testid="landowner-list-table">
             <TableHead>
               <TableRow>
@@ -180,7 +185,7 @@ const LandownersPage: React.FC = () => {
                     <Typography variant="caption" color="text.secondary">{r.contactPhone || ''}</Typography>
                   </TableCell>
                   <TableCell align="right">
-                    <Stack direction="row" gap={0.5} justifyContent="flex-end" alignItems="center">
+                    <Stack direction="row" gap={0.5} justifyContent="flex-end" alignItems="center" flexWrap="wrap">
                       <Typography variant="body2">{r.stationCount}</Typography>
                       {/* 有異常案場就標**燒橘**（不是紅）—— 清單上要一眼看得出來。 */}
                       {r.abnormalStationCount > 0 && (
@@ -196,7 +201,7 @@ const LandownersPage: React.FC = () => {
                   <TableCell align="right">{r.contractCount}</TableCell>
                   <TableCell><StatusChip i18nKey="energy.landownerStatus" value={r.status} /></TableCell>
                   <TableCell>
-                    <Button size="small" onClick={() => openEdit(r)} data-testid="landowner-edit">
+                    <Button size="small" variant="outlined" onClick={() => openEdit(r)} data-testid="landowner-edit">
                       {translate('ra.action.edit')}
                     </Button>
                   </TableCell>
@@ -204,8 +209,7 @@ const LandownersPage: React.FC = () => {
               )) : <EmptyRow colSpan={8} loading={loading} />}
             </TableBody>
           </Table>
-        </CardContent>
-      </Card>
+      </CardTable>
 
       <Dialog open={open} onClose={() => setOpen(false)} fullWidth maxWidth="sm" data-testid="landowner-form-dialog">
         <DialogTitle>{form.id ? translate('ra.action.edit') : translate('energy.landowners.newLandowner')}</DialogTitle>

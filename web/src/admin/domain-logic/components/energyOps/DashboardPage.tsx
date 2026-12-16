@@ -1,7 +1,7 @@
 import * as React from 'react';
 import {
-  Box, Card, CardContent, Typography, Table, TableHead, TableBody, TableRow, TableCell,
-  Stack, Tooltip, IconButton, TextField, Button, Chip, Alert,
+  Box, Typography, Table, TableHead, TableBody, TableRow, TableCell,
+  Stack, Tooltip, IconButton, TextField, Button, Chip, Alert, useMediaQuery, useTheme,
   Dialog, DialogTitle, DialogContent, DialogActions,
 } from '@mui/material';
 import RefreshIcon from '@mui/icons-material/Refresh';
@@ -16,6 +16,7 @@ import {
 } from './shared';
 import { billListRoute, executionListRoute, myWorkRoute, stationRoute } from './routes';
 import StationMap from './StationMap';
+import { CardTable, OutlinedFields, PageHeader, SectionCard, StatCard, StatGrid } from './uiKit';
 
 interface Dashboard {
   month: string;
@@ -72,6 +73,7 @@ const thisMonth = () => {
 const DashboardPage: React.FC = () => {
   const notify = useNotify();
   const translate = useTranslate();
+  const wide = useMediaQuery(useTheme().breakpoints.up("md"));
   const navigate = useNavigate();
   const orgId = useSelection()?.organizationId;
 
@@ -131,44 +133,41 @@ const DashboardPage: React.FC = () => {
   };
 
   /** KPI 卡。`hot` ＝ 需要有人處理的數字，用**燒橘**（不是紅）。 */
+  // 卡 20261216-0757（第 2 批）：KPI 改統一的 StatCard（白卡＋細框＋等寬大數字），`kpi-card`／`data-kpi` 照舊。
   const kpi = (labelKey: string, value: React.ReactNode, hint?: string, hot?: boolean, onClick?: () => void) => (
-    <Card
-      sx={{ flex: '1 1 200px', minWidth: 200, cursor: onClick ? 'pointer' : undefined }}
+    <StatCard
+      testId="kpi-card"
+      rootProps={{ 'data-kpi': labelKey }}
+      label={translate(labelKey)}
+      value={value}
+      hint={hint}
+      tone={hot ? 'todo' : undefined}
       onClick={onClick}
-      data-testid="kpi-card"
-      data-kpi={labelKey}
-    >
-      <CardContent>
-        <Typography variant="caption" color="text.secondary">{translate(labelKey)}</Typography>
-        <Typography
-          variant="h5"
-          sx={{ mt: 0.5, fontVariantNumeric: 'tabular-nums', color: hot ? jvTokens.warn : jvTokens.primaryDark }}
-        >
-          {value}
-        </Typography>
-        {hint && <Typography variant="caption" color="text.secondary">{hint}</Typography>}
-      </CardContent>
-    </Card>
+    />
   );
 
   return (
     <EnergyPageFrame orgId={orgId} denied={denied} loading={loading}>
-      <Stack direction="row" alignItems="center" justifyContent="space-between" mb={2}>
-        <Typography variant="h6">{translate('energy.dashboard.title')}</Typography>
-        <Stack direction="row" gap={1} alignItems="center">
-          <TextField
-            size="small" type="month" label={translate('energy.dashboard.month')}
-            InputLabelProps={{ shrink: true }}
-            value={month} onChange={(e) => setMonth(e.target.value)}
-            inputProps={{ 'data-testid': 'dashboard-month' }}
-          />
+      <PageHeader
+        testId="dashboard-page-header"
+        title={translate('energy.dashboard.title')}
+        subtitle={`${month}・案場 ${data?.stationTotal ?? 0} 座・每個數字點了都能直達要處理的清單`}
+        actions={<>
+          <OutlinedFields>
+            <TextField
+              type="month" label={translate('energy.dashboard.month')} sx={{ width: 170 }}
+              InputLabelProps={{ shrink: true }}
+              value={month} onChange={(e) => setMonth(e.target.value)}
+              inputProps={{ 'data-testid': 'dashboard-month' }}
+            />
+          </OutlinedFields>
           <Tooltip title={translate('ra.action.refresh')}>
-            <IconButton onClick={load} disabled={loading}><RefreshIcon /></IconButton>
+            <span><IconButton onClick={load} disabled={loading} aria-label={translate('ra.action.refresh')}><RefreshIcon /></IconButton></span>
           </Tooltip>
-        </Stack>
-      </Stack>
+        </>}
+      />
 
-      <Stack direction="row" gap={2} flexWrap="wrap" mb={2}>
+      <StatGrid testId="dashboard-kpis" min={200}>
         {/* **每一個數字都要有目的地**（`FRONTEND.md §2 P7`）——
             不能點的數字等於一張海報：使用者看到「3 件卡關」卻得自己回選單再篩一次。 */}
         {kpi(
@@ -212,16 +211,14 @@ const DashboardPage: React.FC = () => {
           (data?.noContractCount ?? 0) > 0,
           () => navigate(billListRoute({ tab: 'pendingContract' })),
         )}
-      </Stack>
+      </StatGrid>
 
-      <Card>
-        <CardContent>
-          <Stack direction="row" alignItems="baseline" gap={2} mb={1}>
-            <Typography variant="subtitle1">
-              {translate('energy.dashboard.stations')}（{data?.stationTotal ?? 0}）
-            </Typography>
-            {/* 狀態分布：一眼看得出有沒有異常。 */}
-            <Stack direction="row" gap={1}>
+      <SectionCard
+        testId="dashboard-stations"
+        title={`${translate('energy.dashboard.stations')}（${data?.stationTotal ?? 0}）`}
+        meta={
+            /* 狀態分布：一眼看得出有沒有異常。 */
+            <Stack direction="row" gap={1} flexWrap="wrap">
               {Object.entries(data?.stationByStatus ?? {}).map(([k, v]) => (
                 <Stack key={k} direction="row" gap={0.5} alignItems="center">
                   <StatusChip i18nKey="energy.stationStatus" value={k} />
@@ -229,8 +226,8 @@ const DashboardPage: React.FC = () => {
                 </Stack>
               ))}
             </Stack>
-          </Stack>
-
+        }
+      >
           {/* C5：真實案場標在地圖上。投影走 `geo.ts` 的 `projectLonLat`
               —— 與縣市邊界**同一個**麥卡托投影。 */}
           <Box mb={2}>
@@ -239,11 +236,13 @@ const DashboardPage: React.FC = () => {
                 （鍵盤／讀屏／WebGL 建不起來時都還走得通），
                 不要因為地圖點得動了就把它拿掉。 */}
             <StationMap
+              height={wide ? 520 : 320}
               stations={stations}
               onSelect={(id) => navigate(stationRoute(id))}
             />
           </Box>
 
+          <CardTable minWidth={820} labels={['', translate('energy.bills.customerNumber'), translate('energy.landowners.name'), translate('energy.dashboard.coords'), translate('energy.dashboard.coordSource'), translate('energy.stations.status'), '']}>
           <Table size="small">
             <TableHead>
               <TableRow>
@@ -314,8 +313,8 @@ const DashboardPage: React.FC = () => {
               )) : <EmptyRow colSpan={7} loading={loading} />}
             </TableBody>
           </Table>
-        </CardContent>
-      </Card>
+          </CardTable>
+      </SectionCard>
 
       {/* 推估結果 —— 先看再採用，不自動寫入。 */}
       <Dialog open={!!geoTarget} onClose={() => setGeoTarget(null)} fullWidth maxWidth="xs">
