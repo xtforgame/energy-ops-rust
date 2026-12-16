@@ -1,7 +1,7 @@
 import * as React from 'react';
 import {
   Box, Typography, Table, TableHead, TableBody, TableRow, TableCell, Stack, Tooltip, IconButton, TextField, Chip,
-  Dialog, DialogTitle, DialogContent, DialogActions, Button, MenuItem, Select, InputLabel, FormControl, OutlinedInput,
+  Dialog, DialogTitle, DialogContent, DialogActions, Button, MenuItem, Select, InputLabel, FormControl,
   useMediaQuery, useTheme, Link,
 } from '@mui/material';
 import RefreshIcon from '@mui/icons-material/Refresh';
@@ -52,16 +52,17 @@ const EventChip: React.FC<{ it: FeedItem; onOpen: (it: FeedItem) => void; wrap?:
 const MultiSelect: React.FC<{
   label: string; value: string[]; onChange: (v: string[]) => void; options: Array<{ value: string; label: string }>; testId: string; width?: number;
 }> = ({ label, value, onChange, options, testId, width = 180 }) => (
-  <FormControl size="small" sx={{ width: { xs: '100%', sm: width } }} data-testid={testId}>
-    <InputLabel>{label}</InputLabel>
-    <Select
-      multiple value={value} label={label} input={<OutlinedInput label={label} />}
-      onChange={(e) => { const v = e.target.value; onChange(typeof v === 'string' ? v.split(',') : v); }}
-      renderValue={(sel) => (sel as string[]).map((s) => options.find((o) => o.value === s)?.label ?? s).join('、')}
-    >
-      {options.map((o) => <MenuItem key={o.value} value={o.value}>{o.label}</MenuItem>)}
-    </Select>
-  </FormControl>
+  <TextField
+    select size="small" label={label} value={value} data-testid={testId} InputLabelProps={{ shrink: true }}
+    sx={{ width: { xs: '100%', sm: width } }}
+    SelectProps={{
+      multiple: true, displayEmpty: true,
+      renderValue: (sel) => ((sel as string[]).length ? (sel as string[]).map((s) => options.find((o) => o.value === s)?.label ?? s).join('、') : '全部'),
+    }}
+    onChange={(e) => { const v = e.target.value as unknown; onChange(typeof v === 'string' ? v.split(',') : (v as string[])); }}
+  >
+    {options.map((o) => <MenuItem key={o.value} value={o.value}>{o.label}</MenuItem>)}
+  </TextField>
 );
 
 /**
@@ -288,6 +289,7 @@ const CalendarPage: React.FC = () => {
         </>}
       />
 
+      <OutlinedFields>
       <Stack direction={{ xs: 'column', sm: 'row' }} gap={1} flexWrap="wrap" alignItems={{ sm: 'center' }} sx={{ mb: 2 }} data-testid="calendar-filters">
         <MultiSelect label="公司" value={filters.companyId} onChange={setF('companyId')} options={companyOpts} testId="calendar-filter-company" />
         <MultiSelect label="案場" value={filters.stationId} onChange={setF('stationId')} options={stationOpts} testId="calendar-filter-station" width={220} />
@@ -295,6 +297,7 @@ const CalendarPage: React.FC = () => {
         <MultiSelect label="狀態" value={filters.status} onChange={setF('status')} options={statusOpts} testId="calendar-filter-status" width={150} />
         {hasFilters(filters) && <Button size="small" onClick={() => setFilters(EMPTY_FILTERS)} data-testid="calendar-filter-clear">清除篩選</Button>}
       </Stack>
+      </OutlinedFields>
 
       <StatGrid testId="calendar-stats" min={150}>
         <StatCard testId="calendar-stat-all" label="事件" value={stats.total} />

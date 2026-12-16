@@ -388,7 +388,8 @@ async fn bill_items(
         let Some(interval) = interval else {
             pending.push(json!({ "kind": "billForecast", "stationId": sid, "stationName": st.name, "title": format!("{}（{}）", doc_label(&doc), st.name),
                 "nextStep": { "key": "setup", "label": "待補應收週期（月或雙月）", "done": false },
-                "reason": "歷史期距不一致，又沒有設定應收週期，不出預估", "source": { "type": "energyStation", "id": sid } }));
+                "reason": if usable.len() == 1 { "只有 1 期收信歷史，又沒有設定應收週期（月或雙月），不猜週期、不出預估" } else { "歷史期距不一致，又沒有設定應收週期，不出預估" },
+                "source": { "type": "energyStation", "id": sid } }));
             continue;
         };
         let mut target = last.period_end;

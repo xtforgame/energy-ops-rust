@@ -68,6 +68,7 @@ export const KIND_LABELS: Record<string, string> = {
   contractExpiry: '合約到期',
   contractRenewal: '合約續約提醒',
   installmentDue: '保證金期數到期',
+  manual: '手動事件',
 };
 export const kindLabel = (k: string) => KIND_LABELS[k] ?? k;
 
