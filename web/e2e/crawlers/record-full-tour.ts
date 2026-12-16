@@ -174,7 +174,7 @@ export async function run() {
   const browser = await launch();
   const page = hardenPage(await browser.newPage());
   await page.setViewport({ width: 1440, height: 900 });
-  const recorder: any = await (page as any).screencast({ path: OUT, format: 'mp4', ffmpegPath: process.env.FFMPEG || '/opt/homebrew/bin/ffmpeg' });
+  const recorder: any = await (page as any).screencast({ path: OUT, format: 'mp4', ffmpegPath: process.env.FFMPEG || 'ffmpeg' });
   const t0 = Date.now();
   const mark = (s: string) => log(`[t=${((Date.now() - t0) / 1000).toFixed(1)}s] ${s}`);
   const shot = async (name: string) => page.screenshot({ path: path.join(SHOTS, name) });

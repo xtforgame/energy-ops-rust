@@ -66,7 +66,7 @@ export async function run() {
   const browser = await launch();
   const page = hardenPage(await browser.newPage());
   await page.setViewport({ width: 1280, height: 800 });
-  const recorder: any = await (page as any).screencast({ path: OUT, format: 'mp4', ffmpegPath: '/opt/homebrew/bin/ffmpeg' });
+  const recorder: any = await (page as any).screencast({ path: OUT, format: 'mp4', ffmpegPath: process.env.FFMPEG || 'ffmpeg' });
   const t0 = Date.now();
   const mark = (s: string) => log(`[t=${((Date.now() - t0) / 1000).toFixed(1)}s] ${s}`);
   const shot = async (name: string) => page.screenshot({ path: path.join(path.dirname(OUT), name) });
@@ -199,7 +199,7 @@ export async function runMobile() {
   const browser = await launch();
   const page = hardenPage(await browser.newPage());
   await page.setViewport({ width: 390, height: 844, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
-  const recorder: any = await (page as any).screencast({ path: OUT, format: 'mp4', ffmpegPath: '/opt/homebrew/bin/ffmpeg' });
+  const recorder: any = await (page as any).screencast({ path: OUT, format: 'mp4', ffmpegPath: process.env.FFMPEG || 'ffmpeg' });
   const shot = async (name: string) => page.screenshot({ path: path.join(path.dirname(OUT), name) });
   const need = async (sel: string) => { if (!await waitFor(page, sel, 15000)) { await shot(`V-ERR-m-${sel.replace(/[^a-z-]/g, '')}.png`); throw new Error(`等不到 ${sel}`); } };
   const say = (t: string) => caption(page, t);

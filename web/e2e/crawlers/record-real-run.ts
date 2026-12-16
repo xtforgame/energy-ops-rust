@@ -251,7 +251,7 @@ export async function run(cfg: RealRunConfig, opts: { stopAfterSeg?: string } = 
   const browser = await launch();
   const page = hardenPage(await browser.newPage());
   trackResponses(page);
-  const recorder: any = await (page as any).screencast({ path: OUT, format: 'mp4', ffmpegPath: '/opt/homebrew/bin/ffmpeg' });
+  const recorder: any = await (page as any).screencast({ path: OUT, format: 'mp4', ffmpegPath: process.env.FFMPEG || 'ffmpeg' });
   const t0 = Date.now();
   const mark = (label: string) => log(`[t=${((Date.now() - t0) / 1000).toFixed(1)}s] ${label}`);
   const shotDir = path.dirname(OUT);
