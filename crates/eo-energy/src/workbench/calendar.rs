@@ -176,7 +176,9 @@ pub async fn feed(tx: &mut Tx<'_>, ctx: &Ctx, from: NaiveDate, to: NaiveDate, f:
         o.insert("kind".into(), json!(kind));
         o.insert("title".into(), json!(title));
         o.insert("status".into(), json!(status));
-        o.insert("dateType".into(), json!(if occurred.is_some() { "actual" } else { date_type }));
+        // 日期性質講的是「排定日」本身（明訂）；實際發生日另列 occurredOn，不把排定日改標成實際。
+        o.insert("dateType".into(), json!(date_type));
+        o.insert("scheduledDate".into(), json!(day(date)));
         o.insert("basis".into(), json!(basis));
         o.insert("nextStep".into(), kind_next(&kind, &status));
         o.insert("landownerId".into(), json!(owner));
@@ -330,6 +332,9 @@ async fn bill_items(
     }
     // 預估的分組：案場＋電號＋來源種類。
     let mut groups: BTreeMap<(i64, String, String), Vec<(Sample, i64)>> = BTreeMap::new();
+    // 同組「這一期已有有效單」（未刪、未被辨識取代、附件未作廢；不論有沒有收信日）：跟「可否當日期樣本」（要有收信日）分開判斷。
+    // 手動上傳沒有收信日的單不進樣本、也不補造實收日，但同期就不再預估「等待來信」。
+    let mut arrived: HashSet<(i64, String, String, i32)> = HashSet::new();
     for b in &bills {
         let doc = b.effective_doc_type();
         let doc = doc.as_str().to_string();
@@ -362,6 +367,9 @@ async fn bill_items(
         let received = mail.get(&b.id).copied();
         let meter = eo_domain::business_key::normalize_customer_number(b.customer_number_raw.as_deref())
             .or_else(|| b.station_meter_id.and_then(|m| meters.get(&m).cloned()));
+        if let (Some(sid), Some(end), Some(meter)) = (b.station_id, b.billing_period_end, meter.as_ref()) {
+            arrived.insert((sid, meter.clone(), doc.clone(), month_key(end)));
+        }
         if let (Some(sid), Some(end), Some(r), Some(meter)) = (b.station_id, b.billing_period_end, received, meter) {
             // 停用或已刪的案場不出預估。
             if stations.get(&sid).is_some_and(|s| s.enabled) {
@@ -478,6 +486,9 @@ async fn bill_items(
         for _ in 0..24 {
             let Some(next) = calendar_plan::add_period(target, interval) else { break };
             target = next;
+            if arrived.contains(&(sid, meter.clone(), doc.clone(), month_key(target))) {
+                continue;
+            }
             match calendar_plan::forecast(&samples, target) {
                 Outcome::Forecast(fc) => {
                     if fc.date > to {
@@ -609,7 +620,9 @@ async fn b03_planned(
                     o.insert("kind".into(), json!("billExpected"));
                     o.insert("title".into(), json!(format!("預期收到電費單（{}）", st.name)));
                     o.insert("status".into(), json!(if complete { "done" } else { "pending" }));
-                    o.insert("dateType".into(), json!("explicit"));
+                    // 依設定推算的檢查日：性質是「推算」；是否通知另由 formal 表達（推算＝不發通知）。
+                    o.insert("dateType".into(), json!("planned"));
+                    o.insert("scheduledDate".into(), json!(day(date)));
                     o.insert("formal".into(), json!(false));
                     o.insert("basis".into(), json!(format!(
                         "B03 設定推算：首次 {}、每 {} 個月，25 日檢查計費期 {ps}～{pe}；正式事件由檢查器在當月建立並發通知，這筆推算不寫表、不發通知",
@@ -644,6 +657,12 @@ pub fn event_source(kind: &str, station: Option<i64>, landowner: Option<i64>, co
             _ => Value::Null,
         },
     }
+}
+
+/// 期末的年月（同期比對用；期末日可能不是月底）。
+fn month_key(d: NaiveDate) -> i32 {
+    use chrono::Datelike;
+    d.year() * 12 + d.month() as i32
 }
 
 /// 單上有明確自動扣款的欄位才算自扣（不推定）。

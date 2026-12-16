@@ -16,7 +16,7 @@ import { EnergyPageFrame, EmptyRow, jvTokens } from './shared';
 import { CardTable, FilterPills, OutlinedFields, PageHeader, SectionCard, StatCard, StatGrid } from './uiKit';
 import {
   type CalendarView, type Feed, type FeedItem, type Filters, EMPTY_FILTERS, KIND_LABELS, STATUS_LABELS,
-  addMonths, cellSlice, dateTypeLabel, feedQuery, filtersFromParams, groupByDate, hasFilters, initialState, kindLabel,
+  addMonths, cellSlice, datePrefix, dateTypeLabel, feedQuery, notifyLabel, filtersFromParams, groupByDate, hasFilters, initialState, kindLabel,
   monthEnd, monthGrid, periodTitle, rangeFor, shiftAnchor, sourceHref, sourceLabel, statusLabel, taiwanToday, toParams, weekDays,
 } from './calendarModel';
 
@@ -45,7 +45,7 @@ const EventChip: React.FC<{ it: FeedItem; onOpen: (it: FeedItem) => void; wrap?:
         ...(wrap ? { whiteSpace: 'normal', wordBreak: 'break-word' } : { whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }),
       }}
     >
-      {it.dateType === 'estimated' || it.dateType === 'trial' ? `［${dateTypeLabel(it.dateType)}］` : (it.formal === false && it.kind === 'billExpected' ? '［推算］' : '')}{it.title}
+      {datePrefix(it.dateType)}{it.title}
     </Box>
   </Tooltip>
 );
@@ -88,7 +88,13 @@ const CalendarPage: React.FC = () => {
   const [filters, setFilters] = React.useState<Filters>(() => filtersFromParams(searchParams));
   const [loading, setLoading] = React.useState(false);
   const [denied, setDenied] = React.useState(false);
-  const [feed, setFeed] = React.useState<Feed | null>(null);
+  /** 資料標上它是哪一次查詢（查詢鍵）的結果；不是目前查詢的結果就不顯示。 */
+  const [feed, setFeed] = React.useState<{ key: string; data: Feed } | null>(null);
+  /** 篩選選項另存：查詢失敗清掉資料時，篩選下拉仍可用。 */
+  const [options, setOptions] = React.useState<Feed['options'] | null>(null);
+  const [error, setError] = React.useState<string | null>(null);
+  /** 查詢序號：只有最新一次查詢能寫資料、錯誤與載入狀態。 */
+  const seq = React.useRef(0);
   /** 清單「再載入」多接的段落（每段 ≤ 400 天，分段查）。 */
   const [extraMonths, setExtraMonths] = React.useState(0);
   const [dayOpen, setDayOpen] = React.useState<string | null>(null);
@@ -103,16 +109,19 @@ const CalendarPage: React.FC = () => {
 
   const base = energyBase(orgId);
   const range = React.useMemo(() => {
-    const r = rangeFor(view, anchor);
+    const r = rangeFor(view, anchor, narrow);
     return view === 'list' && extraMonths ? { from: r.from, to: monthEnd(addMonths(r.to, extraMonths)) } : r;
-  }, [view, anchor, extraMonths]);
+  }, [view, anchor, extraMonths, narrow]);
+  const queryKey = React.useMemo(() => JSON.stringify([orgId ?? null, feedQuery(range, filters)]), [orgId, range, filters]);
 
   // 網址參數同步（換檢視／日期／篩選都寫回，篩選跨期保留）。
   React.useEffect(() => { setSearchParams(toParams(view, anchor, filters), { replace: true }); }, [view, anchor, filters, setSearchParams]);
 
   const load = React.useCallback(async () => {
-    if (!orgId) { setFeed(null); setDenied(false); return; }
-    setLoading(true); setDenied(false);
+    const my = ++seq.current;
+    const latest = () => my === seq.current;
+    if (!orgId) { setFeed(null); setDenied(false); setError(null); setLoading(false); return; }
+    setLoading(true); setDenied(false); setError(null);
     try {
       // 清單可能跨很多個月：每段最多 400 天，分段查再合併。
       const parts: Feed[] = [];
@@ -134,21 +143,30 @@ const CalendarPage: React.FC = () => {
         done: items.filter((e) => e.status === 'done').length,
         estimated: items.filter((e) => e.status === 'estimated').length,
       };
-      setFeed(merged);
+      if (!latest()) return; // 較早的查詢晚回來：丟掉，不蓋過最新的。
+      setFeed({ key: queryKey, data: merged });
+      if (merged.options) setOptions(merged.options);
       setPendingPage(0);
     } catch (e: any) {
+      if (!latest()) return; // 過時的錯誤不顯示。
+      setFeed(null); // 最新查詢失敗：不沿用前一個篩選／期間的結果。
       if (e?.response?.status === 403) setDenied(true);
-      else notify(apiErrorCode(e) || e?.message || 'load failed', { type: 'error' });
+      else {
+        const msg = apiErrorCode(e) || e?.message || 'load failed';
+        setError(msg);
+        notify(msg, { type: 'error' });
+      }
     } finally {
-      setLoading(false);
+      if (latest()) setLoading(false);
     }
-  }, [orgId, base, range, filters, notify]);
+  }, [orgId, base, range, filters, notify, queryKey]);
 
   React.useEffect(() => { load(); }, [load]);
 
-  const items = feed?.items ?? [];
+  const current = feed && feed.key === queryKey ? feed.data : null;
+  const items = React.useMemo(() => current?.items ?? [], [current]);
   const byDate = React.useMemo(() => groupByDate(items), [items]);
-  const stats = feed?.stats ?? { total: 0, pending: 0, overdue: 0, done: 0, estimated: 0 };
+  const stats = current?.stats ?? { total: 0, pending: 0, overdue: 0, done: 0, estimated: 0 };
 
   const go = (dir: -1 | 1) => { setExtraMonths(0); setAnchor((a) => shiftAnchor(view, a, dir)); };
   const goToday = () => { setExtraMonths(0); setAnchor(today); };
@@ -193,8 +211,8 @@ const CalendarPage: React.FC = () => {
     }
   };
 
-  const companyOpts = (feed?.options.companies ?? []).map((c) => ({ value: String(c.id), label: c.name }));
-  const stationOpts = (feed?.options.stations ?? [])
+  const companyOpts = (options?.companies ?? []).map((c) => ({ value: String(c.id), label: c.name }));
+  const stationOpts = (options?.stations ?? [])
     .filter((s) => !filters.companyId.length || (s.companyId != null && filters.companyId.includes(String(s.companyId))))
     .map((s) => ({ value: String(s.id), label: s.name }));
   const kindOpts = Object.entries(KIND_LABELS).map(([value, label]) => ({ value, label }));
@@ -259,7 +277,7 @@ const CalendarPage: React.FC = () => {
   const week = weekDays(anchor);
 
   return (
-    <EnergyPageFrame orgId={orgId} denied={denied} loading={loading && !feed}>
+    <EnergyPageFrame orgId={orgId} denied={denied} loading={loading && !feed && !options && !error}>
       <PageHeader
         testId="calendar-page-header"
         title={translate('energy.calendar.title')}
@@ -311,6 +329,13 @@ const CalendarPage: React.FC = () => {
         <StatCard testId="calendar-stat-done" label="已完成" value={stats.done} tone={stats.done ? 'ok' : undefined} />
       </StatGrid>
 
+      {loading && !current && <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }} data-testid="calendar-loading">載入中…</Typography>}
+      {error && !loading && (
+        <Stack direction="row" gap={1} alignItems="center" sx={{ mb: 1 }} data-testid="calendar-error">
+          <Typography variant="body2" sx={{ color: jvTokens.warn }}>載入失敗（{error}），目前不顯示舊結果。</Typography>
+          <Button size="small" onClick={load} data-testid="calendar-retry">重試</Button>
+        </Stack>
+      )}
       <SectionCard flush={view === 'list' && !narrow} testId="calendar-body">
         {view === 'month' && (narrow ? agenda(grid.filter((c) => c.inMonth).map((c) => c.date)) : (
           <Box data-testid="calendar-grid">
@@ -361,8 +386,8 @@ const CalendarPage: React.FC = () => {
         )}
       </SectionCard>
 
-      {!!feed?.pendingConfirm?.length && (() => {
-        const all = feed.pendingConfirm;
+      {!!current?.pendingConfirm?.length && (() => {
+        const all = current.pendingConfirm;
         const pages = Math.max(1, Math.ceil(all.length / PENDING_PAGE));
         const page = Math.min(pendingPage, pages - 1);
         const rows = all.slice(page * PENDING_PAGE, (page + 1) * PENDING_PAGE);
@@ -420,12 +445,18 @@ const CalendarPage: React.FC = () => {
             <Stack gap={1.25}>
               <Stack direction="row" gap={0.75} flexWrap="wrap">
                 <Chip size="small" label={kindLabel(detail.kind)} data-testid="calendar-detail-kind" />
-                <Chip size="small" color={detail.dateType === 'actual' ? 'success' : detail.dateType === 'explicit' ? 'primary' : 'default'} variant={detail.dateType === 'estimated' || detail.dateType === 'trial' ? 'outlined' : 'filled'} label={dateTypeLabel(detail.dateType)} data-testid="calendar-detail-date-type" />
+                <Chip size="small" color={detail.dateType === 'actual' ? 'success' : detail.dateType === 'explicit' ? 'primary' : 'default'} variant={datePrefix(detail.dateType) ? 'outlined' : 'filled'} label={dateTypeLabel(detail.dateType)} data-testid="calendar-detail-date-type" />
                 <Chip size="small" label={statusLabel(detail.status)} data-testid="calendar-detail-status" />
-                <Chip size="small" variant="outlined" color={detail.formal ? 'primary' : 'default'} data-testid="calendar-detail-formal"
-                  label={detail.formal ? '正式事件（會提醒）' : '推算（只顯示、不催辦）'} />
+                <Chip size="small" variant="outlined" color={detail.formal ? 'primary' : 'default'} data-testid="calendar-detail-formal" label={notifyLabel(detail)} />
               </Stack>
-              <Typography variant="body2"><b>日期</b>：{detail.date}{detail.period ? `（${detail.period}）` : ''}</Typography>
+              {detail.eventId ? (
+                <>
+                  <Typography variant="body2" data-testid="calendar-detail-scheduled"><b>排定日期</b>：{detail.scheduledDate ?? detail.date}（{dateTypeLabel(detail.dateType)}）{detail.period ? `・${detail.period}` : ''}</Typography>
+                  <Typography variant="body2" data-testid="calendar-detail-occurred"><b>實際發生日</b>：{detail.occurredOn || '未填'}</Typography>
+                </>
+              ) : (
+                <Typography variant="body2" data-testid="calendar-detail-date"><b>{dateTypeLabel(detail.dateType)}日期</b>：{detail.date}{detail.period ? `（${detail.period}）` : ''}</Typography>
+              )}
               <Typography variant="body2" data-testid="calendar-detail-basis"><b>日期依據</b>：{detail.basis || '—'}</Typography>
               {detail.forecast && (
                 <Typography variant="body2" color="text.secondary">樣本 {detail.forecast.sampleCount} 期・歷史 {detail.forecast.dayLow}～{detail.forecast.dayHigh} 日・{detail.forecast.confidence === 'low' ? '低信心' : '中位數推估'}（不算逾期、不發通知）</Typography>
@@ -469,7 +500,7 @@ const CalendarPage: React.FC = () => {
               <InputLabel>案場（選填）</InputLabel>
               <Select label="案場（選填）" value={draft.stationId} onChange={(e) => setDraft((d) => ({ ...d, stationId: String(e.target.value) }))}>
                 <MenuItem value="">—</MenuItem>
-                {(feed?.options.stations ?? []).map((s) => <MenuItem key={s.id} value={String(s.id)}>{s.name}</MenuItem>)}
+                {(options?.stations ?? []).map((s) => <MenuItem key={s.id} value={String(s.id)}>{s.name}</MenuItem>)}
               </Select>
             </FormControl>
           </Stack>
