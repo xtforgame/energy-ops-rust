@@ -31,6 +31,7 @@ impl AppPlugin for WorkbenchPlugin {
         cfg.get(&path("/reports.csv"), web::get().to(reports::export));
         cfg.get(&path("/dashboard"), web::get().to(dashboard_handler));
         cfg.get(&path("/calendar-events"), web::get().to(calendar_handler));
+        cfg.get(&path("/calendar-feed"), web::get().to(calendar_feed_handler));
         cfg.post(&path("/calendar-events"), web::post().to(create_calendar_event_handler));
         cfg.patch(&path("/calendar-events/{eventId}"), web::patch().to(update_calendar_event_handler));
         cfg.get(&path("/me/landing"), web::get().to(landing_handler));
@@ -132,7 +133,8 @@ pub async fn calendar_events(tx: &mut Tx<'_>, ctx: &Ctx, from: Option<NaiveDate>
            LEFT JOIN tbl_energy_station s ON s.id = e.station_id AND s.organization_id = e.organization_id AND s.deleted_at IS NULL
           WHERE e.organization_id = $1 AND e.deleted_at IS NULL
             AND ($2::date IS NULL OR e.event_date >= $2) AND ($3::date IS NULL OR e.event_date <= $3)
-          ORDER BY e.event_date ASC, e.id ASC LIMIT 500",
+          ORDER BY e.event_date ASC, e.id ASC
+          LIMIT CASE WHEN $2::date IS NOT NULL AND $3::date IS NOT NULL THEN NULL ELSE 500 END",
     )
     .bind(ctx.org_id())
     .bind(from)
@@ -399,6 +401,10 @@ struct DashQuery {
     stuck_days: Option<i64>,
     from: Option<String>,
     to: Option<String>,
+    station_id: Option<String>,
+    company_id: Option<String>,
+    kind: Option<String>,
+    status: Option<String>,
 }
 
 async fn view_ctx(core: &Core, user: &CurrentUser, org: i64, meta: &RequestMeta) -> ApiResult<Ctx> {
@@ -420,6 +426,15 @@ async fn calendar_handler(core: Core, user: CurrentUser, meta: RequestMeta, org:
     let to = query_day("to", q.to.as_deref())?;
     let mut tx = core.pool.begin().await?;
     Ok(HttpResponse::Ok().json(json!({ "items": calendar_events(&mut tx, &ctx, from, to).await? })))
+}
+
+/// 卡 MPW84：行事曆資料流（範圍必填、最多 400 天；權限與舊行事曆相同＝FLOW_VIEW）。
+async fn calendar_feed_handler(core: Core, user: CurrentUser, meta: RequestMeta, org: web::Path<i64>, q: web::Query<DashQuery>) -> ApiResult<HttpResponse> {
+    let ctx = view_ctx(&core, &user, org.into_inner(), &meta).await?;
+    let (from, to) = calendar::check_dates(query_day("from", q.from.as_deref())?, query_day("to", q.to.as_deref())?)?;
+    let filters = calendar::Filters::parse(q.station_id.as_deref(), q.company_id.as_deref(), q.kind.as_deref(), q.status.as_deref());
+    let mut tx = core.pool.begin().await?;
+    Ok(HttpResponse::Ok().insert_header(("Cache-Control", "no-store")).json(calendar::feed(&mut tx, &ctx, from, to, &filters).await?))
 }
 
 async fn create_calendar_event_handler(core: Core, user: CurrentUser, meta: RequestMeta, org: web::Path<i64>, body: web::Json<Value>) -> ApiResult<HttpResponse> {
@@ -460,4 +475,6 @@ async fn workbench_handler(core: Core, user: CurrentUser, meta: RequestMeta, org
     Ok(HttpResponse::Ok().json(workbench(&mut tx, &ctx, user.id).await?))
 }
 
+pub mod calendar;
+pub mod calendar_rent;
 pub mod reports;

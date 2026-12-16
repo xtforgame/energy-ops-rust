@@ -52,6 +52,7 @@ pub mod attachment_limits;
 pub mod audit_events;
 pub mod bill_extractor;
 pub mod business_key;
+pub mod calendar_plan;
 pub mod conditions;
 pub mod content_disposition;
 pub mod display_id;

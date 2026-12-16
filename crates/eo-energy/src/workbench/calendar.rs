@@ -1,0 +1,488 @@
+//! 行事曆資料流（卡 MPW84）：`GET /calendar-feed`。
+//!
+//! 一次回「這段日期內」的全部項目（不再 500 筆截斷）：
+//! - 既有儲存事件（合約到期／續約、B03 25 日未收檢查、租金待核對／付款／憑證後補、手動事件）——提醒規則照舊；
+//! - 衍生（只顯示、不寫表、不發通知、不轉逾期）：預估收單 `billForecast`、實收 `billReceived`、繳費期限 `billPaymentDue`、
+//!   租金有效付款日 `rentPaymentPlanned`（申請頁的有效值與來源；只有「收信日＋10」標試算）。
+//!
+//! 統計與項目用同一套篩選算，畫面上的數字與展開的筆數一致。
+
+use crate::common::{day, err, err_d, Ctx, Tx};
+use crate::ingest::bills::{BillRow, BILL_COLS};
+use chrono::{Duration, NaiveDate};
+use eo_domain::calendar_plan::{self, BillStage, Outcome, Sample};
+use eo_platform::error::ApiResult;
+use serde_json::{json, Value};
+use std::collections::{BTreeMap, HashMap, HashSet};
+
+/// 一次查詢最多幾天；清單跨更長的範圍由前端分段載入。
+pub const MAX_RANGE_DAYS: i64 = 400;
+
+#[derive(Debug, Default, Clone)]
+pub struct Filters {
+    pub station_ids: Vec<i64>,
+    pub company_ids: Vec<i64>,
+    pub kinds: Vec<String>,
+    pub statuses: Vec<String>,
+}
+
+fn list<T: std::str::FromStr>(v: Option<&str>) -> Vec<T> {
+    v.map(|s| s.split(',').filter_map(|x| x.trim().parse().ok()).collect()).unwrap_or_default()
+}
+
+impl Filters {
+    pub fn parse(station: Option<&str>, company: Option<&str>, kind: Option<&str>, status: Option<&str>) -> Self {
+        Filters { station_ids: list(station), company_ids: list(company), kinds: list(kind), statuses: list(status) }
+    }
+}
+
+#[derive(Debug, Clone)]
+struct Station {
+    name: String,
+    company_id: Option<i64>,
+    company_name: Option<String>,
+    schedule: Value,
+    category: Option<String>,
+}
+
+/// 單別的中文（行事曆標題用）。
+fn doc_label(t: &str) -> &'static str {
+    match t {
+        "renewableSurplus" => "台電躉購（有餘電）",
+        "renewableNoSurplus" => "台電躉購（電表租費）",
+        "consumptionDevice" | "consumptionDeviceRental" | "consumptionBill" => "台電用電電費單",
+        "electricityBill" => "台電躉購電費單",
+        "retailerSale" => "售電業購售電單",
+        _ => "電費單",
+    }
+}
+
+fn kind_basis(kind: &str, data: &Value) -> (&'static str, String) {
+    match kind {
+        "billExpected" => (
+            "explicit",
+            format!(
+                "B03 已設定首次期別與週期：每期 25 日檢查是否收到（期 {}～{}）；收到就消除，作廢重新判斷",
+                data["periodStart"].as_str().unwrap_or("?"),
+                data["periodEnd"].as_str().unwrap_or("?")
+            ),
+        ),
+        "contractExpiry" => ("explicit", "合約迄日".into()),
+        "contractRenewal" => ("explicit", "合約續約提醒日".into()),
+        "rentPaymentDue" => ("explicit", "租金申請已存的付款日".into()),
+        "rentVoucherDue" => ("explicit", "憑證後補期限（租金申請設定）".into()),
+        "rentCalculationReady" => ("explicit", "租金週期結束次日起可核對".into()),
+        "installmentDue" => ("explicit", "保證金期數到期日".into()),
+        _ => ("explicit", "手動新增".into()),
+    }
+}
+
+fn kind_next(kind: &str, status: &str) -> Value {
+    let done = status == "done" || status == "cancelled";
+    let label = match kind {
+        "billExpected" => "確認這一期電費單是否已收到；未收向來源催件",
+        "contractExpiry" => "確認續約或結案",
+        "contractRenewal" => "與出租方協商續約",
+        "rentPaymentDue" => "送出租金付款申請",
+        "rentVoucherDue" => "向出租方收發票／收據並上傳",
+        "rentCalculationReady" => "核對租金計算並確認申請資料",
+        _ => "依事件內容處理",
+    };
+    json!({ "key": kind, "label": if done { "已完成".to_string() } else { label.to_string() }, "done": done })
+}
+
+/// 行事曆資料流本體。
+pub async fn feed(tx: &mut Tx<'_>, ctx: &Ctx, from: NaiveDate, to: NaiveDate, f: &Filters) -> ApiResult<Value> {
+    if to < from {
+        return Err(err_d(400, "invalid_range", json!({ "from": day(from), "to": day(to) })));
+    }
+    if (to - from).num_days() > MAX_RANGE_DAYS {
+        return Err(err_d(400, "range_too_long", json!({ "maxDays": MAX_RANGE_DAYS })));
+    }
+    let org = ctx.org_id();
+    let today = ctx.today();
+    let stations: Vec<(i64, String, Option<i64>, Option<String>, Value, Option<String>)> = sqlx::query_as(
+        "SELECT s.id, s.name, s.spv_payee_id, p.name, s.data, s.category FROM tbl_energy_station s
+           LEFT JOIN tbl_energy_landowner p ON p.id = s.spv_payee_id AND p.organization_id = s.organization_id AND p.deleted_at IS NULL
+          WHERE s.organization_id = $1 AND s.deleted_at IS NULL ORDER BY s.id",
+    )
+    .bind(org)
+    .fetch_all(&mut **tx)
+    .await?;
+    let stations: HashMap<i64, Station> = stations
+        .into_iter()
+        .map(|(id, name, cid, cname, data, category)| {
+            (id, Station { name, company_id: cid, company_name: cname, schedule: data["billReminderSchedule"].clone(), category })
+        })
+        .collect();
+    let station_ok = |sid: Option<i64>| -> bool {
+        if !f.station_ids.is_empty() && !sid.is_some_and(|s| f.station_ids.contains(&s)) {
+            return false;
+        }
+        if !f.company_ids.is_empty() {
+            let cid = sid.and_then(|s| stations.get(&s)).and_then(|s| s.company_id);
+            if !cid.is_some_and(|c| f.company_ids.contains(&c)) {
+                return false;
+            }
+        }
+        true
+    };
+    let base = |sid: Option<i64>| -> Value {
+        let s = sid.and_then(|s| stations.get(&s));
+        json!({ "stationId": sid, "stationName": s.map(|s| s.name.clone()),
+                "companyId": s.and_then(|s| s.company_id), "companyName": s.and_then(|s| s.company_name.clone()) })
+    };
+    let mut items: Vec<Value> = Vec::new();
+    let mut pending: Vec<Value> = Vec::new();
+
+    // ── 1. 既有儲存事件（範圍內全部，不截斷） ──
+    let rows: Vec<(i64, NaiveDate, String, String, String, Option<i64>, Option<String>, Option<i64>, Option<NaiveDate>, Value)> = sqlx::query_as(
+        "SELECT e.id, e.event_date, e.kind, e.title, e.status, e.landowner_id, l.name, e.station_id, e.occurred_on, COALESCE(e.data,'{}'::jsonb)
+           FROM tbl_energy_calendar_event e
+           LEFT JOIN tbl_energy_landowner l ON l.id = e.landowner_id AND l.organization_id = e.organization_id AND l.deleted_at IS NULL
+          WHERE e.organization_id = $1 AND e.deleted_at IS NULL AND e.event_date BETWEEN $2 AND $3
+          ORDER BY e.event_date, e.id",
+    )
+    .bind(org)
+    .bind(from)
+    .bind(to)
+    .fetch_all(&mut **tx)
+    .await?;
+    let mut planned_rent: HashSet<String> = HashSet::new();
+    for (id, date, kind, title, status, owner, owner_name, sid, occurred, data) in rows {
+        if !station_ok(sid) {
+            continue;
+        }
+        if kind == "rentPaymentDue" {
+            planned_rent.insert(format!("{}:{}", data["ruleId"], data["periodStart"].as_str().unwrap_or("")));
+        }
+        let (date_type, basis) = kind_basis(&kind, &data);
+        let mut v = base(sid);
+        let o = v.as_object_mut().unwrap();
+        o.insert("id".into(), json!(format!("event:{id}")));
+        o.insert("eventId".into(), json!(id));
+        o.insert("date".into(), json!(day(date)));
+        o.insert("kind".into(), json!(kind));
+        o.insert("title".into(), json!(title));
+        o.insert("status".into(), json!(status));
+        o.insert("dateType".into(), json!(if occurred.is_some() { "actual" } else { date_type }));
+        o.insert("basis".into(), json!(basis));
+        o.insert("nextStep".into(), kind_next(&kind, &status));
+        o.insert("landownerId".into(), json!(owner));
+        o.insert("landownerName".into(), json!(owner_name));
+        o.insert("occurredOn".into(), json!(occurred.map(day)));
+        o.insert("editable".into(), json!(true));
+        o.insert("source".into(), if sid.is_some() { json!({ "type": "energyStation", "id": sid }) } else { Value::Null });
+        items.push(v);
+    }
+
+    // ── 2. 電費單：實收、繳費期限、預估 ──
+    bill_items(tx, ctx, from, to, today, &stations, &station_ok, &base, &mut items, &mut pending).await?;
+
+    // ── 3. 租金有效付款日（只顯示，不建正式催辦） ──
+    super::calendar_rent::rent_items(tx, ctx, from, to, &planned_rent, &station_ok, &base, &stations_rent_view(&stations), &mut items, &mut pending).await?;
+
+    // ── 篩選種類／狀態，統計 ──
+    items.retain(|v| {
+        (f.kinds.is_empty() || v["kind"].as_str().is_some_and(|k| f.kinds.iter().any(|x| x == k)))
+            && (f.statuses.is_empty() || v["status"].as_str().is_some_and(|s| f.statuses.iter().any(|x| x == s)))
+    });
+    items.sort_by(|a, b| a["date"].as_str().cmp(&b["date"].as_str()).then(a["id"].as_str().cmp(&b["id"].as_str())));
+    let count = |st: &[&str]| items.iter().filter(|v| v["status"].as_str().is_some_and(|s| st.contains(&s))).count();
+    let stats = json!({
+        "total": items.len(), "pending": count(&["pending"]), "overdue": count(&["overdue", "missed"]),
+        "done": count(&["done"]), "estimated": count(&["estimated"]),
+    });
+    let mut companies: BTreeMap<i64, String> = BTreeMap::new();
+    for s in stations.values() {
+        if let (Some(c), Some(n)) = (s.company_id, &s.company_name) {
+            companies.insert(c, n.clone());
+        }
+    }
+    let mut station_opts: Vec<Value> = stations.iter().map(|(id, s)| json!({ "id": id, "name": s.name, "companyId": s.company_id })).collect();
+    station_opts.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
+    pending.retain(|p| f.kinds.is_empty() || p["kind"].as_str().is_some_and(|k| f.kinds.iter().any(|x| x == k)));
+    Ok(json!({
+        "from": day(from), "to": day(to), "today": day(today), "items": items, "stats": stats, "pendingConfirm": pending,
+        "options": { "companies": companies.into_iter().map(|(id, name)| json!({ "id": id, "name": name })).collect::<Vec<_>>(), "stations": station_opts },
+        "maxRangeDays": MAX_RANGE_DAYS,
+    }))
+}
+
+fn stations_rent_view(stations: &HashMap<i64, Station>) -> HashMap<i64, Option<String>> {
+    stations.iter().map(|(id, s)| (*id, s.category.clone())).collect()
+}
+
+/// 每張單「有效附件的首次收信日」：只認收件批次的 `mailSources`，作廢（discarded）或刪除的附件不算，上傳日不代替。
+async fn first_mail_dates(tx: &mut Tx<'_>, org: i64) -> ApiResult<HashMap<i64, NaiveDate>> {
+    let rows: Vec<(i64, Option<String>)> = sqlx::query_as(
+        "SELECT i.bill_id, MIN(ms->>'receivedDate')
+           FROM tbl_energy_ingest_item i
+           JOIN tbl_energy_ingest_batch bt ON bt.id = i.batch_id AND bt.organization_id = i.organization_id AND bt.deleted_at IS NULL
+           CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(bt.data->'mailSources')='array' THEN bt.data->'mailSources' ELSE '[]'::jsonb END) ms
+          WHERE i.organization_id = $1 AND i.bill_id IS NOT NULL AND i.deleted_at IS NULL AND i.status <> 'discarded'
+          GROUP BY i.bill_id",
+    )
+    .bind(org)
+    .fetch_all(&mut **tx)
+    .await?;
+    Ok(rows.into_iter().filter_map(|(id, d)| Some((id, d.as_deref().and_then(crate::ingest::mail_dates::day)?))).collect())
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn bill_items(
+    tx: &mut Tx<'_>,
+    ctx: &Ctx,
+    from: NaiveDate,
+    to: NaiveDate,
+    today: NaiveDate,
+    stations: &HashMap<i64, Station>,
+    station_ok: &dyn Fn(Option<i64>) -> bool,
+    base: &dyn Fn(Option<i64>) -> Value,
+    items: &mut Vec<Value>,
+    pending: &mut Vec<Value>,
+) -> ApiResult<()> {
+    let org = ctx.org_id();
+    let mail = first_mail_dates(tx, org).await?;
+    let bills: Vec<BillRow> = sqlx::query_as(&format!(
+        "SELECT {BILL_COLS} FROM tbl_energy_bill b WHERE b.organization_id = $1 AND b.deleted_at IS NULL
+           AND NOT (COALESCE(b.data,'{{}}'::jsonb) ? 'supersededByRecognitionBillId')
+           AND (NOT EXISTS (SELECT 1 FROM tbl_energy_ingest_item i WHERE i.organization_id=b.organization_id AND i.bill_id=b.id)
+                OR EXISTS (SELECT 1 FROM tbl_energy_ingest_item i WHERE i.organization_id=b.organization_id AND i.bill_id=b.id AND i.deleted_at IS NULL AND i.status<>'discarded'))
+         ORDER BY b.id"
+    ))
+    .bind(org)
+    .fetch_all(&mut **tx)
+    .await?;
+    let invoices: HashMap<i64, NaiveDate> = sqlx::query_as::<_, (i64, chrono::DateTime<chrono::Utc>)>(
+        "SELECT invoice_bill_id, MIN(created_at) FROM tbl_energy_attachment WHERE organization_id=$1 AND invoice_bill_id IS NOT NULL
+           AND deleted_at IS NULL AND status='active' GROUP BY invoice_bill_id",
+    )
+    .bind(org)
+    .fetch_all(&mut **tx)
+    .await?
+    .into_iter()
+    .map(|(id, at)| (id, (at + Duration::hours(8)).date_naive()))
+    .collect();
+    let ef: HashMap<i64, String> = sqlx::query_as::<_, (i64, String)>(
+        "SELECT DISTINCT ON ((payload->>'billId')::bigint) (payload->>'billId')::bigint, state FROM tbl_energy_ef_task
+          WHERE organization_id=$1 AND payload->>'billId' ~ '^[0-9]+$' AND state NOT IN ('superseded','cancelled')
+          ORDER BY (payload->>'billId')::bigint, id DESC",
+    )
+    .bind(org)
+    .fetch_all(&mut **tx)
+    .await?
+    .into_iter()
+    .collect();
+
+    // 預估的分組：案場＋電號＋來源種類。
+    let mut groups: BTreeMap<(i64, String, String), Vec<(Sample, i64)>> = BTreeMap::new();
+    for b in &bills {
+        let doc = b.effective_doc_type();
+        let doc = doc.as_str().to_string();
+        let ef_state = ef.get(&b.id).map(String::as_str);
+        let stage = BillStage {
+            review_status: &b.review_status,
+            approval_state: &b.approval_state,
+            doc_type: &doc,
+            invoice_on: invoices.get(&b.id).copied(),
+            ef_state,
+            auto_debit: auto_debit_evidence(b),
+            transfer: b.detail_fields.get("paymentBarcode").is_some_and(|v| v.as_str().is_some_and(|s| !s.trim().is_empty())),
+        };
+        let next = calendar_plan::next_step(&stage);
+        let done = next["done"] == true;
+        let station_name = b.station_id.and_then(|s| stations.get(&s)).map(|s| s.name.clone()).unwrap_or_else(|| "未指認案場".into());
+        let period = format!(
+            "{}～{}",
+            b.billing_period_start.map(day).unwrap_or_else(|| "?".into()),
+            b.billing_period_end.map(day).unwrap_or_else(|| "?".into())
+        );
+        let received = mail.get(&b.id).copied();
+        if let (Some(sid), Some(end), Some(r)) = (b.station_id, b.billing_period_end, received) {
+            let meter = b
+                .station_meter_id
+                .map(|m| format!("m{m}"))
+                .or_else(|| eo_domain::business_key::normalize_customer_number(b.customer_number_raw.as_deref()))
+                .unwrap_or_default();
+            groups.entry((sid, meter, doc.clone())).or_default().push((Sample { period_end: end, received: r }, b.id));
+        }
+        if !station_ok(b.station_id) {
+            continue;
+        }
+        let mut row = |date: NaiveDate, kind: &str, title: String, status: &str, date_type: &str, basis: String| {
+            let mut v = base(b.station_id);
+            let o = v.as_object_mut().unwrap();
+            o.insert("id".into(), json!(format!("{kind}:{}", b.id)));
+            o.insert("billId".into(), json!(b.id));
+            o.insert("date".into(), json!(day(date)));
+            o.insert("kind".into(), json!(kind));
+            o.insert("title".into(), json!(title));
+            o.insert("status".into(), json!(status));
+            o.insert("dateType".into(), json!(date_type));
+            o.insert("basis".into(), json!(basis));
+            o.insert("nextStep".into(), next.clone());
+            o.insert("docType".into(), json!(doc));
+            o.insert("period".into(), json!(period));
+            o.insert("editable".into(), json!(false));
+            o.insert("source".into(), json!({ "type": "energyBill", "id": b.id }));
+            items.push(v);
+        };
+        // 天能：沿用開票申請的預計收款日（含綠青／綠順月底例外），與開票步驟分列。
+        if received.is_some_and(|r| r <= to) && calendar_plan::is_invoice_doc(&doc) && !done && b.approval_state == "approved" {
+            if let Ok(app) = crate::ingest::handlers::application_variant(tx, ctx, b.id, "primary").await {
+                if app["invoiceSop"]["key"] == "tianneng_invoice" {
+                    let field = app["fields"].as_array().and_then(|fs| fs.iter().find(|f| f["key"] == "expectedReceiptDate")).cloned().unwrap_or(Value::Null);
+                    match field["value"].as_str().and_then(crate::common::parse_day) {
+                        Some(d) if d >= from && d <= to => row(d, "billReceiptExpected", format!("天能預計收款（{station_name}）"), "pending", "explicit",
+                            format!("{}；與開票步驟分列", field["source"].as_str().unwrap_or("開票申請預計收款日"))),
+                        Some(_) => {}
+                        None => pending.push(json!({ "kind": "billReceiptExpected", "billId": b.id, "stationId": b.station_id, "stationName": station_name,
+                            "title": format!("天能預計收款（{station_name}，期 {period}）"), "nextStep": next,
+                            "reason": field["source"].as_str().unwrap_or("缺預計收款日"), "source": { "type": "energyBill", "id": b.id } })),
+                    }
+                }
+            }
+        }
+        match received {
+            Some(r) if r >= from && r <= to => row(
+                r,
+                "billReceived",
+                format!("已收 {}（{station_name}）", doc_label(&doc)),
+                if done { "done" } else { "pending" },
+                "actual",
+                format!("有效附件首次收信日 {r}（計費期 {period}）"),
+            ),
+            Some(_) => {}
+            None => {
+                if !done {
+                    pending.push(json!({ "kind": "billReceived", "billId": b.id, "stationId": b.station_id, "stationName": station_name,
+                        "title": format!("{}（{station_name}，期 {period}）", doc_label(&doc)), "nextStep": next,
+                        "reason": "沒有收信日（手動上傳或未記收信），不推定日期", "source": { "type": "energyBill", "id": b.id } }));
+                }
+            }
+        }
+        // 繳費期限只依 dueDate；付款類、還沒完成的才列。
+        if let Some(due) = b.due_date.filter(|_| calendar_plan::is_payment_doc(&doc) && !done) {
+            if due >= from && due <= to {
+                let status = if due < today { "overdue" } else { "pending" };
+                row(due, "billPaymentDue", format!("繳費期限 {}（{station_name}）", doc_label(&doc)), status, "explicit", "電費單上的繳費期限（dueDate）".into());
+            }
+        } else if received.is_some() && !done && b.due_date.is_none() && calendar_plan::is_payment_doc(&doc) {
+            pending.push(json!({ "kind": "billPaymentDue", "billId": b.id, "stationId": b.station_id, "stationName": station_name,
+                "title": format!("{}（{station_name}，期 {period}）", doc_label(&doc)), "nextStep": next,
+                "reason": "單上沒有繳費期限，不推定逾期", "source": { "type": "energyBill", "id": b.id } }));
+        }
+    }
+
+    // 預估：同組下一期起，到查詢範圍結束為止。
+    for ((sid, meter, doc), rows) in groups {
+        if !station_ok(Some(sid)) {
+            continue;
+        }
+        let st = &stations[&sid];
+        let samples: Vec<Sample> = rows.iter().map(|r| r.0).collect();
+        let usable = calendar_plan::usable_samples(&samples);
+        let Some(last) = usable.last().copied() else { continue };
+        let interval = interval_months(&st.schedule, &usable);
+        let Some(interval) = interval else {
+            pending.push(json!({ "kind": "billForecast", "stationId": sid, "stationName": st.name, "title": format!("{}（{}）", doc_label(&doc), st.name),
+                "nextStep": { "key": "setup", "label": "待補應收週期（月或雙月）", "done": false },
+                "reason": "歷史期距不一致，又沒有設定應收週期，不出預估", "source": { "type": "energyStation", "id": sid } }));
+            continue;
+        };
+        let mut target = last.period_end;
+        for _ in 0..24 {
+            let Some(next) = calendar_plan::add_period(target, interval) else { break };
+            target = next;
+            match calendar_plan::forecast(&samples, target) {
+                Outcome::Forecast(fc) => {
+                    if fc.date > to {
+                        break;
+                    }
+                    if fc.date < from {
+                        continue;
+                    }
+                    let mut v = base(Some(sid));
+                    let o = v.as_object_mut().unwrap();
+                    o.insert("id".into(), json!(format!("billForecast:{sid}:{meter}:{doc}:{target}")));
+                    o.insert("date".into(), json!(day(fc.date)));
+                    o.insert("kind".into(), json!("billForecast"));
+                    o.insert(
+                        "title".into(),
+                        json!(format!("預估收到 {}（{}{}）", doc_label(&doc), st.name, if fc.confidence == "low" { "，低信心" } else { "" })),
+                    );
+                    o.insert("status".into(), json!("estimated"));
+                    o.insert("dateType".into(), json!("estimated"));
+                    o.insert("basis".into(), json!(fc.basis));
+                    o.insert("forecast".into(), fc.to_json());
+                    o.insert("period".into(), json!(format!("期末 {target}")));
+                    o.insert("docType".into(), json!(doc));
+                    o.insert("meter".into(), json!(meter));
+                    o.insert(
+                        "nextStep".into(),
+                        json!({ "key": "await", "label": "等待來信；收到後校對", "done": false }),
+                    );
+                    o.insert("editable".into(), json!(false));
+                    o.insert("source".into(), json!({ "type": "energyStation", "id": sid }));
+                    items.push(v);
+                }
+                Outcome::Unstable { sample_count } => {
+                    pending.push(json!({ "kind": "billForecast", "stationId": sid, "stationName": st.name, "title": format!("{}（{}）", doc_label(&doc), st.name),
+                        "nextStep": { "key": "check25", "label": "依 25 日檢查追蹤", "done": false },
+                        "reason": format!("最近 {sample_count} 期到件月份分布不穩，不出預估"), "source": { "type": "energyStation", "id": sid } }));
+                    break;
+                }
+                Outcome::NoHistory => break,
+            }
+        }
+    }
+    // 沒有任何收信歷史、也沒設定 25 日檢查的啟用案場：列待補設定。
+    let with_history: HashSet<i64> = bills.iter().filter(|b| mail.contains_key(&b.id)).filter_map(|b| b.station_id).collect();
+    let mut ids: Vec<&i64> = stations.keys().collect();
+    ids.sort();
+    for sid in ids {
+        let st = &stations[sid];
+        if with_history.contains(sid) || st.schedule["state"] == "active" || !station_ok(Some(*sid)) || st.category.as_deref() == Some("業主自建案") {
+            continue;
+        }
+        pending.push(json!({ "kind": "billForecast", "stationId": sid, "stationName": st.name, "title": format!("收單時程（{}）", st.name),
+            "nextStep": { "key": "setup", "label": "待補收單設定（首次期別、月或雙月）", "done": false },
+            "reason": "沒有收信歷史，也沒有設定 25 日檢查", "source": { "type": "energyStation", "id": sid } }));
+    }
+    Ok(())
+}
+
+/// 單上有明確自動扣款的欄位才算自扣（不推定）。
+fn auto_debit_evidence(b: &BillRow) -> bool {
+    ["paymentMethod", "autoDebit", "debitAccount"].iter().any(|k| {
+        b.detail_fields.get(*k).is_some_and(|v| v == &json!(true) || v.as_str().is_some_and(|s| s.contains("扣款") || s.contains("代繳") || s == "autoDebit"))
+    })
+}
+
+/// 應收週期：已設定的 B03 週期優先；否則看歷史期距（全為 1 或全為 2 個月才算）。
+fn interval_months(schedule: &Value, samples: &[Sample]) -> Option<u32> {
+    if schedule["state"] == "active" {
+        if let Some(n) = schedule["intervalMonths"].as_u64().filter(|n| *n == 1 || *n == 2) {
+            return Some(n as u32);
+        }
+    }
+    use chrono::Datelike;
+    let gaps: Vec<i32> = samples
+        .windows(2)
+        .map(|w| (w[1].period_end.year() * 12 + w[1].period_end.month() as i32) - (w[0].period_end.year() * 12 + w[0].period_end.month() as i32))
+        .collect();
+    match gaps.first() {
+        // 只有一期又沒設定週期：不猜月或雙月。
+        None => None,
+        Some(&g) if (g == 1 || g == 2) && gaps.iter().all(|x| *x == g) => Some(g as u32),
+        _ => None,
+    }
+}
+
+pub fn check_dates(from: Option<NaiveDate>, to: Option<NaiveDate>) -> ApiResult<(NaiveDate, NaiveDate)> {
+    match (from, to) {
+        (Some(a), Some(b)) => Ok((a, b)),
+        _ => Err(err(400, "range_required")),
+    }
+}
