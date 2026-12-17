@@ -7,7 +7,7 @@ import RefreshIcon from '@mui/icons-material/Refresh';
 import { EnergyPageFrame } from './shared';
 import { EmptyState, FilterPills, PageHeader, SectionCard, StatusPill } from './uiKit';
 
-type Task = { id:number; subject:string; stationName?:string; state:string; attempt:number; updatedAt:string; result?:{pending?:string[];reason?:string;status?:string}; history?:unknown[] };
+type Task = { id:number; subject:string; stationName?:string; state:string; attempt:number; updatedAt:string; result?:{submission?:{receipt?:string};pending?:string[];reason?:string;status?:string}; history?:unknown[] };
 const labels:Record<string,string>={submitted:'已送出 EF，待主管審核。',submitting:'正在送出 EF，請勿重複操作。',submission_unknown:'EF 送出結果未確認；請查核 EF，系統不會自動重送。',queued:'等待工具取件',claimed:'正在填寫',awaiting_manual_submit:'已填寫，待人工檢查',needs_attention:'需協助',superseded:'來源已更新',closed:'已結束本次交接',cancelled:'已取消'};
 type Group='all'|'attention'|'manual'|'active'|'ended';
 const GROUPS:{key:Group;label:string}[]=[{key:'all',label:'全部'},{key:'attention',label:'需協助'},{key:'manual',label:'待人工檢查'},{key:'active',label:'進行中'},{key:'ended',label:'已結束'}];
@@ -37,6 +37,7 @@ export default function EfTasksPage(){
    title={<Box component="span" sx={{overflowWrap:'anywhere'}}>#{row.id} {row.stationName||row.subject}</Box>}
    meta={<StatusPill state={row.state} tone={groupOf(row.state)==='attention'?'todo':groupOf(row.state)==='manual'?'wait':groupOf(row.state)==='ended'?(row.state==='submitted'?'ok':'muted'):'others'} label={labels[row.state]||row.state}/>}>
    <Typography variant="body2" color="text.secondary">第 {row.attempt} 次執行 · {row.updatedAt}</Typography>
+   {row.state==='submitted'&&row.result?.submission?.receipt&&<Typography>EF 單號 {row.result.submission.receipt}</Typography>}
    {(row.result?.pending||[]).map((p,i)=><Alert severity="warning" key={i} sx={{my:1}}>{p}</Alert>)}
    {row.result?.reason&&<Typography color="error" sx={{overflowWrap:'anywhere'}}>{row.result.reason}</Typography>}
    <Stack direction="row" gap={1} mt={1} flexWrap="wrap" sx={{rowGap:1}}>

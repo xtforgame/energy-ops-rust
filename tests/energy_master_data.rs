@@ -1082,7 +1082,7 @@ async fn masters_independent_unknown_meter() {
 /// 卡 20261125-2334：合約綁電費計算代號／租金算法代號／付款方式代號，存檔時依代號建工作流綁定；
 /// 後補電號那一刻自動補上之前綁不到的流程；租金試算依代號核對 kind。
 /// S1：三欄存讀、400（bad_bill_code／bad_rent_calc_code／bad_rent_pay_code）、三欄全空照存。
-/// S2：四代號綁定結果（含 E-B／E-D 同線只建一條、E-C 裝天能組審核）、重存全 alreadyBound、R-B 配 kind 422/200。
+/// S2：四代號綁定結果（含 E-B／E-D 同線只建一條、E-C 裝共用電費審核）、重存全 alreadyBound、R-B 配 kind 422/200。
 /// S3：沒有電號先回 noMeter，後補電號自動補綁且回應帶 workflowBindings；案場已有主電號不覆蓋。
 #[actix_web::test]
 async fn contract_codes_workflow_bind() {
@@ -1146,7 +1146,7 @@ async fn contract_codes_workflow_bind() {
     let listed = expect_status!(app.get(&owner, &format!("{base}/contracts")).await, 200);
     assert!(listed["items"].as_array().unwrap().iter().any(|c| c["id"] == empty_id), "{listed}");
 
-    // ── S2：四代號綁定結果、E-C 裝天能組審核、重存全 alreadyBound、R-B 配 kind 422/200 ──
+    // ── S2：四代號綁定結果、E-C 裝共用電費審核、重存全 alreadyBound、R-B 配 kind 422/200 ──
     let created = expect_status!(
         app.post(
             &owner,
@@ -1178,15 +1178,15 @@ async fn contract_codes_workflow_bind() {
     assert_eq!(find("E-D")["result"], "alreadyBound", "E-B／E-D 同線只建一條：{created}");
     assert_eq!(find("E-D")["workflowKey"], "utility-bill", "{created}");
 
-    // E-C 裝好天能組審核。
+    // E-C 裝好共用電費審核。
     let tianneng: i64 = app
         .scalar_i64(&format!(
-            "SELECT COUNT(*) FROM tbl_energy_workflow_definition WHERE organization_id = {org} AND key = 'tianneng-data-review' AND status = 'published' AND deleted_at IS NULL"
+            "SELECT COUNT(*) FROM tbl_energy_workflow_definition WHERE organization_id = {org} AND key = 'retailer-bill-data-review' AND status = 'published' AND deleted_at IS NULL"
         ))
         .await;
-    assert_eq!(tianneng, 1, "E-C 要裝好天能組審核");
+    assert_eq!(tianneng, 1, "E-C 要裝好共用電費審核");
     let dept: i64 =
-        app.scalar_i64(&format!("SELECT COUNT(*) FROM tbl_energy_department WHERE organization_id = {org} AND key = 'tianneng-reviewers'")).await;
+        app.scalar_i64(&format!("SELECT COUNT(*) FROM tbl_energy_department WHERE organization_id = {org} AND key = 'bill-reviewers'")).await;
     assert_eq!(dept, 1);
 
     let bindings_list = expect_status!(app.get(&owner, &format!("{base}/stations/{station}/bindings")).await, 200);
@@ -1366,4 +1366,41 @@ async fn manual_station_meter_required_plan_a() {
     );
     assert_eq!(edited["name"], "舊案場（示範，改名）", "{edited}");
     assert!(edited["customerNumber"].is_null(), "{edited}");
+}
+
+#[actix_web::test]
+async fn finance_overview_receipts_serial_and_labels(){
+    let Fx{app,org,station,owner,other_owner,..}=fixture().await;
+    let base=app.e(org,"");
+    let url=format!("{base}/receipt-register");
+    let page=expect_status!(app.get(&owner,&format!("{base}/contracts?offset=1")).await,200);
+    assert_eq!(page["items"],json!([]));
+    app.exec_sql(&format!("UPDATE tbl_energy_station SET data=jsonb_set(data,'{{plantNo}}',to_jsonb('14011'::text)) WHERE id={station}")).await;
+    let rows=expect_status!(app.get(&owner,&url).await,200);
+    let rows=rows.as_array().unwrap();
+    assert!(rows.iter().any(|r|r["id"]==station&&r["bills"][0]["received"].is_null()&&r["bills"][0]["id"].is_number()));
+    assert!(rows.iter().any(|r|r["bills"]==json!([])));
+    assert_ne!(app.get(&other_owner,&url).await.0,200);
+    let sub=expect_status!(app.post(&owner,&format!("{base}/landowners"),json!({"name":"京承","partyType":"subsidiary","code":"JC"})).await,200);
+    app.exec_sql(&format!("UPDATE tbl_energy_station SET project_code='105RJC0007' WHERE id={station}")).await;
+    let changed=expect_status!(app.patch(&owner,&format!("{base}/stations/{station}"),json!({"name":"必翔1"})).await,200);
+    assert_eq!(changed["projectCode"],"105RJC0007");
+    let url=format!("{base}/stations");
+    let body=|n:i32|json!({"name":format!("本地測試{n}"),"customerNumber":format!("NO-METER-0{n}"),"siteType":"ground","gridDate":"2026-10-01","spvPayeeId":sub["id"]});
+    let (a,b)=tokio::join!(app.post(&owner,&url,body(1)),app.post(&owner,&url,body(2)));
+    assert_eq!((a.0.as_u16(),b.0.as_u16()),(200,200),"{:?} {:?}",a.1,b.1);
+    let mut codes=vec![a.1["projectCode"].clone(),b.1["projectCode"].clone()];
+    codes.sort_by_key(|x|x.to_string());
+    assert_eq!(codes,vec![json!("115LJC0008"),json!("115LJC0009")]);
+    let mut dup=body(3);dup["serialNo"]=json!(8);expect_status!(app.post(&owner,&url,dup).await,409);
+    app.exec_sql(&format!(r#"INSERT INTO tbl_energy_station_rent_rule(organization_id,station_id,status,rule,lease_evidence) VALUES ({org},{station},'pending','{{"calculationType":"fixed"}}','{{}}')"#)).await;
+    let cat=format!("{base}/rule-catalogue");
+    let list=expect_status!(app.get(&owner,&cat).await,200);
+    let row=list.as_array().unwrap().iter().find(|r|r["sid"]==station).unwrap();
+    assert_eq!(row["plant"],"14011");assert_eq!(row["project"],"105RJC0007");
+    let label=format!("{cat}/label");let change=json!({"rows":[row],"name":"固定年租"});
+    expect_status!(app.post(&owner,&label,change.clone()).await,200);
+    expect_status!(app.post(&owner,&label,change).await,409);
+    let after=expect_status!(app.get(&owner,&cat).await,200);
+    assert!(after.as_array().unwrap().iter().any(|r|r["alias"]=="固定年租"&&r["version"]==1&&r["rule"]==row["rule"]));
 }

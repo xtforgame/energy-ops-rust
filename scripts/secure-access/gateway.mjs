@@ -32,7 +32,7 @@ const cookie=(key,value,seconds)=>'__Host-'+key+'='+value+'; Secure; HttpOnly; S
 const getCookie=(r,key)=>r.headers.cookie?.split(/;\s*/).find(v=>v.startsWith('__Host-'+key+'='))?.split('=')[1];
 const fail=(res,status)=>{if(res.headersSent)return res.destroy();res.writeHead(status,{'content-type':'application/json'});res.end(JSON.stringify({code:'access_denied'}));};
 const policies={
-  intake:/^(GET (ingest-batches\/\d+|bills\/\d+(\/(easyflow-application|rent-payment))?|stations\/\d+\/rent-payment|archive\/(config|tasks))|POST (ingest-batches(\/\d+\/(mail-source|attachments|recognize))?|archive\/tasks\/\d+\/(claim|report)))$/,
+  intake:/^(GET (ingest-batches\/\d+|bills\/\d+(\/(easyflow-application|rent-payment))?|stations\/\d+\/rent-payment|archive\/(config|tasks|rent))|POST (ingest-batches(\/\d+\/(mail-source|attachments|recognize))?|archive\/(heartbeat|mail-audit|rent\/result)|archive\/tasks\/\d+\/(claim|report)))$/,
   ef:/^(GET ef-tasks|POST ef-tasks\/(claim|\d+(\/resolve)?))$/
 };
 export function gateway(config,transport){

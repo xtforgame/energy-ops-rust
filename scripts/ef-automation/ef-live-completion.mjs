@@ -55,6 +55,14 @@ export async function uploadEfAttachments(context,form,files,username,{beforeAct
   }
   if(!verified)throw Error('attachment_ambiguous_do_not_retry');
  }
+ // EF_CLOSE_ATTACHMENT_V1
+ if(list.page()===form.page()){
+  await beforeAction();
+  const close=list.locator('input#btnClose[type=button]');
+  if(await close.count()!==1)throw Error('attachment_close_not_unique');
+  await close.click({timeout:5000});
+  await form.locator('#MasterPage_btnCreateToolSendForm').click({trial:true,timeout:5000}).catch(()=>{throw Error('form_still_blocked_after_attachment_close')});
+ }
  return {status:'verified',count:files.length,form:code,owner:username};
 }
 // On failure gather only relevant visible grid structure and numeric totals, not credentials or hidden fields.

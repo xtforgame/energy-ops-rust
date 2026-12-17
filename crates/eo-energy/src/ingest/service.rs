@@ -269,11 +269,30 @@ async fn find_installment(tx: &mut Tx<'_>, org_id: i64, ex: &ExtractedDepositReq
     Ok(if rows.len() == 1 { rows.into_iter().next() } else { None })
 }
 
+// Require explicit non-bill evidence on every page. Never infer from the filename.
+fn retained_document(raw:&Value)->Option<&'static str> {
+    if eo_domain::invoice_pairing::is_transfer_notice(raw) { return Some("台電轉供繳款通知單"); }
+    let mut kind=None;
+    for page in raw.pointer("/record/sourcePages")?.as_array()? {
+        let text:String=page["text"].as_str()?.chars().filter(|c|!c.is_whitespace()).collect();
+        if ["售電電費單","電費通知單","購售電通知單","電費清單","費用清單","購電計費通知書","抄表日","租金計算表","繳費通知單","電費單名稱"].iter().any(|k|text.contains(k)){return None}
+        let head:String=text.chars().take(120).collect();
+        let current=if head.contains("電子發票證明聯") && text.contains("發票號碼") && text.contains("買方") && text.contains("統一編號") {
+            "電子發票"
+        } else if ["租賃契約","合約書","契約書","增補協議書","變更協議書"].iter().any(|k|head.contains(k)) && text.contains("甲方") && text.contains("乙方") {
+            "合約"
+        } else {return None};
+        if kind.is_some_and(|k|k!=current){return None}
+        kind=Some(current);
+    }
+    kind
+}
+
 /// 分類 → 抽取 → 寫回某一筆 item（新建或既有）。抽取失敗時那一份標 `failed`，不讓整批倒。
 async fn classify_into_item(tx: &mut Tx<'_>, ctx: &Ctx, item: &ItemRow, ocr_raw: &Value) -> ApiResult<ItemRow> {
     if item.execution_id.is_some() { return Err(err(409,"submitted_item_cannot_be_rerecognized")); }
-    if item.bill_id.is_none() && eo_domain::invoice_pairing::is_supporting_fee_list(ocr_raw) {
-        let data=merge(&item.data,json!({"ocrRaw":ocr_raw,"invoiceSupportingDocument":true,"classifyReason":"台電轉供費用清單，保留為開票佐證附件；自動供同電號、同期天能開票配對，不另建付款單或租金收入。"}));
+    if item.bill_id.is_none() && item.installment_id.is_none() && eo_domain::invoice_pairing::is_supporting_fee_list(ocr_raw) {
+        let data=merge(&item.data,json!({"ocrRaw":ocr_raw,"invoiceSupportingDocument":true,"retainedKind":null,"classifyReason":"台電轉供費用清單，保留為開票佐證附件；自動供同電號、同期天能開票配對，不另建付款單或租金收入。"}));
         let row=sqlx::query_as(&format!("UPDATE tbl_energy_ingest_item SET status='supporting',doc_type='unclassified',workflow_key=NULL,error_message=NULL,data=$2 WHERE id=$1 RETURNING {ITEM_COLS}"))
           .bind(item.id).bind(data).fetch_one(&mut **tx).await?;
         recompute_batch_status(tx,item.batch_id).await?;
@@ -284,6 +303,18 @@ async fn classify_into_item(tx: &mut Tx<'_>, ctx: &Ctx, item: &ItemRow, ocr_raw:
     let ocr_raw = reconciled.as_ref().unwrap_or(ocr_raw);
     let mapped = eo_domain::retailer_bills::recognize_greenet_source(ocr_raw);
     let ocr_raw = mapped.as_ref().unwrap_or(ocr_raw);
+    if let Some(kind)=retained_document(ocr_raw).filter(|_|item.bill_id.is_none() && item.installment_id.is_none() && item.data["splitDocument"]!=true) {
+        let transfer = kind == "台電轉供繳款通知單";
+        let reason = if transfer {
+            "台電轉供繳款通知單，已保留為佐證，無須送審。單獨收到時不依月份推定案場，未自動併入開票附件。".to_string()
+        } else { format!("{kind}，已保留原檔，無須送審，不建立電費、租金或 EF 任務。") };
+        let data=merge(&item.data,json!({"ocrRaw":ocr_raw,"retainedKind":kind,"invoiceSupportingDocument":transfer,
+            "classifyReason":reason}));
+        let row=sqlx::query_as(&format!("UPDATE tbl_energy_ingest_item SET status='supporting',doc_type='unclassified',workflow_key=NULL,error_message=NULL,data=$2 WHERE id=$1 RETURNING {ITEM_COLS}"))
+          .bind(item.id).bind(data).fetch_one(&mut **tx).await?;
+        recompute_batch_status(tx,item.batch_id).await?;
+        return Ok(row);
+    }
     let cls = energy_document_classifier(ocr_raw);
     let workflow_key = cls.workflow_key.clone().or_else(|| doc_type_to_workflow(cls.doc_type).map(String::from));
     let data = merge(
@@ -760,7 +791,7 @@ async fn resolve_flows(
     base: &Value,
 ) -> ApiResult<Vec<FlowToStart>> {
     if is_bill_doc_type(doc_type.as_str()) {
-        let definition = workflow::definition::ensure_bill_data_review_group(tx, ctx, base["reviewGroup"].as_str().ok_or_else(||err(409,"review_group_required"))?).await?;
+        let definition = workflow::definition::ensure_bill_data_review_group(tx, ctx, doc_type == EnergyDocType::RetailerSale).await?;
         return Ok(vec![FlowToStart { workflow_key: definition.key.clone(), definition: Some(definition), attributes: base.clone() }]);
     }
     let flows = workflow::resolve_flow_rows(tx, &ctx.access, station_key, station_id, doc_type, business_date).await?;
@@ -964,6 +995,7 @@ pub fn item_view(i: &ItemRow) -> Value {
         "workflowKey": if is_bill_doc_type(i.doc_type.as_deref().unwrap_or_default()) && i.status != "submitted" { Some("bill-data-review") } else { i.workflow_key.as_deref() },
         // 只為了顯示，前端也不可以拿它當門檻。
         "classifyConfidence": i.classify_confidence.map(|c| c.to_string()),
+        "retainedKind": d.get("retainedKind"),
         "classifyReason": d.get("classifyReason").cloned().unwrap_or(Value::Null),
         "rentalWorksheet": d.get("rentalWorksheet").cloned().unwrap_or(json!(false)),
         "splitDocument": d.get("splitDocument").cloned().unwrap_or(json!(false)),
@@ -1022,7 +1054,7 @@ pub async fn list_batches(tx: &mut Tx<'_>, access: &OrgAccess, limit: Option<i64
             .bind(&ids)
             .fetch_all(&mut **tx)
             .await?;
-    let summaries:Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_object('batchId',i.batch_id,'itemId',i.id,'filename',i.original_filename,'attachmentId',i.attachment_id,'billId',i.bill_id,'stationName',s.name,'customerNumber',b.customer_number_raw,'periodStart',b.billing_period_start,'periodEnd',b.billing_period_end,'reviewStatus',b.review_status,'approvalState',b.approval_state,'status',i.status) FROM tbl_energy_ingest_item i LEFT JOIN tbl_energy_bill b ON b.id=i.bill_id AND b.organization_id=i.organization_id AND b.deleted_at IS NULL LEFT JOIN tbl_energy_station s ON s.id=b.station_id AND s.organization_id=i.organization_id AND s.deleted_at IS NULL WHERE i.batch_id=ANY($1) AND i.organization_id=$2 AND i.deleted_at IS NULL ORDER BY i.id")
+    let summaries:Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_object('batchId',i.batch_id,'itemId',i.id,'retainedKind',i.data->>'retainedKind','filename',i.original_filename,'attachmentId',i.attachment_id,'billId',i.bill_id,'stationName',s.name,'customerNumber',b.customer_number_raw,'periodStart',b.billing_period_start,'periodEnd',b.billing_period_end,'reviewStatus',b.review_status,'approvalState',b.approval_state,'status',i.status) FROM tbl_energy_ingest_item i LEFT JOIN tbl_energy_bill b ON b.id=i.bill_id AND b.organization_id=i.organization_id AND b.deleted_at IS NULL LEFT JOIN tbl_energy_station s ON s.id=b.station_id AND s.organization_id=i.organization_id AND s.deleted_at IS NULL WHERE i.batch_id=ANY($1) AND i.organization_id=$2 AND i.deleted_at IS NULL ORDER BY i.id")
       .bind(&ids).bind(access.org_id()).fetch_all(&mut **tx).await?;
     let user_ids: Vec<i64> = crate::common::uniq(rows.iter().filter_map(|r| r.submitted_by_user_id));
     let names = user_names(tx, &user_ids).await?;
@@ -1036,7 +1068,7 @@ pub async fn list_batches(tx: &mut Tx<'_>, access: &OrgAccess, limit: Option<i64
             let mut wf = Map::new();
             for i in &mine {
                 if i.data["splitDocument"].as_bool()==Some(true) { continue; }
-                let k = i.workflow_key.clone().filter(|k| !k.is_empty()).unwrap_or_else(|| "unclassified".into());
+                let k = if i.status=="supporting" {"supporting".into()} else {i.workflow_key.clone().filter(|k| !k.is_empty()).unwrap_or_else(|| "unclassified".into())};
                 let n = wf.get(&k).and_then(Value::as_u64).unwrap_or(0) + 1;
                 wf.insert(k, json!(n));
             }

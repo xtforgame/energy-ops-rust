@@ -136,6 +136,27 @@ async fn blocks_advance_until_attachment_and_field_present_but_not_side_effect()
     assert_eq!((status.as_str(), node.as_deref()), ("completed", Some("end")));
 }
 
+#[actix_web::test]
+async fn split_source_satisfies_both_reviews_but_not_unrelated_bill() {
+    let fx = fixture(|_| {}).await;
+    let (first, _) = fx.start().await;
+    let (last, _) = fx.start().await;
+    let (other, _) = fx.start().await;
+    let (s, up) = fx.upload(last, "shared.pdf", "application/pdf", PDF, "source").await;
+    assert_eq!(s, 200, "{up}");
+    let source: i64 = sqlx::query_scalar("SELECT id FROM tbl_energy_attachment WHERE execution_id=$1")
+        .bind(last).fetch_one(&fx.app.core.pool).await.unwrap();
+    sqlx::query("UPDATE tbl_energy_bill SET source_attachment_id=$1 WHERE id IN ($2,$3)")
+        .bind(source).bind(bill_id_of(&fx,first).await).bind(bill_id_of(&fx,last).await)
+        .execute(&fx.app.core.pool).await.unwrap();
+    for (exec, met) in [(first,true),(last,true),(other,false)] {
+        let v = expect_status!(fx.app.get(&fx.operator, &fx.u(&format!("/executions/{exec}/actions"))).await, 200);
+        assert_eq!(v["requirements"].as_array().unwrap().iter().find(|r| r["type"]=="attachment").unwrap()["met"],met);
+        let rows = expect_status!(fx.app.get(&fx.operator, &fx.u(&format!("/executions/{exec}/attachments"))).await, 200);
+        assert_eq!(rows["items"].as_array().unwrap().len(),usize::from(met));
+    }
+}
+
 async fn bill_id_of(fx: &Fx, exec: i64) -> i64 {
     let subject_id: String = sqlx::query_scalar("SELECT subject_id FROM tbl_energy_workflow_execution WHERE id = $1").bind(exec).fetch_one(&fx.app.core.pool).await.unwrap();
     subject_id.parse().unwrap()

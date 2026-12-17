@@ -14,6 +14,7 @@ interface RowResult {
   skipped: boolean;
   pending: string[];
   stationAction?: string;
+  stationChanges?: {numbering?: {gridDate:string;projectCode:string;serialNo:number}};
   contractAction?: string;
   landowners?: Array<{ name: string; action: string }>;
 }
@@ -161,7 +162,7 @@ const CoreTableImportDialog: React.FC<Props> = ({ open, onClose, base, onDone })
                   {visibleRows.map((r) => (
                     <TableRow key={r.row} data-testid="core-table-import-row">
                       <TableCell>{r.row}</TableCell>
-                      <TableCell>{r.station}</TableCell>
+                      <TableCell>{r.station}{r.stationChanges?.numbering && <div>補入組碼資料　{r.stationChanges.numbering.projectCode} · 併網 {r.stationChanges.numbering.gridDate} · 序號 {r.stationChanges.numbering.serialNo}</div>}</TableCell>
                       <TableCell>{r.skipped ? '—' : r.stationAction}</TableCell>
                       <TableCell>{r.skipped ? '—' : r.contractAction}</TableCell>
                       <TableCell>

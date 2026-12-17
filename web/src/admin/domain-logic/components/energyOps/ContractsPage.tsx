@@ -1,3 +1,6 @@
+import {ContractBatch} from './ContractBatch';
+import { RuleCatalogue, type Entry, related, formula } from './RuleCatalogue';
+import { taiwanToday } from './calendarModel';
 import { FormDisclosure } from './FieldTierViews';
 import * as React from 'react';
 import {
@@ -95,21 +98,39 @@ const ContractsPage: React.FC = () => {
   const [uploading, setUploading] = React.useState(false);
   const fileRef = React.useRef<HTMLInputElement>(null);
 
+  const [entries, setEntries] = React.useState<Entry[]>([]);
+  const [issue, setIssue] = React.useState('');
+  const request = React.useRef(0);
   const load = React.useCallback(async () => {
-    if (!orgId) { setRows([]); setDenied(false); return; }
-    setLoading(true); setDenied(false);
+    const ticket = ++request.current;
+    if (!orgId) { setRows([]); setEntries([]); setDenied(false); return; }
+    setLoading(true); setDenied(false); setIssue('');
     try {
-      const { data } = await energyHttp.get(`${base}/contracts`, {
-        params: keyword.trim() ? { q: keyword.trim() } : {},
-      });
-      setRows(Array.isArray(data) ? data : []);
+      const all = new Map<number,ContractRow>();
+      for (let offset = 0; ; offset += 200) {
+        const {data} = await energyHttp.get(base+'/contracts',{params:{limit:200,offset}});
+        if (ticket !== request.current) return;
+        if (!Array.isArray(data)) throw Error('合約清單格式異常');
+        const count=all.size;
+        for (const row of data) all.set(row.id,row);
+        if (data.length < 200) break;
+        if (all.size===count) throw Error('合約分頁未更新');
+      }
+      setRows([...all.values()]);
+      try {
+        const {data}=await energyHttp.get(base+'/rule-catalogue');
+        if(ticket!==request.current)return;
+        if(!Array.isArray(data)) throw Error();
+        setEntries(data);
+      } catch {if(ticket===request.current){setEntries([]);setIssue('租金規則及持有公司載入失敗，請重新整理。');}}
     } catch (e: any) {
+      if(ticket!==request.current)return;
+      setRows([]);setEntries([]);setIssue('合約載入失敗，請重新整理。');
       if (e?.response?.status === 403) setDenied(true);
       else notify(apiErrorCode(e) || e?.message || 'load failed', { type: 'error' });
-    } finally {
-      setLoading(false);
-    }
-  }, [orgId, base, keyword, notify]);
+    } finally {if(ticket===request.current)setLoading(false);}
+  }, [orgId, base, notify]);
+  React.useEffect(()=>{setRows([]);setEntries([]);setOpen(false);return ()=>{request.current++;};},[base]);
 
   const loadOptions = React.useCallback(async () => {
     if (!orgId) return;
@@ -212,11 +233,14 @@ const ContractsPage: React.FC = () => {
     }
   };
 
-  const today = new Date().toISOString().slice(0, 10);
+  const today = taiwanToday();
+  const ownersFor=(c:ContractRow)=>[...new Set(entries.filter(e=>c.stations.some(st=>st.id===e.sid)).map(e=>e.spv).filter(Boolean))].join('、');
+  const namesFor=(c:ContractRow)=>[...new Set(entries.filter(e=>e.rule&&related(e,c)).map(e=>e.alias||e.rule?.ruleName||formula(e.rule!)))].join('、');
+  const matches=(c:ContractRow)=>!keyword.trim()||[c.contractNo,c.landownerName,...(c.landowners??[]).map(l=>l.name),...c.stations.map(st=>st.name),ownersFor(c),namesFor(c)].join(' ').toLowerCase().includes(keyword.trim().toLowerCase());
   const validityOf = (r: ContractRow): Validity => (r.validFrom && r.validFrom > today ? 'future' : r.validTo && r.validTo < today ? 'expired' : 'active');
   const vcount = { active: 0, future: 0, expired: 0 } as Record<Validity, number>;
   rows.forEach((r) => { vcount[validityOf(r)] += 1; });
-  const shown = rows.filter((r) => validity === 'all' || validityOf(r) === validity);
+  const shown = rows.filter((r) => matches(r) && (validity === 'all' || validityOf(r) === validity));
 
   return (
     <EnergyPageFrame orgId={orgId} denied={denied} loading={loading}>
@@ -230,6 +254,7 @@ const ContractsPage: React.FC = () => {
           <Tooltip title={translate('ra.action.refresh')}>
             <span><IconButton onClick={load} disabled={loading} aria-label={translate('ra.action.refresh')}><RefreshIcon /></IconButton></span>
           </Tooltip>
+          {canManage && !issue && rows.length>0 && <ContractBatch key={base} base={base} rows={rows} reload={load}/>}
           {canManage ? (
             <Button variant="contained" startIcon={<AddIcon />} onClick={openCreate} data-testid="contract-new">
               {translate('energy.contracts.newContract')}
@@ -239,11 +264,12 @@ const ContractsPage: React.FC = () => {
           )}
         </>}
       />
+      {issue ? <Typography color="error">{issue}</Typography> : orgId && !loading && !denied && <RuleCatalogue key={base} org={Number(orgId)} base={base} rows={rows} entries={entries} open={openEdit} manage={canManage} reload={load}/>}
       <OutlinedFields>
         <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 1.5, mb: 1.5, minWidth: 0 }}>
           <TextField
             sx={{ width: { xs: '100%', sm: 280 } }}
-            label={translate('energy.contracts.search')}
+            label={translate('energy.contracts.search')} helperText="可查案場、持有公司及規則名稱"
             value={keyword}
             onChange={(e) => setKeyword(e.target.value)}
             inputProps={{ 'data-testid': 'contract-search' }}
@@ -290,7 +316,11 @@ const ContractsPage: React.FC = () => {
                   </TableCell>
                   <TableCell>{r.contractType || '—'}</TableCell>
                   <TableCell sx={{ overflowWrap: 'anywhere' }}>{(r.landowners?.length ? r.landowners.map((l) => l.name).join('、') : r.landownerName) || '—'}</TableCell>
-                  <TableCell sx={{ overflowWrap: 'anywhere' }}>{r.stations.map((s) => s.name).join('、') || '—'}</TableCell>
+                  <TableCell sx={{ overflowWrap: 'anywhere' }}>{r.stations.map((s) => s.name).join('、') || '—'}
+                    <Typography variant="body2">持有公司　{ownersFor(r)||'待確認'}</Typography>
+                    <Typography variant="body2" color="text.secondary">{r.rentCalcCode && RENT_CALC_CODE_NAMES[r.rentCalcCode]}</Typography>
+                    {(namesFor(r)||r.paymentTerms)&&<details><summary>相關規則與付款條件</summary>{namesFor(r)}<div>{r.paymentTerms}</div></details>}
+                  </TableCell>
                   <TableCell sx={{ whiteSpace: { md: 'nowrap' }, fontVariantNumeric: 'tabular-nums' }}>
                     <Box>{r.validFrom}～{r.validTo || '—'}</Box>
                     <Typography variant="caption" color="text.secondary">{translate('energy.contracts.signedOn')} {r.signedOn || '—'}</Typography>

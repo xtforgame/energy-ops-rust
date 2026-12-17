@@ -14,6 +14,7 @@ pub mod rent_groups;
 pub mod mail_dates;
 pub mod rent_schedule;
 pub mod rent_rules;
+mod finance_overview;
 mod rent_recipients;
 pub mod route;
 pub mod service;
@@ -54,8 +55,12 @@ impl eo_platform::azldi::Plugin for IngestPlugin {
 #[async_trait::async_trait]
 impl AppPlugin for IngestPlugin {
     fn configure_routes(&self, cfg: &mut RouteRegistrar<'_>, _self_arc: &Arc<dyn AppPlugin>) {
+        cfg.get(&path("/archive/rent"), web::get().to(archive::rent_next));
+        cfg.post(&path("/archive/rent/result"), web::post().to(archive::rent_result));
+        cfg.post(&path("/archive/mail-audit"), web::post().to(archive::mail_audit));
         cfg.get(&path("/archive/config"), web::get().to(archive::get_config));
         cfg.post(&path("/archive/config"), web::post().to(archive::save_config));
+        cfg.post(&path("/archive/heartbeat"), web::post().to(archive::pulse));
         cfg.get(&path("/archive/tasks"), web::get().to(archive::list));
         cfg.post(&path("/archive/tasks/{attachmentId}/claim"), web::post().to(archive::claim));
         cfg.post(&path("/archive/tasks/{attachmentId}/report"), web::post().to(archive::report));
@@ -66,6 +71,9 @@ impl AppPlugin for IngestPlugin {
         cfg.post(&path("/bills/ingest"), web::post().to(h::ingest_bill));
         cfg.get(&path("/stations/{stationId}/rent-payment"), web::get().to(rent_payment::get_station));
         cfg.post(&path("/stations/{stationId}/rent-payment/application"), web::post().to(rent_cases::save));
+        cfg.get(&path("/receipt-register"), web::get().to(finance_overview::receipts));
+        cfg.get(&path("/rule-catalogue"), web::get().to(finance_overview::catalogue));
+        cfg.post(&path("/rule-catalogue/label"), web::post().to(finance_overview::label));
         cfg.get(&path("/stations/{stationId}/rent-rules"), web::get().to(rent_rules::list));
         cfg.post(&path("/stations/{stationId}/rent-rules"), web::post().to(rent_rules::save));
         cfg.post(&path("/stations/{stationId}/rent-rules/{ruleId}/preview"), web::post().to(rent_rules::trial));

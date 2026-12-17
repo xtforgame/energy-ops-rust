@@ -80,9 +80,9 @@ export async function processTask(api,task,dir,fill,{submit}={}){
  }
  let timer,intent=false,filled;
  try{
-  const fields=taskFields(task.payload);await api.update(task,'claimed');let invalid=false;
-  timer=setInterval(()=>api.update(task,'claimed').catch(()=>{invalid=true;}),30000);
-  filled=await fill(fields,async()=>{if(invalid)throw Error('approval_or_connection_changed');await api.update(task,'claimed');});clearInterval(timer);
+  const fields=taskFields(task.payload);let stage='login';const pulse=()=>api.update(task,'claimed',{stage});await pulse();let invalid=false;
+  timer=setInterval(()=>pulse().catch(()=>{invalid=true;}),30000);
+  filled=await fill(fields,async step=>{if(typeof step==='string')stage=step;if(invalid)throw Error('approval_or_connection_changed');await pulse();});clearInterval(timer);if(invalid)throw Error('approval_or_connection_changed');
   let result=filled,state=completeFill(result)?'awaiting_manual_submit':'needs_attention';
   if(submit&&state==='awaiting_manual_submit'){
    await api.update(task,'submitting',filled);intent=true;await persist('submitting',filled);
@@ -103,6 +103,57 @@ export async function syncTaskResults(api,dir){
  try{await api.update(r.task,state,result);const temp=file+'.tmp';await fs.writeFile(temp,JSON.stringify({...r,state,result,platformSynced:true},null,2));await fs.rename(temp,file);}catch(e){console.error('EF結果同步待重試：'+r.id+' '+e.message);}
  }
 }
+// 天能開票 SOP「相關憑證檢附」；只處理已配對的申請，絕不傳送或重試。
+export async function verifyGreenetVoucher(frame,payload){
+ if(payload.invoiceSop?.key!=='tianneng_invoice')return;
+ const plan=payload.invoiceAttachmentPairing;
+ if(payload.applicationType!=='invoice'||plan?.state!=='matched'||!['tiannengBill','taipowerFeeList'].every(role=>plan.parts?.some(p=>p.role===role&&p.pages?.length)))throw Error('天能憑證缺少已核對的主單或台電清單');
+ const r=frame.locator('#MasterPage_MasterPageContent_odmfa012014_ctrolRadio1');
+ const label='台電轉供單清單+天能電費單';
+ if(await r.count()!==1||!await r.isVisible()||!await r.isEnabled())throw Error('找不到開票憑證「其他」，未傳送');
+ await r.check({timeout:5000});
+ await frame.waitForTimeout(450);
+ const locate=()=>r.evaluate(el=>{
+   document.querySelectorAll('[data-eo-proof]').forEach(x=>x.removeAttribute('data-eo-proof'));
+   const a=el.getBoundingClientRect();
+   const fields=[...document.querySelectorAll('input[type=text],input:not([type]),textarea')].filter(x=>{
+     const b=x.getBoundingClientRect();
+     return b.width&&b.height&&b.left>=a.right&&Math.min(a.bottom,b.bottom)>Math.max(a.top,b.top);
+   });
+   if(fields.length===1)fields[0].setAttribute('data-eo-proof','1');
+   return fields.length;
+ });
+ const count=await locate();
+ if(count>1)throw Error('開票憑證說明欄不唯一，未傳送');
+ if(count===1){
+   const input=frame.locator('[data-eo-proof="1"]');
+   const old=await input.inputValue();
+   if(!old){await input.fill(label,{timeout:3000});await input.blur();}
+   await frame.waitForTimeout(300);
+   if(await locate()!==1||await input.inputValue()!==label)throw Error('開票憑證說明與附件不符，未傳送');
+ }
+ if(!await r.isChecked())throw Error('開票憑證「其他」未勾選，未傳送');
+ return {category:'其他',description:count?label:null,checked:true};
+}
+// One source can be linked to several contracts and to the uploaded bill.
+export async function rentalUploadFiles(files){
+ const unique=new Map(),names=new Set();
+ for(const file of files){
+  const key=file.hash.toLowerCase();
+  if(!/^[0-9a-f]{64}$/.test(key))throw Error('invalid_rental_attachment_hash');
+  if(unique.has(key)){unique.get(key).sourceIds.push(file.id);continue;}
+  let name=file.name,target=file.path;
+  if(names.has(name.normalize('NFC').toLowerCase())){
+   name=String(file.id)+'_'+name;
+   while(names.has(name.normalize('NFC').toLowerCase()))name='_'+name;
+   target=path.join(path.dirname(file.path),name);
+   await fs.copyFile(file.path,target);
+  }
+  names.add(name.normalize('NFC').toLowerCase());
+  unique.set(key,{...file,name,path:target,sourceIds:[file.id]});
+ }
+ return [...unique.values()];
+}
 export async function fillApprovedTask({chromium,context,opened,fields,task,api,attemptDir,map,username,recheck,wait=350}){
  const type=fields.applicationType;
      const result=await fillDemo(opened.frame,type,wait,fields,{completeDetails:!!map?.details});
@@ -112,7 +163,7 @@ export async function fillApprovedTask({chromium,context,opened,fields,task,api,
        result.completion.details=await addDetails(opened.frame,JSON.parse(fields.paymentLineItems||'[]'),fields.amount,map?.details,{beforeAction:recheck});
        result.pending=result.pending.filter(s=>!s.startsWith('明細僅填入'));
       }
-      const refs=task.payload.attachments||[];
+      await recheck('attachments');const refs=task.payload.attachments||[];
       let files=await downloadAttachments(api,refs,path.join(attemptDir,'attachments'));
       if(task.payload.invoiceSop?.key==='tianneng_invoice'){
        const plan=task.payload.invoiceAttachmentPairing;
@@ -125,6 +176,8 @@ export async function fillApprovedTask({chromium,context,opened,fields,task,api,
       }
       if(!files.length)throw Error('source_attachments_missing');
       if(task.payload.kind==='rent'){
+       files=await rentalUploadFiles(files);
+       result.completion.rentalSources=files.map(({name,hash,sourceIds})=>({name,hash,sourceIds}));
        await recheck();
        files.push(await generateCalculationDocument(chromium,task,fields,path.join(attemptDir,'generated')));
        result.completion.calculationDocument={name:files.at(-1).name,hash:files.at(-1).hash};
@@ -153,7 +206,8 @@ export async function fillApprovedTask({chromium,context,opened,fields,task,api,
       }
       result.pending=result.pending.filter(s=>s!=='附件尚未驗證').map(s=>s.replace('、附件尚未驗證','尚未驗證'));
       // Field, lookup and required-evidence checks remain independent of upload success.
-      result.completion.verified=result.pending.length===0&&result.fields.every(f=>['matched_ui','preserved'].includes(f.status));
+      if(result.completion.attachments?.status!=='verified'||result.completion.attachments.count!==files.length)throw Error('attachment_count_unverified');if(task.payload.invoiceSop?.key==='tianneng_invoice')result.completion.voucher=await verifyGreenetVoucher(opened.frame,task.payload);
+      await recheck('verified');result.completion.verified=result.pending.length===0&&result.fields.every(f=>['matched_ui','preserved'].includes(f.status));
      }catch(e){result.pending.push(e.message);result.status='partial_fill';
       const diagnostic=await completionDiagnostic(opened.frame).catch(()=>({error:'frame_unavailable'}));
       await fs.writeFile(path.join(attemptDir,'completion-diagnostic.json'),JSON.stringify(diagnostic,null,2));
@@ -167,7 +221,7 @@ export async function runApprovedJob({chromium,api,task,dir,config,credentials=p
   const outcome=await processTask(api,task,dir,async(fields,recheck)=>{
    const type=fields.applicationType,key=type==='payment'?'EF_PAYMENT':'EF_INVOICE';
    browser=await chromium.launch({channel:'msedge',headless});context=await browser.newContext({viewport:headless?{width:1440,height:1000}:null});context.setDefaultTimeout(7000);policy=installDialogPolicy(context);
-   opened=await loginAndOpen(context,{url:config.efUrl||'http://ef.jv-holding.com/efnet/',type,username:credentials[key+'_USER'],password:credentials[key+'_PASSWORD'],timeoutMs:config.loginTimeoutMs||90000});await recheck();
+   opened=await loginAndOpen(context,{url:config.efUrl||'http://ef.jv-holding.com/efnet/',type,username:credentials[key+'_USER'],password:credentials[key+'_PASSWORD'],timeoutMs:config.loginTimeoutMs||90000});await recheck('fields');
    return fillApprovedTask({chromium,context,opened,fields,task,api,attemptDir,map:config.formMappings?.[type]||liveMappings[type],username:credentials[key+'_USER'],recheck,wait:config.fieldWaitMs??350});
   },config.autoSubmit===true?{submit:result=>submitApprovedForm({opened,policy,result,attemptDir,timeoutMs:config.submitTimeoutMs||30000})}:{});
   if(config.autoSubmit!==true&&browser?.isConnected()){
@@ -182,12 +236,21 @@ async function main(){
  const root=path.dirname(fileURLToPath(import.meta.url)),config=JSON.parse((await fs.readFile(path.join(root,'worker-config.json'),'utf8')).replace(/^\ufeff/,''));
  const serviceFile=path.join(root,'service-config.json');
  try{await fs.access(serviceFile);config.serviceFile=serviceFile;}catch(e){if(e.code!=='ENOENT')throw e;}
- const api=new Platform(config);await api.preflight();const dir=path.resolve(root,config.stateDir||'worker-state');await fs.mkdir(dir,{recursive:true});const releaseLock=await acquireWorkerLock(dir);
+ const api=new Platform(config);
+ for(let attempt=1;;attempt++){
+  try{await api.preflight();break;}
+  catch(e){
+   if(attempt>=12||!/fetch failed|ECONNREFUSED|timeout|timed out|network/i.test(e.message))throw e;
+   console.log('等待平台啟動，10 秒後重試 '+attempt+'/12');await new Promise(r=>setTimeout(r,10000));
+  }
+ }
+ const dir=path.resolve(root,config.stateDir||'worker-state');await fs.mkdir(dir,{recursive:true});const releaseLock=await acquireWorkerLock(dir);
  const {chromium}=await import(pathToFileURL(path.join(config.collector,'node_modules/playwright-core/index.mjs')));const worker=os.hostname()+':'+process.pid;
+ console.log(new Date().toISOString(),'EF 已連線，等待審核通過的任務，PID',process.pid);
  try{while(true){try{
   await syncTaskResults(api,dir);const {task}=await api.claim(worker);
-  if(task){const outcome=await runApprovedJob({chromium,api,task,dir,config});console.log(`任務 ${task.id}：${outcome?.state||'needs_attention'}`);if(outcome?.stop)break;}
-  else await new Promise(r=>setTimeout(r,config.pollMs||15000));
+  if(task){console.log(new Date().toISOString(),'EF 已取件',task.id);const outcome=await runApprovedJob({chromium,api,task,dir,config});console.log(`任務 ${task.id}：${outcome?.state||'needs_attention'}`);if(outcome?.stop)break;}
+  else await new Promise(r=>setTimeout(r,config.pollMs||2000));
  }catch(e){console.error('取件暫停：'+e.message);await new Promise(r=>setTimeout(r,30000));}}}finally{await releaseLock();}
 }
 if(process.argv[1]&&pathToFileURL(path.resolve(process.argv[1])).href===import.meta.url)await main();

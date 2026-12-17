@@ -30,3 +30,12 @@ it('finance archive uses title month and permits a company fallback without a st
  fireEvent.click(screen.getByRole('button',{name:'儲存設定'}));
  await waitFor(()=>expect(energyHttp.post).toHaveBeenCalledWith('/energy/archive/config',config));
 });
+
+it('收信異常與多電號審核狀態分開呈現',async()=>{
+ vi.mocked(energyHttp.get).mockImplementation(async(url:any)=>({data:url.endsWith('/config')?{config:{enabled:false},mailAudit:{at:'2026-12-17T01:00:00Z',pending:1,pendingRetries:2,issues:[{name:'missing.pdf',status:'download_missing'}]}}:{items:[{id:4,batchId:8,mail:{date:'2026-11-10',count:2},originalFilename:'both.pdf',state:'queued',bills:[{id:10,meter:'111',approval:'approved'},{id:11,meter:'222',approval:'pending'}]}]}}) as any);
+ render(<ArchivePage/>);
+ await screen.findByText(/missing.pdf/);
+ expect(screen.getByText(/首次收信 2026/).textContent).toContain('2 封來源');
+ expect(screen.getByText(/單據 #11/).textContent).toContain('待審核');
+ expect(screen.getByText(/單據 #10/).textContent).toContain('審核通過');
+});

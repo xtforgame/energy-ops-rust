@@ -38,7 +38,7 @@ interface StationRow {
   projectCodeMissing: string[];
 }
 
-const SITE_TYPES = ['fishery', 'water', 'rooftop', 'other'];
+const SITE_TYPES = ['fishery', 'water', 'rooftop', 'ground', 'other'];
 
 interface FormState {
   id?: number;
@@ -155,7 +155,7 @@ const StationsPage: React.FC = () => {
       // 下拉還沒載到也要認得出已存的值。
       value: formSpv ? `${formSpv.name}${formSpv.code ? `（${formSpv.code}）` : ''}` : (form.spvPayeeId ? `#${form.spvPayeeId}` : ''),
     },
-    { label: translate('energy.stations.serialNo'), value: form.serialNo && `${translate('energy.stations.serialNo')} ${form.serialNo}` },
+    { label: translate('energy.stations.serialNo'), value: form.serialNo ? `${translate('energy.stations.serialNo')} ${form.serialNo}` : '序號自動產生' },
   ];
   const projectCodeMissingInForm = [
     ...projectCodeParts.filter((p) => !p.value).map((p) => p.label),
@@ -298,7 +298,7 @@ const StationsPage: React.FC = () => {
       <Card>
         <CardContent sx={{ p: { xs: 1.5, md: 2.5 } }}>
           {readiness.data && (
-            <OutlinedFields><Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 1.5, mb: 1.5, minWidth: 0 }}>
+            <OutlinedFields><Typography variant="body2" sx={{mb:1}}>電費與租金分別檢查，以下為建檔進度。待補主檔仍可收單，請依當期申請內容核對。篩選數量可能重疊。</Typography><Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 1.5, mb: 1.5, minWidth: 0 }}>
               <TextField fullWidth={false}
                 size="small" placeholder="搜尋案場名稱或專案編號" value={params.get('q') ?? ''} onChange={(e) => setParam('q', e.target.value)}
                 sx={{ width: { xs: '100%', sm: 260 }, flexShrink: 0 }}
@@ -415,7 +415,7 @@ const StationsPage: React.FC = () => {
                   ))}
                 </Select>
               </FormControl>
-              <TextField label={translate('energy.stations.serialNo')} value={form.serialNo} onChange={(e) => setForm({ ...form, serialNo: e.target.value })} data-testid="station-form-serialno" />
+              <TextField helperText="新增時留空可依持有公司自動配號" label={translate('energy.stations.serialNo')} value={form.serialNo} onChange={(e) => setForm({ ...form, serialNo: e.target.value })} data-testid="station-form-serialno" />
             </FormDisclosure>
 
             <FormDisclosure

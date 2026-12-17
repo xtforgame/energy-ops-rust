@@ -51,7 +51,7 @@ export default function ProjectSelector() {
     : o.projectName || '');
 
   return (
-    <Box sx={{ px: { xs: 0.5, sm: 2 }, py: '6px', minWidth: { xs: 0, sm: 260 }, maxWidth: 360, flex: '0 1 360px' }}>
+    <Box sx={{ px: { xs: 0.5, sm: 2 }, py: 0, minWidth: { xs: 0, sm: 260 }, maxWidth: 360, flex: '0 1 360px' }}>
       <Autocomplete<SelectionOption, false, true>
         size="small"
         disableClearable
@@ -74,6 +74,9 @@ export default function ProjectSelector() {
         renderInput={(params) => (
           <TextField
             {...params}
+            margin="none"
+            size="small"
+            variant="outlined"
             label={translate('eo.selector.label')}
             sx={{ '& .MuiInputBase-root': { bgcolor: 'background.paper' } }}
             inputProps={{ ...params.inputProps, 'data-testid': 'org-selector' }}

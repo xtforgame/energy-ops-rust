@@ -112,3 +112,34 @@ test('original mail date is passed to platform once and never replaced by downlo
  const fetcher=(url,o)=>{if(url.endsWith('/mail-source')){sent.push(JSON.parse(o.body));return Promise.resolve(new Response('{}'));}return s.fetch(url,o);};
  assert.equal((await ingestFolder(c,fetcher))[0].status,'prepared');await ingestFolder(c,fetcher);assert.deepEqual(sent,[{mailSources:[{messageId:'mail1',receivedDate:'2026-12-25'}]}]);assert.equal(s.calls.filter(([m,p])=>m==='POST'&&p.endsWith('/attachments')).length,1);
 });
+
+test('mail and watched folders stop at platform handoff without calling rent, EF or archive',async t=>{
+ const c=await setup(t),s=server();c.skipPlatformArchive=false;c.uploadOnly=true;
+ assert.equal((await ingestFolder(c,s.fetch))[0].status,'handed_off');
+ assert.equal((await ingestFolder(c,s.fetch))[0].status,'already_prepared');
+ assert.equal(s.calls.filter(([m,p])=>m==='POST'&&p.endsWith('/attachments')).length,1);
+ assert.ok(s.calls.every(([,p])=>!/(archive|rent-payment|easyflow|ef-tasks)/.test(p)));
+});
+
+test('對帳區分缺件、重寄和上傳，回報失敗也不重傳',async t=>{
+ const c=await setup(t),s=server(),audits=[],dates=[];
+ c.uploadOnly=true;c.mailAudit={messages:3,downloaded:2,pendingRetries:1};
+ c.metadataDirectory=path.join(c.folder,'..','metadata');await fs.mkdir(c.metadataDirectory);
+ const savedPath=path.join(c.folder,'bill.pdf'),{createHash}=await import('node:crypto');
+ const sha256=createHash('sha256').update(await fs.readFile(savedPath)).digest('hex');
+ for(const n of [1,2,3])await fs.writeFile(path.join(c.metadataDirectory,n+'.json'),JSON.stringify({
+  savedPath:n===1?savedPath:path.join(c.folder,n+'.pdf'),sha256:n===3?'b'.repeat(64):sha256,
+  messageId:'secret'+n,subject:'secret',receivedDate:'2026-11-0'+n
+ }));
+ const fetcher=async(url,o)=>{
+  if(url.endsWith('/mail-source')){dates.push(JSON.parse(o.body));return new Response('{}');}
+  if(url.endsWith('/mail-audit')){audits.push(JSON.parse(o.body));return new Response('{}',{status:audits.length===1?500:200});}
+  return s.fetch(url,o);
+ };
+ const first=await ingestFolder(c,fetcher);assert.equal(first.at(-1).status,'audit_failed');
+ const second=await ingestFolder(c,fetcher);assert.deepEqual(second.map(x=>x.status),['already_prepared','download_missing']);
+ assert.equal(dates.length,1);assert.equal(dates[0].mailSources.length,2);
+ assert.equal(audits[0].uploaded,1);assert.equal(audits[1].duplicates,1);
+ assert.equal(audits[1].pending,1);assert.equal(audits[1].issues[0].name,'3.pdf');
+ assert.ok(!JSON.stringify(audits).includes('secret'));
+});

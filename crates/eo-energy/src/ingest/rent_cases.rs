@@ -90,6 +90,14 @@ fn apply(item:&mut Value,data:&Value,can_review:bool){
  let stale=saved.is_object()&&(saved["sourceRevision"]!=source || (saved["voucherRevision"].is_string()&&saved["voucherRevision"]!=voucher_revision(&item["voucherAttachments"])));
  let vouchers_available=saved["voucherAttachmentIds"].as_array().into_iter().flatten().all(|id|item["voucherAttachments"].as_array().is_some_and(|rows|rows.iter().any(|r|r["id"]==*id&&r["status"]=="active")));
  let mut confirmation_blockers=Vec::new();if !confirmable(item){confirmation_blockers.push("租金規則、金額或來源尚未確認");}if !vouchers_available{confirmation_blockers.push("憑證附件缺漏或已換版");}
+ if !stale&&saved["groupAdjustment"].is_object(){item["groupAdjustment"]=saved["groupAdjustment"].clone();}
+ if !stale && saved["adjustment"].is_object() {
+  let adj=&saved["adjustment"];
+  item["adjustment"]=adj.clone();
+  item["grossRent"]=adj["finalAmount"].clone();
+  item["formulaSummary"]=json!(format!("{} 本期原額 {} 元，尾差 {} 元，調整後 {} 元（{}）",item["formulaSummary"].as_str().unwrap_or(""),adj["original"].as_str().unwrap_or(""),adj["delta"],adj["finalAmount"].as_str().unwrap_or(""),adj["reason"].as_str().unwrap_or("")));
+  item.as_object_mut().unwrap().remove("financeSummary");
+ }
  item["invoiceTiming"]=json!(timing);
  item["application"]=json!({"fields":fields,"fieldSources":sources,"missingFields":missing,"sourceRevision":source,"draftRevision":saved["draftRevision"].as_u64().unwrap_or(0),"state":if stale{"stale"}else{saved["state"].as_str().unwrap_or("draft")},"stale":stale,"canReview":can_review,"canConfirm":can_review&&confirmable(item)&&vouchers_available,"confirmationBlockers":confirmation_blockers,"voucherDueDate":saved["voucherDueDate"],"invoiceTiming":timing,"voucherAttachmentIds":saved["voucherAttachmentIds"].as_array().filter(|a|!a.is_empty()).cloned().or_else(||item["autoVoucherAttachmentIds"].as_array().cloned()).unwrap_or_default(),"confirmedBy":if stale{Value::Null}else{saved["confirmedBy"].clone()},"confirmedAt":if stale{Value::Null}else{saved["confirmedAt"].clone()},"paymentAllowed":false});
  item["paymentAllowed"]=json!(false);
@@ -115,7 +123,7 @@ async fn display_context(ctx:&Ctx,sid:i64,item:&mut Value)->ApiResult<()> {
  item["availableVoucherAttachments"]=if item["agencyProject"].is_string(){
   json!(sqlx::query_scalar::<_,Value>("SELECT jsonb_build_object('id',id,'originalFilename',original_filename) FROM tbl_energy_attachment WHERE organization_id=$1 AND rent_station_id=$2 AND status='active' AND deleted_at IS NULL ORDER BY id DESC").bind(ctx.org_id()).bind(sid).fetch_all(&ctx.core.pool).await?)
  }else{json!(available)};
- item["efTask"]=sqlx::query_scalar::<_,Value>("SELECT jsonb_build_object('state',state,'updatedAt',updated_at) FROM tbl_energy_ef_task WHERE organization_id=$1 AND payload->>'kind'='rent' AND (payload->'stationId'=$2 OR payload->'rental'->'stationIds' @> jsonb_build_array($2::jsonb)) AND payload->'periodStart'=$3 AND payload->'periodEnd'=$4 ORDER BY id DESC LIMIT 1").bind(ctx.org_id()).bind(json!(sid)).bind(&item["periodStart"]).bind(&item["periodEnd"]).fetch_optional(&ctx.core.pool).await?.unwrap_or(Value::Null);
+ item["efTask"]=sqlx::query_scalar::<_,Value>("SELECT jsonb_build_object('state',state,'updatedAt',updated_at,'stage',result->>'stage','receipt',result#>>'{submission,receipt}') FROM tbl_energy_ef_task WHERE organization_id=$1 AND payload->>'kind'='rent' AND (payload->'stationId'=$2 OR payload->'rental'->'stationIds' @> jsonb_build_array($2::jsonb)) AND payload->'periodStart'=$3 AND payload->'periodEnd'=$4 AND ((payload->'ruleId'=$5 AND NOT (payload->'rental' ? 'components')) OR EXISTS (SELECT 1 FROM jsonb_array_elements(payload#>'{rental,components}') c WHERE c->'stationId'=$2 AND c->'ruleId'=$5)) ORDER BY id DESC LIMIT 1").bind(ctx.org_id()).bind(json!(sid)).bind(&item["periodStart"]).bind(&item["periodEnd"]).bind(&item["ruleId"]).fetch_optional(&ctx.core.pool).await?.unwrap_or(Value::Null);
  Ok(())
 }
 pub async fn decorate_items(ctx:&Ctx,sid:i64,station:&Value,items:&mut [Value])->ApiResult<()> {
@@ -136,8 +144,14 @@ fn confirmable(item:&Value)->bool {
  (item["inputMethod"]!="autoBills"||item["status"]=="confirmed"||item["historicalRuleConfirmed"]==true||item["amountReadyForReview"]==true) && item["grossRent"].as_str().is_some_and(|v| v.parse::<rust_decimal::Decimal>().is_ok()) && ["issues","sourceBlockers"].iter().all(|k|item[*k].as_array().is_none_or(|a|a.is_empty()))
 }
 // 重複確認同一份內容沿用版本，避免重新排入相同 EF 任務。
+fn adjustment_value(item:&Value,delta:i64,reason:&str)->ApiResult<Value>{
+ use rust_decimal::Decimal;
+ if !confirmable(item)||item["historicalPayment"].is_object()||item["agencyProject"].is_string()||item["paymentGroup"].is_object(){return Err(err(422,"rent_adjustment_not_applicable"))}
+ let value=item["grossRent"].as_str().and_then(|s|s.parse::<Decimal>().ok()).and_then(|n|n.checked_add(Decimal::from(delta))).filter(|n|*n>Decimal::ZERO).ok_or_else(||err(422,"rent_adjustment_invalid"))?;
+ Ok(json!({"original":item["grossRent"],"delta":delta,"reason":reason,"finalAmount":value.normalize().to_string()}))
+}
 fn preserve_unchanged_confirmation(previous:&Value,next:Value)->Value {
- let keys=["ruleId","periodStart","periodEnd","fields","sourceRevision","voucherDueDate","invoiceTiming","voucherAttachmentIds","voucherRevision"];
+ let keys=["groupAdjustment","adjustment","ruleId","periodStart","periodEnd","fields","sourceRevision","voucherDueDate","invoiceTiming","voucherAttachmentIds","voucherRevision"];
  if previous["state"]=="dataConfirmed" && next["state"]=="dataConfirmed" && keys.iter().all(|k|previous[*k]==next[*k]) {previous.clone()} else {next}
 }
 pub async fn save(core:web::Data<CoreRef>,user:CurrentUser,meta:RequestMeta,path:web::Path<(i64,i64)>,body:web::Json<Value>)->ApiResult<HttpResponse>{
@@ -186,8 +200,31 @@ pub async fn save(core:web::Data<CoreRef>,user:CurrentUser,meta:RequestMeta,path
  let mut merged=merge_fields(action,&item["application"]["fields"],&previous,fields);
  if raw["agencyProject"].is_string(){for k in ["companyCode","companyName","summary","voucherStatus"]{merged.insert(k.into(),raw[k].clone());}}
  let before=station["data"]["rentApplications"].as_array().cloned().unwrap_or_default();let mut drafts=before.clone();drafts.retain(|d|!same_cycle(d,&item));
- let saved=json!({"ruleId":item["ruleId"],"periodStart":item["periodStart"],"periodEnd":item["periodEnd"],"fields":merged,"sourceRevision":item["application"]["sourceRevision"],"draftRevision":item["application"]["draftRevision"].as_u64().unwrap_or(0)+1,"voucherDueDate":body.get("voucherDueDate").cloned().unwrap_or_else(||item["application"]["voucherDueDate"].clone()),"invoiceTiming":timing,"voucherAttachmentIds":ids,"voucherRevision":voucher_revision(&raw["voucherAttachments"]),"state":if action=="confirm"{"dataConfirmed"}else{"draft"},"confirmedBy":if action=="confirm"{json!(ctx.user_id())}else{Value::Null},"confirmedAt":if action=="confirm"{json!(ctx.now())}else{Value::Null},"updatedBy":ctx.user_id(),"updatedAt":ctx.now()});
  let prior=before.iter().find(|d|same_cycle(d,&item)).unwrap_or(&Value::Null);
+ let mut group_adjustment=if item["application"]["stale"]==true{Value::Null}else{prior["groupAdjustment"].clone()};
+ let mut adjustment=if item["application"]["stale"]==true{Value::Null}else{prior["adjustment"].clone()};
+ if let Some(request)=body.get("adjustment"){
+  if !review{return Err(err(403,"rent_review_group_required"))}
+  if request.is_null(){adjustment=Value::Null;group_adjustment=Value::Null;}
+  else{
+   let reason=request["reason"].as_str().map(str::trim).filter(|r|!r.is_empty()&&r.len()<=1200).ok_or_else(||err(422,"rent_adjustment_reason_required"))?;
+   let delta=request["delta"].as_i64().filter(|d|*d!=0).ok_or_else(||err(422,"rent_adjustment_invalid"))?;
+   if raw["paymentGroup"].is_object(){
+    let mut all=super::rent_groups::collect(&ctx,&raw,None).await?;
+    if super::rent_groups::leader(&all)!=Some(sid)||all.iter().any(|i|i["historicalPayment"].is_object()||!confirmable(i)){return Err(err(422,"rent_group_adjustment_unavailable"))}
+    for i in &mut all{i.as_object_mut().unwrap().remove("groupAdjustment");}
+    let mut base=super::rent_groups::preview(all).map_err(|_|err(422,"rent_group_adjustment_unavailable"))?;
+    base["paymentGroup"]=Value::Null;
+    group_adjustment=adjustment_value(&base,delta,reason)?;
+    group_adjustment["by"]=json!(ctx.user_id());group_adjustment["at"]=json!(ctx.now());
+   }else{
+   adjustment=adjustment_value(&raw,delta,reason)?;
+   if adjustment["delta"]==prior["adjustment"]["delta"]&&adjustment["reason"]==prior["adjustment"]["reason"]&&adjustment["original"]==prior["adjustment"]["original"]{adjustment=prior["adjustment"].clone();}
+   else{adjustment["by"]=json!(ctx.user_id());adjustment["at"]=json!(ctx.now());}
+   }
+  }
+ }
+ let saved=json!({"groupAdjustment":group_adjustment,"adjustment":adjustment,"ruleId":item["ruleId"],"periodStart":item["periodStart"],"periodEnd":item["periodEnd"],"fields":merged,"sourceRevision":item["application"]["sourceRevision"],"draftRevision":item["application"]["draftRevision"].as_u64().unwrap_or(0)+1,"voucherDueDate":body.get("voucherDueDate").cloned().unwrap_or_else(||item["application"]["voucherDueDate"].clone()),"invoiceTiming":timing,"voucherAttachmentIds":ids,"voucherRevision":voucher_revision(&raw["voucherAttachments"]),"state":if action=="confirm"{"dataConfirmed"}else{"draft"},"confirmedBy":if action=="confirm"{json!(ctx.user_id())}else{Value::Null},"confirmedAt":if action=="confirm"{json!(ctx.now())}else{Value::Null},"updatedBy":ctx.user_id(),"updatedAt":ctx.now()});
  let saved=preserve_unchanged_confirmation(prior,saved);
  drafts.push(saved.clone());
  sqlx::query("UPDATE tbl_energy_station SET data=jsonb_set(COALESCE(data,'{}'::jsonb),'{rentApplications}',$1,true),updated_at=clock_timestamp() WHERE id=$2 AND organization_id=$3").bind(json!(drafts)).bind(sid).bind(org).execute(&mut *tx).await?;
@@ -197,6 +234,7 @@ pub async fn save(core:web::Data<CoreRef>,user:CurrentUser,meta:RequestMeta,path
  tx.commit().await?;
  item["application"]["canEdit"]=json!(true);
  display_context(&ctx,sid,&mut item).await?;
+ super::rent_groups::attach_previews(&ctx,std::slice::from_mut(&mut item)).await?;
  Ok(HttpResponse::Ok().insert_header(("Cache-Control","no-store")).json(item))
 }
 #[cfg(test)]mod tests{

@@ -176,6 +176,55 @@ async fn exec_view(core: &Core, user: &CurrentUser, meta: &RequestMeta, org: i64
     Ok((ctx, tx, exec))
 }
 
+// 只合併同一份天能原單。每一筆仍透過既有引擎認領、檢查及留下審核紀錄。
+async fn review_group(tx: &mut Tx<'_>, ctx: &Ctx, exec: &model::ExecutionRow) -> ApiResult<Option<Value>> {
+    if exec.subject_type != "energyBill" || exec.current_node_key.as_deref()!=Some("platform-review")
+        || !matches!(exec.workflow_key.as_deref(),Some("bill-data-review"|"retailer-bill-data-review")) {return Ok(None)}
+    let Ok(id)=exec.subject_id.parse::<i64>() else {return Ok(None)};
+    let bill=crate::ingest::bills::bill_in_org(tx,ctx.org_id(),id,false).await?;
+    if bill.doc_type.as_deref()!=Some("retailerSale") {return Ok(None)}
+    let Some(mut group)=crate::ingest::handlers::invoice_group(tx,ctx,&bill).await? else {return Ok(None)};
+    group["expectedNet"]=json!(bill.ocr_raw["meterGroup"]["netTotal"].to_string());
+    group["sourceId"]=json!(bill.source_attachment_id);
+    group["start"]=json!(bill.billing_period_start);
+    group["end"]=json!(bill.billing_period_end);
+    Ok(Some(group))
+}
+
+async fn approve_group(tx:&mut Tx<'_>,ctx:&Ctx, task:i64, expected:&Value)->ApiResult<()> {
+    let (_,exec)=model::task_in_org(tx,ctx.org_id(),task).await?;
+    let invalid=||err(409,"review_group_changed");
+    let group=review_group(tx,ctx,&exec).await?.ok_or_else(invalid)?;
+    if &group!=expected || group["complete"]!=true || group["start"].is_null() || group["end"].is_null(){return Err(invalid())}
+    let mut pending=Vec::new();
+    for member in group["members"].as_array().ok_or_else(invalid)? {
+        let id=member["billId"].as_i64().ok_or_else(invalid)?;
+        let bill=crate::ingest::bills::bill_in_org(tx,ctx.org_id(),id,true).await?;
+        if bill.doc_type.as_deref()!=Some("retailerSale") || json!(bill.billing_period_start)!=group["start"]
+            || json!(bill.billing_period_end)!=group["end"] || json!(bill.source_attachment_id)!=group["sourceId"]
+            || json!(bill.ocr_raw["meterGroup"]["netTotal"].to_string())!=group["expectedNet"] {return Err(invalid())}
+        let existing:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM tbl_energy_ef_task WHERE organization_id=$1 AND subject_key=$2 AND state NOT IN ('cancelled','superseded'))")
+            .bind(ctx.org_id()).bind(format!("bill:{id}")).fetch_one(&mut **tx).await?;
+        if existing {return Err(err(409,"group_ef_exists"))}
+        if bill.approval_state=="approved" {continue}
+        if bill.approval_state!="pending" {return Err(invalid())}
+        let rows:Vec<(i64,String)>=sqlx::query_as("SELECT t.id,t.state FROM tbl_energy_workflow_execution e JOIN tbl_energy_workflow_task t ON t.execution_id=e.id
+          WHERE e.organization_id=$1 AND e.subject_type='energyBill' AND e.subject_id=$2 AND e.status='running' AND e.deleted_at IS NULL
+          AND e.definition_id=$3 AND e.current_node_key='platform-review' AND t.node_key=e.current_node_key
+          AND t.state IN ('ready','reserved') AND t.deleted_at IS NULL FOR UPDATE OF t,e")
+          .bind(ctx.org_id()).bind(id.to_string()).bind(exec.definition_id).fetch_all(&mut **tx).await?;
+        if rows.len()!=1 {return Err(err(409,"group_review_not_ready"))}
+        pending.push(rows[0].clone());
+    }
+    if !pending.iter().any(|p|p.0==task) || review_group(tx,ctx,&exec).await?.as_ref()!=Some(expected){return Err(invalid())}
+    for (tid,state) in pending {
+        if state=="ready" {tasks::claim(tx,ctx,tid).await?;}
+        tasks::perform_action(tx,ctx,tid,tasks::ActionInput{action_key:"pass".into(),reason:None,payload:None,note:None,target_node_key:None}).await?;
+    }
+    Ok(())
+}
+
+
 /// 前端畫按鈕用：回「我」能做的動作與認領狀態（不是定義上的動作清單）。
 pub async fn node_actions(core: Core, user: CurrentUser, meta: RequestMeta, path: web::Path<(i64, i64)>, q: web::Query<NodeKeyQuery>) -> ApiResult<HttpResponse> {
     let (org, id) = path.into_inner();
@@ -211,8 +260,9 @@ pub async fn node_actions(core: Core, user: CurrentUser, meta: RequestMeta, path
         }
         None => vec![],
     };
+    let group=review_group(&mut tx,&ctx,&exec).await?;
     Ok(HttpResponse::Ok().json(json!({
-        "availableActions": actions, "actionBlocked": blocked, "taskId": open.id,
+        "reviewGroup":group, "availableActions": actions, "actionBlocked": blocked, "taskId": open.id,
         "claimable": can_act && open.state == "ready", "claimedByMe": open.assignee_user_id == Some(me),
         "requirements": requirements,
     })))
@@ -299,6 +349,10 @@ pub async fn perform_action(core: Core, user: CurrentUser, meta: RequestMeta, pa
     let ctx = gate(&core, &user, org, gates::FLOW_ACT, &meta).await?;
     let input: PerformActionInput = parse_body(&body)?;
     let mut tx = core.pool.begin().await?;
+    if let Some(group)=body.get("reviewGroup") {
+        if input.action_key!="pass" {return Err(err(400,"invalid_group_action"))}
+        approve_group(&mut tx,&ctx,task,group).await?;
+    } else {
     tasks::perform_action(
         &mut tx,
         &ctx,
@@ -312,6 +366,7 @@ pub async fn perform_action(core: Core, user: CurrentUser, meta: RequestMeta, pa
         },
     )
     .await?;
+    }
     tx.commit().await?;
     let mut tx = core.pool.begin().await?;
     let row = views::workbench_row_of(&mut tx, &ctx, user.id, task).await?;

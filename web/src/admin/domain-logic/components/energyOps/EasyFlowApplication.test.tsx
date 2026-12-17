@@ -5,6 +5,17 @@ import { energyHttp } from '@/api/energy';
 vi.mock('@/api/energy', () => ({ energyHttp: { get: vi.fn(), post:vi.fn() } }));
 
 describe('EasyFlow application preparation', () => {
+  it('shows attachment progress while the job is claimed',async()=>{
+    vi.mocked(energyHttp.get).mockResolvedValue({data:{canReview:true,approvalState:'approved',applicationType:'invoice',applicationReview:{state:'confirmed_for_handoff'},efTask:{state:'claimed',result:{stage:'attachments'}},fields:[],attachments:[],pending:[]}} as any);
+    render(<EasyFlowApplication base="/api/test" billId={59} autoOpen/>);
+    expect(await screen.findByText('正在準備、上傳及核對附件')).toBeTruthy();
+  });
+  it('protects a queued confirmation from an unchanged draft save',async()=>{
+    vi.mocked(energyHttp.get).mockResolvedValue({data:{canReview:true,approvalState:'approved',applicationType:'invoice',applicationReview:{state:'confirmed_for_handoff'},efTask:{state:'queued'},fields:[],attachments:[],pending:[]}} as any);
+    render(<EasyFlowApplication base="/api/test" billId={59} autoOpen/>);
+    expect((await screen.findByText('儲存申請草稿')).closest('button')?.disabled).toBe(true);
+    expect(screen.getByText('等待自動填表').closest('button')?.disabled).toBe(true);
+  });
   it('shows the actual missing fields instead of blaming attachments and amount',async()=>{
     vi.mocked(energyHttp.get).mockResolvedValue({data:{applicationType:'payment',canReview:true,sourceRevision:'s',draftRevision:'d',fields:[{key:'paymentMethod',label:'付款方式',value:null},{key:'voucherStatus',label:'憑證狀態',value:null}],pending:[],attachments:[{id:1,originalFilename:'real.pdf'}]}} as any);
     vi.mocked(energyHttp.post).mockRejectedValue({response:{status:422,data:{code:'application_source_incomplete',details:{missingFields:['paymentMethod','voucherStatus']}}}});
@@ -183,7 +194,7 @@ it('shows the Tianneng SOP without claiming attachments are already complete',as
 it('shows unique invoice attachment pages and merged download without a submit button',async()=>{
  vi.mocked(energyHttp.get).mockResolvedValue({data:{applicationType:'invoice',fields:[],pending:[],attachments:[{id:14,originalFilename:'packet.pdf'}],invoiceAttachmentPairing:{state:'matched',message:'已依發電電號與計費月份配對',filename:'merged.pdf',parts:[{attachmentId:14,pages:[4],role:'tiannengBill'},{attachmentId:14,pages:[5,6,7,8,9],role:'taipowerFeeList'}],candidates:[]}}} as any);
  render(<EasyFlowApplication base="/api/test" billId={16} autoOpen/>);
- expect(await screen.findByTestId('invoice-attachment-pairing')).toHaveTextContent('第 5、6、7、8、9 頁');expect(screen.getByRole('button',{name:'下載合併開票附件'})).toBeTruthy();expect(screen.queryByRole('button',{name:'送出 EasyFlow'})).toBeNull();
+ expect(await screen.findByTestId('invoice-attachment-pairing')).toHaveTextContent('第 5、6、7、8、9 頁');expect(screen.getByRole('button',{name:'預覽合併開票附件'})).toBeTruthy();expect(screen.getByRole('button',{name:'下載合併開票附件'})).toBeTruthy();expect(screen.queryByRole('button',{name:'送出 EasyFlow'})).toBeNull();
 });
  it('opens the companion payment and saves it separately from the invoice',async()=>{
  const invoice={applicationType:'invoice',fields:[],pending:[],attachments:[],relatedApplications:[{applicationType:'payment'}]};

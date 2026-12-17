@@ -42,18 +42,18 @@ async fn bill_review_without_rent_contract_rules_or_station_binding() {
 }
 
 #[actix_web::test]
-async fn retailer_review_group_is_explicit_and_does_not_include_other_groups() {
+async fn retailer_uses_shared_bill_group_even_with_legacy_override_excludes_rent() {
  let app=TestApp::new().await;let(admin,org)=app.energy_org("source-groups").await;
  let lo=app.landowner(org,"測試").await;let station=app.station(org,lo,"GROUP-1","測試來源組別").await;
  let bill=app.bill(org,Some(station),"2026-01-01","2026-01-31",Some("100"),None).await;
  sqlx::query("UPDATE tbl_energy_bill SET doc_type='retailerSale' WHERE id=$1").bind(bill).execute(&app.core.pool).await.unwrap();
  let url=app.e(org,&format!("/bills/{bill}"));
- expect_status!(app.post(&admin,&format!("{url}/submit"),json!({})).await,409);
+
  expect_status!(app.patch(&admin,&url,json!({"reviewGroup":"rent-reviewers"})).await,400);
- let dept=app.department(org,"tianneng-reviewers","天能審核").await;
+ let dept=app.department(org,DEPT_BILL_REVIEW,"電費審核").await;
  let mut reviewers=Vec::new();for n in 0..5{let u=app.member(org,&format!("tian-{n}"),Some("energy:operator")).await;app.dept_member(dept,&u,"member").await;reviewers.push(u);}
- let other=app.member(org,"taipower-only",Some("energy:operator")).await;
- let pd=app.department(org,DEPT_BILL_REVIEW,"台電審核").await;app.dept_member(pd,&other,"member").await;
+ let other=app.member(org,"rent-only",Some("energy:operator")).await;
+ let pd=app.department(org,"rent-reviewers","租金審核").await;app.dept_member(pd,&other,"member").await;
  expect_status!(app.patch(&admin,&url,json!({"reviewGroup":"tianneng-reviewers"})).await,200);
  let started=expect_status!(app.post(&admin,&format!("{url}/submit"),json!({})).await,200);
  let exec=started["id"].as_i64().unwrap();let task=app.tasks(exec).await.into_iter().find(|t|t.node_key=="platform-review").unwrap();
@@ -63,4 +63,76 @@ async fn retailer_review_group_is_explicit_and_does_not_include_other_groups() {
  let first=&reviewers[0];expect_status!(app.post(first,&app.e(org,&format!("/tasks/{}/claim",task.id)),json!({})).await,200);
  // No attachment has been supplied: routing works but completion must still be blocked.
  expect_status!(app.post(first,&app.e(org,&format!("/tasks/{}/actions",task.id)),json!({"actionKey":"pass"})).await,422);
+}
+
+#[actix_web::test]
+async fn grouped_three_meters() {
+ for partial in [false,true] {
+ let app=TestApp::new().await; let (admin,org)=app.energy_org("group-review").await;
+ let dept=app.department(org,DEPT_BILL_REVIEW,"電費審核").await;
+ app.dept_member(dept,&admin,"member").await;
+ let other=app.member(org,"second",Some("energy:operator")).await;
+ app.dept_member(dept,&other,"member").await;
+ let lo=app.landowner(org,"京承能源").await;
+
+ let batch=expect_status!(app.post(&admin,&app.e(org,"/ingest-batches"),json!({"fileCount":1})).await,200);
+ let (s,a)=crate::energy_recognition::upload_as(&app,&admin,&app.e(org,&format!("/ingest-batches/{}/attachments",batch["id"])),"source.pdf","application/pdf",format!("%PDF-1.4 test {partial}").into_bytes()).await;assert_eq!(s,200);
+ let source=a["id"].as_i64().unwrap();
+ let meters=["03-43-2888-92-2","03-43-2888-94-4","03-43-2888-96-6"];
+ let (_,fee)=crate::energy_recognition::upload_as(&app,&admin,&app.e(org,&format!("/ingest-batches/{}/attachments",batch["id"])),"fees.pdf","application/pdf",b"%PDF-1.4 fee".to_vec()).await;
+ let mut raw=json!({"meterGroup":{"netTotal":300.0,"meters":meters},"record":{"fields":{"buyerName":{"value":"天能綠電股份有限公司"}},"sourcePages":[
+ {"pageNumber":1,"text":"天能綠電股份有限公司 2026年11月 售電電費單\n電費單名稱 京承-必翔電動機車3案 案場評鑑費 0\n未稅電能費 300\n營業稅 15\n總計電費(含稅) 315\n應付總金額(含稅) 315\n電號 轉供度數 購售電費率 未稅電能費\n03-43-2888-92-2 20 5.0000 100\n03-43-2888-94-4 20 5.0000 100\n03-43-2888-96-6 20 5.0000 100"},
+ {"pageNumber":2,"text":"發電電號 發電表號 2026年11月 AB12345678 03432888922 CD12345678"},
+ {"pageNumber":3,"text":"發電電號 發電表號 2026年11月 AB12345678 03432888944 CD12345678"},
+ {"pageNumber":4,"text":"發電電號 發電表號 2026年11月 AB12345678 03432888966 CD12345678"}]}});
+ let fees=raw["record"]["sourcePages"].as_array_mut().unwrap().split_off(1);
+ sqlx::query("UPDATE tbl_energy_ingest_item SET data=$1 WHERE attachment_id=$2").bind(json!({"ocrRaw":{"record":{"sourcePages":fees}}})).bind(fee["id"].as_i64().unwrap()).execute(&app.core.pool).await.unwrap();
+ sqlx::query("UPDATE tbl_energy_ingest_item SET data=$1 WHERE attachment_id=$2").bind(json!({"ocrRaw":raw})).bind(source).execute(&app.core.pool).await.unwrap();
+ expect_status!(app.post(&admin,&app.e(org,&format!("/ingest-batches/{}/mail-source",batch["id"])),json!({"mailSources":[{"messageId":format!("mail-{partial}"),"receivedDate":"2026-12-16"}]})).await,200);
+ let mut ids=vec![];
+ for (i,m) in meters.iter().enumerate(){
+ let station=app.station(org,lo,&format!("M{partial}{i}"),&format!("必翔{partial}{i}")).await;
+ sqlx::query("UPDATE tbl_energy_station SET spv_payee_id=$1,data=$3 WHERE id=$2").bind(lo).bind(station).bind(json!({"easyflowDefaults":{"companyCode":"002"}})).execute(&app.core.pool).await.unwrap();
+ let b=app.bill(org,Some(station),"2026-11-01","2026-11-30",Some("100"),None).await;
+ sqlx::query("UPDATE tbl_energy_bill SET source_attachment_id=$1,customer_number_raw=$2,doc_type='retailerSale',detail_fields=$3,ocr_raw=$4,review_status='reviewed' WHERE id=$5")
+ .bind(source).bind(m).bind(json!({"purchaseEnergyFee":100})).bind(&raw).bind(b).execute(&app.core.pool).await.unwrap();
+ let started=expect_status!(app.post(&admin,&app.e(org,&format!("/bills/{b}/submit")),json!({})).await,200);
+ let e=started["id"].as_i64().unwrap();let t=app.tasks(e).await.into_iter().find(|t|t.node_key=="platform-review").unwrap().id;
+ ids.push((e,t));
+ if partial && i!=1 {
+ expect_status!(app.post(&admin,&app.e(org,&format!("/tasks/{t}/claim")),json!({})).await,200);
+ expect_status!(app.post(&admin,&app.e(org,&format!("/tasks/{t}/actions")),json!({"actionKey":"pass"})).await,200);
+ }
+ }
+ let (e,t)=ids[1];
+ expect_status!(app.post(&admin,&app.e(org,&format!("/tasks/{t}/claim")),json!({})).await,200);
+ let v=expect_status!(app.get(&admin,&app.e(org,&format!("/executions/{e}/actions"))).await,200);
+ assert_eq!(v["reviewGroup"]["complete"],true,"{v}");
+ let url=app.e(org,&format!("/tasks/{t}/actions"));
+ let body=json!({"actionKey":"pass","reviewGroup":v["reviewGroup"]});
+ let mut stale=body.clone();stale["reviewGroup"]["netTotal"]=json!("999");
+ expect_status!(app.post(&admin,&url,stale).await,409);
+ if !partial {
+ let last=ids[2].1;
+ expect_status!(app.post(&other,&app.e(org,&format!("/tasks/{last}/claim")),json!({})).await,200);
+ assert_ne!(app.post(&admin,&url,body.clone()).await.0,200);
+ assert_eq!(app.tasks(ids[0].0).await[0].state,"ready");
+ expect_status!(app.post(&other,&app.e(org,&format!("/tasks/{last}/release")),json!({})).await,200);
+ }
+ expect_status!(app.post(&admin,&url,body.clone()).await,200);
+ assert_ne!(app.post(&admin,&url,body).await.0,200);
+ let count:i64=sqlx::query_scalar("SELECT count(*) FROM tbl_energy_bill WHERE source_attachment_id=$1 AND approval_state='approved'").bind(source).fetch_one(&app.core.pool).await.unwrap();
+ assert_eq!(count,3);
+ let leader=v["reviewGroup"]["leaderBillId"].as_i64().unwrap();
+ let preview=app.get(&admin,&app.e(org,&format!("/bills/{leader}/easyflow-application"))).await.1;
+ assert_eq!(preview["missingHandoffFields"],json!([]),"{} {}",preview["missingHandoffFields"],preview["invoiceAttachmentPairing"]);
+ assert_eq!(app.scalar_i64("SELECT COUNT(*) FROM tbl_energy_ef_task").await,1);
+ let job=app.post(&admin,&app.e(org,"/ef-tasks/claim"),json!({"worker":"group"})).await.1;
+ assert_eq!(job["task"]["payload"]["applicationType"],"invoice","{job}");
+ assert_eq!(job["task"]["payload"]["attachments"].as_array().unwrap().len(),2);
+ assert!(job["task"]["payload"].to_string().contains("天能綠電向京承能源購買綠電（必翔電動機車3案）"),"{job}");
+ assert_eq!(job["task"]["payload"]["billId"],leader,"{job}");
+ let key:String=sqlx::query_scalar("SELECT subject_key FROM tbl_energy_ef_task WHERE id=$1").bind(job["task"]["id"].as_i64().unwrap()).fetch_one(&app.core.pool).await.unwrap();
+ assert_eq!(key,format!("bill:{leader}"));
+ }
 }

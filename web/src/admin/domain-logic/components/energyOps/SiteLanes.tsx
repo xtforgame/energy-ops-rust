@@ -89,7 +89,7 @@ export const LaneCell: React.FC<{ lane: Lane; testId: string }> = ({ lane, testI
 
 export const LaneSummaryLine: React.FC<{ summary: ReadinessResponse['summary'] }> = ({ summary }) => {
   const order: LaneState[] = ['ready', 'waitBill', 'todo', 'waitOthers', 'notApplicable', 'off'];
-  const label: Record<LaneState, string> = { ready: '可跑', waitBill: '等單', todo: '要補', waitOthers: '等別人', notApplicable: '不適用', off: '已停用' };
+  const label: Record<LaneState, string> = { ready: '建檔齊全', waitBill: '等待單據', todo: '待補主檔', waitOthers: '等別人', notApplicable: '不適用', off: '已停用' };
   const line = (counts: Record<string, number>) => order.filter((s) => counts[s]).map((s) => `${label[s]} ${counts[s]}`).join('、') || '—';
   return (
     <Stack direction={{ xs: 'column', sm: 'row' }} columnGap={3} data-testid="lane-summary">
@@ -166,7 +166,7 @@ export const ActionButtons: React.FC<{ actions: SiteAction[]; onAction: (a: Site
 );
 
 export type SiteFilter = 'all' | 'mine' | 'todo' | 'waitOthers' | 'waitBill' | 'ready';
-export const FILTER_LABEL: Record<SiteFilter, string> = { all: '全部', mine: '我能處理', todo: '要補', waitOthers: '等別人', waitBill: '等單', ready: '可跑' };
+export const FILTER_LABEL: Record<SiteFilter, string> = { all: '全部', mine: '我能處理', todo: '待補主檔', waitOthers: '等別人', waitBill: '等待單據', ready: '建檔齊全' };
 export function matchFilter(item: SiteReadiness, filter: SiteFilter, perms: { canManage: boolean; canAct: boolean }) {
   if (filter === 'all') return true;
   if (filter === 'mine') return myActions(item, perms).length > 0;

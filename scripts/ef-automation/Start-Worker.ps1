@@ -2,7 +2,7 @@
 $ErrorActionPreference='Stop'
 $configPath=Join-Path $PSScriptRoot 'worker-config.json'
 if(!(Test-Path -LiteralPath $configPath)){
- $config=@{url='http://127.0.0.1:11950/';org=1;collector=(Join-Path $env:USERPROFILE 'Desktop\EnergyOps_EF_Collector_20261201');pollMs=15000;stateDir='worker-state'}
+ $config=@{url='http://127.0.0.1:11950/';org=1;collector=(Join-Path $env:USERPROFILE 'Desktop\EnergyOps_EF_Collector_20261201');pollMs=2000;stateDir='worker-state'}
  $config | ConvertTo-Json | Set-Content -LiteralPath $configPath -Encoding UTF8
 }
 $config=Get-Content -LiteralPath $configPath -Raw -Encoding UTF8 | ConvertFrom-Json

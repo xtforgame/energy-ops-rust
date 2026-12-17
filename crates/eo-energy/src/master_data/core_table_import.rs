@@ -241,6 +241,8 @@ fn read_core_rows(bytes: &[u8]) -> ApiResult<Vec<CoreRow>> {
 const ASSET_SHEET_NAME: &str = "0. 資產及義務項目清單";
 
 struct AssetRow {
+    numbering: Option<(NaiveDate, String, i32)>,
+    has_numbering: bool,
     region: Option<String>,
     capacity_raw: Option<String>,
 }
@@ -268,6 +270,9 @@ fn read_asset_rows(bytes: &[u8]) -> ApiResult<HashMap<String, AssetEntry>> {
     let idx = |name: &str| header.iter().position(|h| h.trim() == name);
     let need = |name: &str| idx(name).ok_or_else(|| err_d(400, "missing_column", json!({ "column": name })));
     let c_project = need("專案編號")?;
+    let c_serial = idx("序號");
+    let c_kind = idx("型別");
+    let c_grid = idx("併網日");
     let c_region = idx("設置區域");
     let c_capacity = need("設置容量kWp")?;
 
@@ -278,7 +283,20 @@ fn read_asset_rows(bytes: &[u8]) -> ApiResult<HashMap<String, AssetEntry>> {
         if pc == "#N/A" {
             continue;
         }
-        grouped.entry(pc).or_default().push(AssetRow { region: c_region.and_then(|c| get(c)), capacity_raw: get(c_capacity) });
+        let has_numbering = c_grid.is_some() && c_kind.is_some() && c_serial.is_some();
+        let numbering = (|| {
+            let serial=get(c_serial?)?.parse::<i32>().ok().filter(|v|(1..=9999).contains(v))?;
+            let kind=match get(c_kind?)?.as_str(){
+                "屋頂型"=>"rooftop","地面型"=>"ground","水面型"=>"water","漁電共生"=>"fishery",_=>return None,
+            };
+            let raw=get(c_grid?)?;
+            let date=parse_sheet_date(&raw.replace('/',"-")).or_else(||{
+                let days=raw.parse::<f64>().ok().filter(|n|(20000.0..80000.0).contains(n))?;
+                NaiveDate::from_ymd_opt(1899,12,30)?.checked_add_signed(chrono::Duration::days(days as i64))
+            })?;
+            Some((date,kind.to_string(),serial))
+        })();
+        grouped.entry(pc).or_default().push(AssetRow { numbering,has_numbering,region: c_region.and_then(|c| get(c)), capacity_raw: get(c_capacity) });
     }
     Ok(grouped
         .into_iter()
@@ -464,6 +482,13 @@ async fn run_import(
         }
 
         // ── Phase A：只讀、不寫，先把「認不出是哪一筆」判完 ──
+        if row.project_code.as_deref().is_some_and(|pc|pc.starts_with('-')||pc.starts_with('#')) {
+            summary.stations.pending+=1;
+            summary.contracts.pending+=1;
+            row_results.push(json!({"row":row.row_no,"dataId":row.data_id,"station":row.station_name,
+                "skipped":true,"pending":["專案編號異常，請核對資產清單併網日與公式。保留既有資料。"]}));
+            continue;
+        }
         let station_match = match_station(tx, org, row).await?;
         if matches!(station_match, StationMatch::Ambiguous) {
             pending.push("認不出是哪一筆".into());
@@ -541,7 +566,7 @@ async fn run_import(
             },
             _ => (None, None),
         };
-        let (station_id, station_action, station_changes) = match station_match {
+        let (station_id, mut station_action, mut station_changes) = match station_match {
             StationMatch::New => {
                 let mut body = json!({ "name": row.station_name });
                 if let Some(sid) = spv_id {
@@ -683,6 +708,34 @@ async fn run_import(
             }
             StationMatch::Ambiguous => unreachable!("已經在 Phase A 擋掉"),
         };
+        // Only backfill empty attributes. A historical project identifier is never
+        // reconstructed from an approximate SPV name or a spreadsheet row number.
+        if let (Some(map),Some(pc))=(asset_map,&row.project_code) {
+            if let Some(AssetEntry::Unique(asset))=map.get(pc) {
+                if let Some((date,kind,serial))=&asset.numbering {
+                    let st=station_in_org(tx,&ctx.access,station_id).await?;
+                    let code=match st.spv_payee_id {Some(id)=>super::spv_code_of(tx,org,id).await?,None=>None};
+                    let composed=super::project_code(Some(*date),Some(kind),code.as_deref(),Some(*serial));
+                    hash_snapshots.push(json!([pc,date,kind,serial,code,st.grid_date,st.site_type,st.serial_no]));
+                    if composed.as_ref()!=Some(pc) || st.grid_date.is_some_and(|v|v!=*date)
+                        || st.serial_no.is_some_and(|v|v!=*serial)
+                        || st.site_type.as_ref().is_some_and(|v|v!=kind && !(v=="other"&&kind=="ground")) {
+                        pending.push("資產表組碼與案場或持有公司不符，未補組碼欄位".into());
+                    } else if st.grid_date.is_none() || st.serial_no.is_none() || st.site_type.is_none() || st.site_type.as_deref()==Some("other") {
+                        let duplicate:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM tbl_energy_station WHERE organization_id=$1 AND id<>$2 AND spv_payee_id=$3 AND (serial_no=$4 OR right(project_code,4)=$5))")
+                         .bind(org).bind(station_id).bind(st.spv_payee_id).bind(serial).bind(format!("{serial:04}")).fetch_one(&mut **tx).await?;
+                        if duplicate {pending.push("持有公司已有相同序號，未補組碼欄位".into());}
+                        else {
+                            sqlx::query("UPDATE tbl_energy_station SET grid_date=$1,site_type=$2,serial_no=$3 WHERE id=$4 AND organization_id=$5")
+                            .bind(date).bind(kind).bind(serial).bind(station_id).bind(org).execute(&mut **tx).await?;
+                            station_changes["numbering"]=json!({"gridDate":date,"siteType":kind,"serialNo":serial,"projectCode":pc});
+                            if station_action=="unchanged"{station_action="update";}
+                            audit::record(tx,ctx,AuditInput::new("station.asset_numbering",station_id,"依資產清單補齊組碼欄位").payload(station_changes["numbering"].clone())).await?;
+                        }
+                    }
+                } else if asset.has_numbering {pending.push("資產表併網日、型別或序號無法確認".into());}
+            }
+        }
         match station_action {
             "create" => summary.stations.created += 1,
             "update" => summary.stations.updated += 1,
@@ -889,6 +942,7 @@ pub async fn import_handler(
         None => None,
     };
     let mut tx = core.pool.begin().await?;
+    super::meters::lock_meter_writes(&mut tx, ctx.org_id()).await?;
     let (summary, rows_out, plan_hash) = run_import(&mut tx, &ctx, &rows, &asset_map).await?;
 
     let stale = client_plan_hash.as_deref().is_some_and(|h| h != plan_hash);
@@ -910,4 +964,29 @@ pub async fn import_handler(
         assert_eq!(super::company_alias("自建案"), "自建案");
         assert_eq!(super::company_alias("橡光其他公司"), "橡光其他公司");
     }
+}
+
+#[cfg(test)]
+#[test]
+#[ignore = "requires an authorized local asset workbook"]
+fn local_asset_numbering() {
+    use chrono::Datelike;
+    let bytes=std::fs::read(std::env::var("EO_ASSET_XLSX").unwrap()).unwrap();
+    let map=read_asset_rows(&bytes).unwrap();
+    let mut matched=0;
+    let mut unresolved=Vec::new();
+    for (pc,row) in &map {
+        if let AssetEntry::Unique(a)=row {
+            if let Some((date,kind,n))=&a.numbering {
+                let prefix=format!("{}{}",date.year()-1911,super::site_type_code(kind).unwrap());
+                if pc.starts_with(&prefix)&&pc.ends_with(&format!("{n:04}")){matched+=1;continue;}
+            }
+        }
+        unresolved.push(pc.as_str());
+    }
+    println!("asset numbers {matched}/{}, unresolved {unresolved:?}",map.len());
+    assert_eq!(matched,118);
+    assert_eq!(unresolved,vec!["-11LCY0021"]);
+    assert!(matches!(&map["-11LCY0021"],AssetEntry::Unique(row) if row.numbering.is_none()));
+    assert!(matches!(&map["105RJC0007"],AssetEntry::Unique(row) if row.numbering==Some((NaiveDate::from_ymd_opt(2016,12,30).unwrap(),"rooftop".into(),7))));
 }

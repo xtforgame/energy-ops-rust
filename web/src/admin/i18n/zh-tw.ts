@@ -464,7 +464,7 @@ const customChineseTWMessages: TranslationMessages = {
       depositRequest: '保證金請款',
       // 售電業（陽光伏特家／阿波羅／英業達）賣綠電給我們的購售電單——我們要開發票。
       retailerSale: '售電業購售電單（需開發票）',
-      unclassified: '待分類／補對應規則',
+      unclassified: '待確認文件類型',
       // 綁定用：這一段不分單別。
       anyDocType: '不分單別',
     },
@@ -480,7 +480,7 @@ const customChineseTWMessages: TranslationMessages = {
     },
     itemStatus: {
       classified: '已分類',
-      unclassified: '待分類／補對應規則',
+      unclassified: '待確認文件類型',
       extracted: '待校對',
       unmatched: '尚未對應案場',
       submitted: '已送審',
@@ -963,6 +963,7 @@ const customChineseTWMessages: TranslationMessages = {
       stale: '資料在預覽之後變了，請重新預覽',
     },
     siteType: {
+      ground: '地面型（L）',
       fishery: '漁電共生',
       water: '水面型',
       rooftop: '屋頂型',

@@ -6,7 +6,7 @@ export const rentalFieldName=(k:string)=>rentalFieldNames[k]??(rentalLabels[k]??
 export const rentalEditable=['companyCode','department','applicant','applicationDate','summary','paymentMethod','paymentDate','contractOption','voucherStatus'];
 export const rentApplicationRows=(a:RentalApplication):[string,string][]=>Object.entries(rentalLabels).map(([k,label])=>[label,a.fields[k]??'']);
 const esc=(v:unknown)=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]!));
-export function rentApplicationHtml(a:RentalApplication):string{
+export function rentApplicationHtml(a:RentalApplication,history?:{applicationNumber:string;paymentDate:string}):string{
  const state=a.stale?'資料更新後待重新確認':a.state==='confirmed_for_handoff'?'內容已確認，待交接':a.state==='dataConfirmed'?'資料已覆核，尚未送出':'草稿待覆核';
- return `<h2>EasyFlow 租金付款申請單</h2><p>${state}；尚未送出 EasyFlow、未執行付款。</p><table>${rentApplicationRows(a).map(([k,v])=>`<tr${v?'':' style="background:#fff5d7"'}><th>${esc(k)}</th><td>${esc(v)}</td></tr>`).join('')}</table><h3>交接前待補</h3><p>${esc((a.missingFields??[]).map(k=>rentalLabels[k]??k).join('、')||'已知必填欄位已填；仍須核對實際 EF 畫面。')}</p>`;
+ return `<h2>EasyFlow 租金付款申請單</h2><p>${history?('歷史付款核對｜原單號 '+esc(history.applicationNumber)+'，付款日 '+esc(history.paymentDate)+'。本次不重送 EF。'):state+'；尚未送出 EasyFlow、未執行付款。'}</p><table>${rentApplicationRows(a).map(([k,v])=>`<tr${v?'':' style="background:#fff5d7"'}><th>${esc(k)}</th><td>${esc(v)}</td></tr>`).join('')}</table><h3>交接前待補</h3><p>${esc((a.missingFields??[]).map(k=>rentalLabels[k]??k).join('、')||'已知必填欄位已填；仍須核對實際 EF 畫面。')}</p>`;
 }

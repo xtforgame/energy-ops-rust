@@ -36,8 +36,8 @@ export function rentCalculationDescription(r:RentPreviewData):string {
  const unit=r.minimumUnit==='month'?'每月':r.minimumUnit==='year'?'每年':r.minimumUnit==='cycle'?'每期':'期間待確認';
  const floor=r.calculationType==='percentageFloor'?`；最低額 ${r.minimumRent??'待確認'} 元／${unit}（${r.minimumBasis==='gross'?'含稅':r.minimumBasis==='untaxed'?'未稅':'稅基待確認'}）`:'';
  const tax=r.amountTaxBasis?.startsWith('原表稅務欄N/A')?'按原表申請金額；稅額拆分未提供':r.taxMode==='included'&&r.taxPercent==null?'申請總額含稅；稅額拆分未提供':`${r.taxMode==='included'?'內含':'外加'}稅率 ${r.taxPercent??'待確認'}${r.taxPercent==null?'':'%'}`;
- const rounding=r.rounding==='perReceipt'?'各筆租金四捨五入後加總':r.rounding==='total'?'計算租金總額後四捨五入':'未設定契約進位；申請額採系統小數2位四捨五入，原始值保留供核對';
- return `${formula}${floor}；${basis}；${rounding}；${tax}；合約繳費期限 ${r.paymentDeadline||'待確認'}。${r.historicalPayment?`本期付款日取自原付款紀錄 ${r.historicalPayment.paymentDate}；付款單號 ${r.historicalPayment.applicationNumber}，歷史核對不重送。`:r.mailReceivedDate?`系統預設付款日依原信收件日 ${r.mailReceivedDate} 加10個日曆天；實際安排以指定付款日欄為準。`:''}`;
+ const rounding=r.rounding?.startsWith('monthly')?'逐電號按月四捨五入至元':r.rounding==='perReceipt'?'各筆租金四捨五入後加總':r.rounding==='total'?'計算租金總額後四捨五入':'未設定契約進位；申請額採系統小數2位四捨五入，原始值保留供核對';
+ return `${formula}${floor}；${basis}；${rounding}；${tax}；合約繳費期限 ${(r.paymentDeadline||'待確認').replace(/。+$/,'')}。${r.historicalPayment?`本期付款日取自原付款紀錄 ${r.historicalPayment.paymentDate}；付款單號 ${r.historicalPayment.applicationNumber}，歷史核對不重送。`:r.mailReceivedDate?`系統預設付款日依原信收件日 ${r.mailReceivedDate} 加10個日曆天；實際安排以指定付款日欄為準。`:''}`;
 
 }
 export function rentPreviewFields(r:RentPreviewData):[string,string|null|undefined][] {

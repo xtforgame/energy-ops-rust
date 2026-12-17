@@ -428,6 +428,7 @@ pub async fn list_contracts(
     landowner_id: Option<i64>,
     station_id: Option<i64>,
     limit: Option<i64>,
+    offset: Option<i64>,
 ) -> ApiResult<Vec<Value>> {
     let org = access.org_id();
     let q = q.map(str::trim).filter(|s| !s.is_empty());
@@ -441,13 +442,14 @@ pub async fn list_contracts(
                   SELECT 1 FROM mn_energy_contract_landowner cl WHERE cl.contract_id = c.id AND cl.landowner_id = $3 AND cl.deleted_at IS NULL))
             AND ($4::bigint IS NULL OR EXISTS (
                   SELECT 1 FROM mn_energy_contract_station cs WHERE cs.contract_id = c.id AND cs.station_id = $4 AND cs.deleted_at IS NULL))
-          ORDER BY c.valid_from DESC, c.id DESC LIMIT $5"
+          ORDER BY c.valid_from DESC, c.id DESC LIMIT $5 OFFSET $6"
     ))
     .bind(org)
     .bind(q.map(like))
     .bind(landowner_id)
     .bind(station_id)
     .bind(limit_of(limit))
+    .bind(offset.unwrap_or(0).max(0))
     .fetch_all(&mut **tx)
     .await?;
     contract_views(tx, org, rows).await
@@ -464,12 +466,13 @@ pub(crate) struct ListQuery {
     landowner_id: Option<i64>,
     station_id: Option<i64>,
     limit: Option<i64>,
+    offset: Option<i64>,
 }
 
 pub async fn list_handler(core: Core, user: CurrentUser, org: web::Path<i64>, q: web::Query<ListQuery>) -> ApiResult<HttpResponse> {
     let access = core.rbac.authorize_org(&user, org.into_inner(), gates::FLOW_VIEW).await?;
     let mut tx = core.pool.begin().await?;
-    let items = list_contracts(&mut tx, &access, q.q.as_deref(), q.landowner_id, q.station_id, q.limit).await?;
+    let items = list_contracts(&mut tx, &access, q.q.as_deref(), q.landowner_id, q.station_id, q.limit,q.offset).await?;
     Ok(HttpResponse::Ok().json(json!({ "items": items })))
 }
 

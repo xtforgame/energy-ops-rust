@@ -67,7 +67,8 @@ describe('路由表：每個端點都在組織前綴下，回應轉成頁面要�
     expect(keys).toContain('POST /stations/:stationId/rent-invoice');
     // 卡 MPW84：加 GET /calendar-feed（行事曆資料流）。
     expect(keys).toContain('GET /calendar-feed');
-    expect(keys.length).toBe(119);
+    expect(keys).toEqual(expect.arrayContaining(['GET /receipt-register','GET /rule-catalogue','POST /rule-catalogue/label']));
+    expect(keys.length).toBe(122);
   });
 
   for (const route of ENERGY_ROUTES) {

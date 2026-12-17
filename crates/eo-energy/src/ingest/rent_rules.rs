@@ -76,6 +76,17 @@ pub async fn save(core:Core,user:CurrentUser,meta:RequestMeta,path:web::Path<(i6
  }else if prior["recipientHistory"]!=rule["recipientHistory"] || (!prior["recipientHistory"].is_null() && ["payee","sourceProjectCode"].iter().any(|k|prior[*k]!=rule[*k])){
   return Err(err(409,"recipient_history_protected"))
  }
+ if rule["paymentGroup"].is_object(){
+  let g=&rule["paymentGroup"];
+  let numbers:std::collections::BTreeSet<_>=g["meters"].as_array().into_iter().flatten().map(super::rent_groups::meter).collect();
+  if rule["paymentMode"]=="separate"||!g["key"].as_str().is_some_and(|v|!v.trim().is_empty())||!g["source"].as_str().is_some_and(|v|!v.trim().is_empty())
+   || !(2..=20).contains(&numbers.len())||numbers.len()!=g["meters"].as_array().map_or(0,Vec::len)||numbers.iter().any(|n|n.len()!=11)
+   || (g["representativeMeter"].is_string()&&!numbers.contains(&super::rent_groups::meter(&g["representativeMeter"])))
+   || (super::rent_groups::is_monthly(g)&&(rule["calculationType"]!="percentage"||rule["taxMode"]!="added"))
+   || (g["calculation"]=="fixedGroupOnce"&&rule["calculationType"]!="fixed"){
+    return Err(err_d(422,"rent_group_invalid",json!({"message":"請核對付款模式、合約來源、群組代碼及不重複的成員電號，代表電號須在組內"})))
+  }
+ }
  eo_domain::rent_rules::validate(&rule).map_err(|m|err_d(422,"rent_rule_invalid",json!({"message":m})))?;
  for id in rule["leaseEvidence"]["attachmentIds"].as_array().unwrap(){crate::attachments::service::attachment_in_org(&mut tx,org,id.as_i64().unwrap()).await?;}
  let from=rule["validFrom"].as_str();let to=rule["validTo"].as_str();
@@ -115,6 +126,11 @@ pub async fn append(core:&CoreRef,org:i64,sid:i64,station:&Value,items:&mut Vec<
  let sources=unique_document_sources(sources);
  for row in &rules{
  let rule=&row["rule"];
+ // Outside the requested period, even the no-bills placeholder is misleading.
+ if let Some((start,end))=filter {
+    if rule["validFrom"].as_str().is_some_and(|x| x>end.to_string().as_str()) ||
+       rule["validTo"].as_str().is_some_and(|x| x<start.to_string().as_str()) {continue}
+ }
  if super::rent_recipients::project(rule).is_some() && row["relatedProject"].is_null(){
   let agency=super::rent_recipients::agency(row,sid,station,filter);
   if !agency.is_empty(){items.extend(agency);continue}
@@ -139,7 +155,7 @@ pub async fn append(core:&CoreRef,org:i64,sid:i64,station:&Value,items:&mut Vec<
 }
 fn candidate_cycles(rule:&Value,dates:impl IntoIterator<Item=chrono::NaiveDate>,filter:Option<(chrono::NaiveDate,chrono::NaiveDate)>)->std::collections::BTreeSet<(chrono::NaiveDate,chrono::NaiveDate)> {
  let mut cycles=std::collections::BTreeSet::new();
- let selected=filter.filter(|_|["fixed","areaRate"].contains(&rule["calculationType"].as_str().unwrap_or(""))).map(|(start,_)|start);
+ let selected=filter.filter(|_|super::rent_groups::is_monthly(&rule["paymentGroup"])||["fixed","areaRate"].contains(&rule["calculationType"].as_str().unwrap_or(""))).map(|(start,_)|start);
  for day in dates.into_iter().chain(selected) {if let Ok((a,b))=eo_domain::rent_rules::cycle(rule,&day.to_string()){
   if rule["validFrom"].as_str().is_some_and(|x|b.to_string().as_str()<x)||rule["validTo"].as_str().is_some_and(|x|a.to_string().as_str()>x){continue}
   if filter.is_some_and(|(x,y)|a>y||b<x){continue}cycles.insert((a,b));
@@ -201,6 +217,8 @@ pub(super) fn decorate(item:&mut Value,row:&Value,sid:i64,station:&Value){
  }
  if item["lines"].is_null(){item["lines"]=json!([]);}
  if item["issues"].is_null(){item["issues"]=json!([]);}
+ if rule["paymentMode"]=="separate"{item["paymentMode"]=json!("separate");}
+ if item["paymentGroup"]["calculation"]=="fixedGroupOnce"&&rule["calculationType"]=="fixed"{item["amountScope"]=json!("sharedGroup");}
  item["customerNumber"]=station["customerNumber"].clone();
  // A deadline printed for a historical payment applies only to that exact
  // documented period. Do not turn it into a recurring date or today's default.

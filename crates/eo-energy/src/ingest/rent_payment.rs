@@ -21,7 +21,9 @@ pub async fn get_station(core:Core,user:CurrentUser,path:web::Path<(i64,i64)>,qu
  let(org,id)=path.into_inner();core.rbac.authorize_org(&user,org,gates::FLOW_VIEW).await?;
  let s:Value=sqlx::query_scalar("SELECT jsonb_build_object('name',name,'customerNumber',customer_number,'data',data) FROM tbl_energy_station WHERE id=$1 AND organization_id=$2 AND deleted_at IS NULL").bind(id).bind(org).fetch_optional(&core.pool).await?.ok_or_else(||err(404,"station_not_found"))?;
  let selected=crate::common::query_day("periodStart",query.get("periodStart").map(String::as_str))?;
- let mut items=station_items(&core,org,id,&s,selected.map(|d|(d,d))).await?;
+ let prior_end=query.get("paymentMonth").map(|m|prior_month_end(m).ok_or_else(||err(400,"invalid_payment_month"))).transpose()?;
+ let mut items=station_items(&core,org,id,&s,prior_end.or(selected).map(|d|(d,d))).await?;
+ if let Some(day)=prior_end{items.retain(|i|i["periodEnd"]==day.to_string());}
  let access=core.rbac.authorize_org(&user,org,gates::FLOW_VIEW).await?;
  let ctx=Ctx::new(&core,access,&RequestMeta::default());
  super::rent_cases::decorate_items(&ctx,id,&s,&mut items).await?;
@@ -98,4 +100,14 @@ pub async fn save(core:Core,user:CurrentUser,meta:RequestMeta,path:web::Path<(i6
  sqlx::query("UPDATE tbl_energy_station SET data=jsonb_set(COALESCE(data,'{}'::jsonb),'{rentPaymentDrafts}',$1,true),updated_at=clock_timestamp() WHERE id=$2 AND organization_id=$3").bind(json!(drafts)).bind(sid).bind(org).execute(&mut *tx).await?;
  audit::record(&mut tx,&ctx,AuditInput::new("station.rent_sources_updated",sid,"匯入已核對租金計算來源與規則").payload(json!({"billId":id,"periodStart":draft["periodStart"],"periodEnd":draft["periodEnd"],"inputMethod":"documentVerifiedInputs","before":data["rentPaymentDrafts"],"input":draft}))).await?;
  tx.commit().await?;Ok(HttpResponse::Ok().json(result))
+}
+
+fn prior_month_end(month:&str)->Option<chrono::NaiveDate>{
+ chrono::NaiveDate::parse_from_str(&format!("{month}-01"),"%Y-%m-%d").ok()?.pred_opt()
+}
+#[test]
+fn january_payment_uses_previous_quarter(){
+ let day=prior_month_end("2027-01").unwrap();
+ let (start,end)=eo_domain::rent_rules::cycle(&json!({"cycleAnchor":"2026-01-01","cycleMonths":3}),&day.to_string()).unwrap();
+ assert_eq!(start.to_string(),"2026-10-01");assert_eq!(end.to_string(),"2026-12-31");
 }

@@ -1,3 +1,4 @@
+import {PaymentScope} from './PaymentScope';
 import * as React from 'react';
 import { Alert, Box, Button, Stack, Typography } from '@mui/material';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
@@ -96,6 +97,7 @@ const RentRuleManagePage: React.FC = () => {
         </>
       ) : (
         <>
+          <PaymentScope a={a} onChange={onChange}/>
           {GROUPS.map((g) => (
             <GroupPanel key={g.id} g={g} a={a} ctx={ctx} open={!!open[g.id]} onToggle={() => setOpen((o) => ({ ...o!, [g.id]: !o![g.id] }))} onChange={onChange} errors={errors} />
           ))}

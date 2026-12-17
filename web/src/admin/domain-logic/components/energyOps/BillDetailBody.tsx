@@ -212,6 +212,7 @@ const BillDetailBody: React.FC<BillDetailBodyProps> = ({
   /** 不能做事時後端會說**為什麼**（C7 增補 A）。前端不自己算。 */
   const [blocked, setBlocked] = React.useState<ActionBlocked | null>(null);
   /** 這一關的「本關要求」：`.../executions/:id/actions` 頂層回的，每項帶 met（流程引擎：必傳附件／必填欄位）。 */
+  const [reviewInfo,setReviewInfo]=React.useState<any>(null);
   const [requirements, setRequirements] = React.useState<any[]>([]);
   /** 按下動作被 422 step_requirements_unmet 擋下時，逐項列出缺項。 */
   const [requirementsBlocked, setRequirementsBlocked] = React.useState<{ missingAttachments: string[]; missingFields: string[] } | null>(null);
@@ -310,6 +311,7 @@ const BillDetailBody: React.FC<BillDetailBodyProps> = ({
       .then(({ data }) => {
         setActions(Array.isArray(data?.availableActions) ? data.availableActions : []);
         setBlocked(data?.actionBlocked ?? null);
+        setReviewInfo(data);
         setRequirements(Array.isArray(data?.requirements) ? data.requirements : []);
         // 認領狀態：沒有它的話這一頁畫得出按鈕、按下去卻 403（見後端那一段）。
         setClaimState({
@@ -516,14 +518,17 @@ const BillDetailBody: React.FC<BillDetailBodyProps> = ({
    * 使用者剛按的那一列就跳到最下面去了。
    */
   const [openApprovedPreview,setOpenApprovedPreview]=React.useState(false);
+  const reviewGroup = openTaskId && reviewInfo?.taskId===openTaskId ? reviewInfo.reviewGroup : null;
   const runAction = async (
     action: TaskAction, withReason?: string, then?: 'next' | 'close',
   ) => {
     if (!openTaskId) return;
+    const grouped=action.actionKey==='pass' && reviewGroup;
+    if(grouped && !grouped.complete){notify('原單電號、公司或未稅合計未對齊，請先核對明細。',{type:'warning'});return;}
     setRequirementsBlocked(null);
     try {
       const { data } = await energyHttp.post(`${base}/tasks/${openTaskId}/actions`, {
-        actionKey: action.actionKey, ...(withReason ? { reason: withReason } : {}),
+        actionKey: action.actionKey, ...(grouped ? {reviewGroup:grouped}:{}), ...(withReason ? { reason: withReason } : {}),
       });
       setPendingAction(null); setReason('');
       if(action.kind==='advance' && billId){
@@ -561,6 +566,8 @@ const BillDetailBody: React.FC<BillDetailBodyProps> = ({
         });
         return;
       }
+      const groupErrors:Record<string,string>={review_group_changed:'原單資料已變動或期間不一致，請重新整理後核對。',group_review_not_ready:'同張原單仍有電號未送審，請回來源送件核對。',group_ef_exists:'已有 EF 任務，請查閱進度，勿重送。',not_task_owner:'同單有其他人已認領，請先協調放回。',not_a_candidate:'你沒有其中一筆的審核權限。',not_allowed_to_press:'其中一筆無權審核或已由其他人認領。'};
+      if(grouped && groupErrors[apiErrorCode(e) || '']){notify(groupErrors[apiErrorCode(e) || ''],{type:'warning'});return;}
       notify(apiErrorCode(e) || 'action failed', { type: 'error' });
     }
   };
@@ -874,7 +881,7 @@ const BillDetailBody: React.FC<BillDetailBodyProps> = ({
     return (
       <Stack direction="row" gap={1} flexWrap="wrap" data-testid="queue-actions">
         {sorted.map((a) => {
-          const label = translate(a.labelKey, { _: a.actionKey });
+          const label = reviewGroup && a.actionKey==='pass' ? '整張審核通過' : translate(a.labelKey, { _: a.actionKey });
           const fire = (then?: 'next' | 'close') => {
             if (a.requiresReason) {
               setReason(''); setPendingThen(then); setPendingAction(a); return;
@@ -979,7 +986,7 @@ const BillDetailBody: React.FC<BillDetailBodyProps> = ({
     }
     const adv = [...actions].sort((a, b) => a.sortOrder - b.sortOrder).find((a) => a.kind === 'advance');
     if (!adv) return null;
-    const label = translate(adv.labelKey, { _: adv.actionKey });
+    const label = reviewGroup && adv.actionKey==='pass' ? '整張審核通過' : translate(adv.labelKey, { _: adv.actionKey });
     return (
       <Button
         variant="contained"
@@ -1147,8 +1154,41 @@ const BillDetailBody: React.FC<BillDetailBodyProps> = ({
    * 句子完整放 `title`（滑過看全文），動作鈕在右邊。
    */
   const removedRoute = (branch?.removed ?? []).length > 0;
+  const reqLabel = (r: any) => r.type === 'attachment'
+    ? (r.category === 'taipowerNotice' && execution?.workflowKey === 'retailer-bill-data-review'
+        ? '天能電費單原檔' : translate(`energy.attachmentCategory.${r.category}`, { _: r.category }))
+    : translate(r.labelKey, { _: r.path });
+  const missing = requirements.filter(r => !r.met);
+  const nextReview = async () => {
+    if (queue) { queue.onNext(); return; }
+    if (!bill?.ingest) return;
+    try {
+      const { data } = await energyHttp.get(`${base}/ingest-batches/${bill.ingest.batchId}`);
+      const next = data.items.find((i: any) => i.subjectType === 'energyBill' && i.subjectId &&
+        Number(i.subjectId) !== Number(billId) && i.executionId && i.status === 'submitted' && i.approvalState === 'pending');
+      if (next) { setOpenApprovedPreview(false); navigate(billRoute(next.subjectId)); return; }
+      notify('同批沒有其他待審電費單，返回來源送件。', {type:'info'});
+      openBatch();
+    } catch { notify('讀取同批待審清單失敗，請由來源送件查看。', {type:'warning'}); }
+  };
   const alerts = (
     <>
+      {reviewGroup && execution?.status!=='completed' && <Alert severity={reviewGroup.complete?'info':'warning'} data-testid="meter-group-review">
+        <strong>天能同一張電費單 · {reviewGroup.members.length} 個電號 · 未稅合計 {Number(reviewGroup.netTotal).toLocaleString('zh-TW')} 元</strong>
+        {reviewGroup.members.map((m:any)=><div key={m.billId}>{m.stationName}　{m.meter}　{m.net==null?'金額待核對':Number(m.net).toLocaleString('zh-TW')+' 元'}　{m.approvalState==='approved'?'已通過':'待審核'}</div>)}
+        {reviewGroup.complete?'整張審核會一併核准待審電號，保留已通過紀錄。資料齊全後合併開票，EF 可自動送出。':'請核對電號、公司及未稅合計，尚不能整張通過。'}
+      </Alert>}
+      {execution?.status !== 'completed' && missing.length > 0 && (
+        <WorkbenchAlert testId="review-required-warning"
+          text={`暫時無法審核通過，請核對${missing.map(reqLabel).join('、')}${missing.some(r=>r.type==='attachment') ? '。若左側已有原檔，請先確認流程附件關聯，勿重複上傳。' : '。'}`}
+          action={<Button size="small" onClick={()=>setPane('flow')}>查看缺項</Button>} />
+      )}
+      {execution?.status === 'completed' && (queue || bill?.ingest) && (
+        <Box display="flex" alignItems="center" justifyContent="flex-end" gap={1}>
+          <Typography variant="body2">平台流程已完成，EF 進度請見申請表</Typography>
+          <Button size="small" variant="contained" onClick={nextReview}>{queue ? '下一筆' : '同批下一筆待審'}</Button>
+        </Box>
+      )}
       {/* `FRONTEND.md §2.85`：**未綁定流程的案場收不了單** —— 在人做完工之前就要說。
           S2：找不到生效合約跟「尚未綁定流程」是兩種提示，不要混在一起。 */}
       {bill?.binding?.bound === false && bill.binding.reason === 'no_contract' && (
@@ -1514,9 +1554,7 @@ const BillDetailBody: React.FC<BillDetailBodyProps> = ({
               </Typography>
               <Stack direction="row" gap={0.75} flexWrap="wrap">
                 {requirements.map((r: any, i: number) => {
-                  const label = r.type === 'attachment'
-                    ? translate(`energy.attachmentCategory.${r.category}`, { _: r.category })
-                    : translate(r.labelKey, { _: r.path });
+                  const label = reqLabel(r);
                   return (
                     <Chip
                       key={`req-${r.type}-${r.type === 'attachment' ? r.category : r.path}-${i}`}
@@ -1544,7 +1582,7 @@ const BillDetailBody: React.FC<BillDetailBodyProps> = ({
               {translate('energy.stepRequirements.blocked')}
               {'：'}
               {[
-                ...requirementsBlocked.missingAttachments.map((c) => translate(`energy.attachmentCategory.${c}`, { _: c })),
+                ...requirementsBlocked.missingAttachments.map((category) => reqLabel({type:'attachment', category})),
                 ...requirementsBlocked.missingFields.map((p) => {
                   const match = requirements.find((r: any) => r.type === 'field' && r.path === p);
                   return match ? translate(match.labelKey, { _: p }) : p;

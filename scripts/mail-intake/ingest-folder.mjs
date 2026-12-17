@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
-import {archivePlatform} from './platform-archive.mjs';
+
 import {archiveBatch} from './share-archive.mjs';
 import {acquireLock} from './process-lock.mjs';
 import {applicationFieldRows,paymentFormHtml,rentApplicationHtml,rentPreviewFields,rentCalculationDescription,rentDocumentChecklistHtml} from './form-fields.generated.mjs';
@@ -73,38 +73,53 @@ export async function ingestFolder(config, fetcher = fetch) {
         if(!file.endsWith('.json'))continue;
         try{
           const r=JSON.parse(await fs.readFile(path.join(config.metadataDirectory,file),'utf8'));
-          if(!r.savedPath||!r.sha256||!r.messageId)throw Error('invalid receipt');
+          if(typeof r.savedPath!=='string'||!r.savedPath||!r.sha256||!r.messageId)throw Error('invalid receipt');
           receipts.push(r);
         }catch{report.push({name:file,status:'invalid_receipt',message:'下載紀錄無法讀取，未作為上傳依據'});}
       }
     }
-    for(const name of await files(config.folder)) {
+    const disk=await files(config.folder);
+    const known=new Set(disk.map(n=>path.resolve(n)));
+    const auditByPath=new Map();
+    const byHash=new Map(),byPath=new Map();
+    for(const r of receipts){
+      if(!/\.pdf$/i.test(r.savedPath))continue;
+      const key=path.resolve(r.savedPath);
+      if(!byPath.has(key))byPath.set(key,[]);
+      byPath.get(key).push(r);
+      if(!byHash.has(r.sha256))byHash.set(r.sha256,[]);
+      byHash.get(r.sha256).push(r);
+    }
+    for(const name of disk) {
       try {
       const stat=await fs.stat(name);
       if(!config.metadataDirectory&&Date.now()-stat.mtimeMs<(config.stableMs??30000)){report.push({name,status:'still_downloading'});continue;}
       if(stat.size>100*1024*1024){report.push({name,status:'too_large'});continue;}
       const bytes=await fs.readFile(name),hash=createHash('sha256').update(bytes).digest('hex');
+      auditByPath.set(name,{hash,mailCount:new Set(byHash.get(hash)?.map(r=>r.messageId)).size});
       const afterRead=await fs.stat(name);
       if(afterRead.size!==stat.size||afterRead.mtimeMs!==stat.mtimeMs){report.push({name,status:'still_downloading'});continue;}
       if(!bytes.subarray(0,1024).includes(Buffer.from('%PDF-'))){report.push({name,status:'not_pdf'});continue;}
-      const sources=receipts.filter(r=>path.resolve(r.savedPath)===path.resolve(name));
+      const sources=byPath.get(path.resolve(name))??[];
       if(config.metadataDirectory){
         if(!sources.length){report.push({name,status:'awaiting_download_receipt'});continue;}
         if(sources.some(r=>r.sha256!==hash)){report.push({name,status:'receipt_content_mismatch'});continue;}
       }
       let entry=state.files[hash];
-      if(entry){entry.archiveSource=name;await persist();}
-      const provenance=sources.map(({messageId,sourceUrl,subject,name,key,receivedDate,receivedAt})=>({messageId,sourceUrl,subject,name,key,receivedDate,receivedAt}));
+      if(entry&&config.skipPlatformArchive&&config.archive?.enabled){entry.archiveSource=name;await persist();}
+      const provenance=(byHash.get(hash)??sources).map(({messageId,sourceUrl,subject,name,key,receivedDate,receivedAt})=>({messageId,sourceUrl,subject,name,key,receivedDate,receivedAt}));
       if(entry&&provenance.length){entry.sources=[...new Map([...(entry.sources??[]),...provenance].map(r=>[r.key||r.messageId,r])).values()];await persist();}
-      const mailSources=provenance.filter(r=>r.receivedDate||r.receivedAt).map(({messageId,receivedDate,receivedAt})=>({messageId,receivedDate,receivedAt}));
+      const mailSources=[...new Map(provenance.filter(r=>r.receivedDate||r.receivedAt).map(({messageId,receivedDate,receivedAt})=>[messageId,{messageId,receivedDate,receivedAt}])).values()];
       const syncMail=async()=>{const signature=JSON.stringify(mailSources);if(entry?.batchId&&mailSources.length&&entry.mailDateSignature!==signature){await request('POST',`/ingest-batches/${entry.batchId}/mail-source`,{mailSources});entry.mailDateSignature=signature;await persist();}};
       await syncMail();
+      if(config.uploadOnly&&entry?.status==='handed_off'){report.push({name,status:'already_prepared',batchId:entry.batchId});continue;}
+      if(entry?.status==='supporting'&&!config.refreshForms){report.push({name,status:'already_prepared',batchId:entry.batchId});continue;}
       if(entry?.status==='ready'&&entry.formsVersion===2&&!config.refreshForms){report.push({name,status:'already_prepared',billId:entry.billId,reviewUrl:entry.reviewUrl,bills:entry.bills,rentForms:entry.rentForms});continue;}
       if(entry?.status==='creating'){report.push({name,status:'needs_reconciliation',reason:'上次建立批次的回應不明，請核對平台後處理，避免重複上傳'});continue;}
       try {
         if(!entry){
           entry=state.files[hash]={name,hash,status:'creating',sources:provenance};await persist();
-          const batch=await request('POST','/ingest-batches',{fileCount:1,note:'收信資料夾自動匯入（待人工審核）'});
+          const batch=await request('POST','/ingest-batches',{fileCount:1,note:config.selectedFolder?'':'收信資料夾自動匯入（待人工審核）'});
           entry.batchId=batch.id;entry.status='created';await persist();
         }
         await syncMail();
@@ -121,6 +136,10 @@ export async function ingestFolder(config, fetcher = fetch) {
         if(!original || batch.items.some(i=>i.attachmentId && original.attachmentId && i.attachmentId!==original.attachmentId))throw Error('批次內容不符，請人工核對，未繼續');
         let item=original;
         if(!item.billId && item.status==='uploaded')await request('POST',`/ingest-batches/${entry.batchId}/recognize`,{});
+        if(config.uploadOnly){
+          entry.status='handed_off';await persist();
+          report.push({name,status:'handed_off',batchId:entry.batchId});continue;
+        }
         const until=Date.now()+(config.waitMs??120000);
         const waiting=()=>batch.items.some(i=>['uploaded','recognizing'].includes(i.status));
         while(waiting() && Date.now()<until){
@@ -171,22 +190,28 @@ export async function ingestFolder(config, fetcher = fetch) {
       } catch(e) {report.push({name,status:'error',batchId:entry?.batchId,message:e.message});}
       } catch(e) {report.push({name,status:'error',message:e.message});}
     }
-    // Archive is an independent, read-only platform pass: failures never undo uploads.
-    let archiveReport=[];
-    if(!config.skipPlatformArchive){
-      try{
-        const download=async id=>{
-          const r=await fetcher(base.origin+prefix+`/attachments/${id}/download`,{headers:cookie?{cookie}:{},redirect:'error',signal:AbortSignal.timeout(60000)});
-          if(!r.ok)throw Error(`attachment_download_${r.status}`);
-          const reader=r.body.getReader(),chunks=[];let size=0;
-          try{for(;;){const {done,value}=await reader.read();if(done)break;size+=value.byteLength;if(size>100*1024*1024)throw Error('source_too_large');chunks.push(value);}}finally{await reader.cancel();}
-          return Buffer.concat(chunks);
-        };
-        archiveReport=await archivePlatform({request,download,stateDir:path.join(config.stateDir,'platform-archive')});
-        if(archiveReport.length)report.push({status:'archive_summary',items:archiveReport});
-      }catch(e){report.push({status:'archive_error',message:e.message});}
+    for(const [hash,group] of byHash){
+      const existing=state.files[hash];
+      if(existing?.batchId && ['handed_off','ready','supporting'].includes(existing.status))continue;
+      for(const r of group)if(!known.has(path.resolve(r.savedPath))){
+        report.push({name:path.basename(r.savedPath),hash,status:'download_missing',message:'有下載紀錄，未找到 PDF 或已交付批次'});
+      }
     }
-
+    if(config.mailAudit){
+      for(const row of report)Object.assign(row,auditByPath.get(row.name));
+      const scan=config.mailAudit;
+      const done=report.filter(r=>['prepared','rental_prepared','supporting','handed_off'].includes(r.status));
+      const duplicates=report.filter(r=>r.status==='already_prepared');
+      const complete=new Set([...done,...duplicates]);
+      const issues=report.filter(r=>!complete.has(r));
+      const summary={messages:scan.messages,downloaded:scan.downloaded,pendingRetries:scan.pendingRetries,failed:scan.failed,
+        scanError:!!(scan.error||scan.exitCode||scan.scanIncomplete),skipped:scan.skipped,existing:scan.existing,contentDuplicates:scan.contentDuplicates,noAttachmentDetected:scan.noAttachmentDetected,uploaded:done.length,duplicates:duplicates.length,pending:issues.length,
+        issues:[...(scan.errors??[]),...issues].slice(0,100).map(({name,status,batchId})=>({name:path.basename(name),status,batchId}))};
+      try{await request('POST','/archive/mail-audit',summary);}
+      catch(e){report.push({status:'audit_failed',message:e.message});}
+    }
+    // Only explicit legacy offline callers opt in. The Windows platform agent owns the queue.
+    let archiveReport=[];
     if(config.skipPlatformArchive&&config.archive?.enabled){
       try{
         const jobs=[];
@@ -221,7 +246,7 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(path.resolve(process.argv[1]
   let archive;
   try{archive=JSON.parse((await fs.readFile(args.includes('--archive-config')?get('--archive-config'):new URL('./archive-config.json',import.meta.url),'utf8')).replace(/^\uFEFF/,''));}
   catch(e){if(e.code!=='ENOENT')console.error('公槽設定無法讀取，本輪不歸檔，平台匯入繼續：'+e.message);}
-  ingestFolder({archive,folder:get('--folder'),stateDir:get('--state'),baseUrl:get('--base-url'),orgId:Number(get('--org-id')),metadataDirectory:args.includes('--metadata')?get('--metadata'):undefined,refreshForms:args.includes('--refresh-forms'),username:process.env.EO_INTAKE_USER,password:process.env.EO_INTAKE_PASSWORD})
+  ingestFolder({archive,uploadOnly:args.includes('--upload-only'),selectedFolder:args.includes('--selected-folder'),serviceFile:args.includes('--service-file')?get('--service-file'):undefined,folder:get('--folder'),stateDir:get('--state'),baseUrl:get('--base-url'),orgId:Number(get('--org-id')),metadataDirectory:args.includes('--metadata')?get('--metadata'):undefined,refreshForms:args.includes('--refresh-forms'),username:process.env.EO_INTAKE_USER,password:process.env.EO_INTAKE_PASSWORD})
     .then(r=>{console.log(JSON.stringify(r,null,2));if(r.some(x=>['error','needs_reconciliation','failed','unclassified','too_large','not_pdf','needs_rule','partial','invalid_receipt','receipt_content_mismatch'].includes(x.status)))process.exitCode=1;})
     .catch(e=>{console.error(e.message);process.exitCode=1;});
 }

@@ -57,10 +57,10 @@ pub async fn requirements_status(tx: &mut Tx<'_>, exec: &ExecutionRow, node: &No
     let requirements: StepRequirements = serde_json::from_value(node.requirements.clone()).unwrap_or_default();
     let mut attachments_met = Vec::new();
     for req in &requirements.attachments {
-        let count: i64 = sqlx::query_scalar(
-            "SELECT COUNT(*) FROM tbl_energy_attachment
-              WHERE execution_id = $1 AND category = $2 AND status = 'active' AND deleted_at IS NULL",
-        )
+        let count: i64 = sqlx::query_scalar(&format!(
+            "SELECT COUNT(*) {} AND category = $2 AND status = 'active'",
+            crate::attachments::service::EXEC_FILES
+        ))
         .bind(exec.id)
         .bind(&req.category)
         .fetch_one(&mut **tx)

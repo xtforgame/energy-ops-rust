@@ -22,8 +22,11 @@ foreach($name in $names){
  $dest=Join-Path $target $name
  Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination $dest -Force
 }
-$config | Add-Member -NotePropertyName autoSubmit -NotePropertyValue $true -Force
+$forceDemo=$false
+if($forceDemo){
+$config | Add-Member -NotePropertyName autoSubmit -NotePropertyValue $false -Force
 [IO.File]::WriteAllText($configPath,($config | ConvertTo-Json -Depth 50),[Text.UTF8Encoding]::new($false))
+}
 } catch {
  $failure=$_
  foreach($name in $allNames){$dest=Join-Path $target $name;if($existed[$name]){Copy-Item -LiteralPath (Join-Path $backup $name) -Destination $dest -Force}else{if(Test-Path -LiteralPath $dest){Remove-Item -LiteralPath $dest -Force}}}
@@ -31,4 +34,4 @@ $config | Add-Member -NotePropertyName autoSubmit -NotePropertyValue $true -Forc
 }
 Write-Host "Worker installed: $target"
 Write-Host "Backup: $backup"
-Write-Host '登入、設定、worker-state 全部保留。平台 verify 通過後，開原本 Start-EF，按 Enter 或 3。已啟用核對後自動送出模式；送出成功後關閉該張並接續下一張。'
+Write-Host '已保留登入與任務紀錄。請以整合安裝程式最後顯示的 EF 狀態為準。'

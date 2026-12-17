@@ -477,9 +477,18 @@ pub struct AttachmentView {
 /// 某 execution 的附件（新到舊，含它們掛在哪些關卡）。
 /// `now`：算 classify 逾時要用app 的 Clock（`ctx.now()`），不可以用 `chrono::Utc::now()`——
 /// 測試用 `ManualClock` 固定在某一天，兩套時間一混，剛寫入的 `recognizing` 會被誤判成早就逾時。
+// 同一張原單拆成多筆電費單時，單一 execution_id 只能記住最後一筆。
+// 僅共享本組織該單指向的原件，不共享其他流程補件。
+pub(crate) const EXEC_FILES: &str = "FROM tbl_energy_attachment a
+ WHERE a.deleted_at IS NULL AND (a.execution_id = $1 OR a.id IN (
+ SELECT b.source_attachment_id FROM tbl_energy_workflow_execution e
+ JOIN tbl_energy_bill b ON b.organization_id=e.organization_id AND b.id::text=e.subject_id
+ WHERE e.id=$1 AND e.subject_type='energyBill' AND b.deleted_at IS NULL
+ AND e.organization_id=a.organization_id AND b.source_attachment_id IS NOT NULL))";
+
 pub async fn list_for_execution(tx: &mut Tx<'_>, execution_id: i64, now: DateTime<Utc>) -> ApiResult<Vec<AttachmentView>> {
     let rows: Vec<AttachmentRow> = sqlx::query_as(&format!(
-        "SELECT {ATTACHMENT_COLS} FROM tbl_energy_attachment WHERE execution_id = $1 AND deleted_at IS NULL
+        "SELECT {ATTACHMENT_COLS} {EXEC_FILES}
           ORDER BY uploaded_at DESC, id DESC"
     ))
     .bind(execution_id)

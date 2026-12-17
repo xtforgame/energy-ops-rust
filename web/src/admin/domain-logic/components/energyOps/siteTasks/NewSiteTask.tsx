@@ -4,14 +4,14 @@ import { energyHttp } from '@/api/energy';
 import { TaskShell, apiMessage } from './TaskShell';
 import { METER_DUPLICATE, METER_HELPER, meterError } from '../meterEntry';
 
-const SITE_TYPES: Record<string, string> = { fishery: '漁電共生', water: '水面型', rooftop: '屋頂型', other: '其他' };
+const SITE_TYPES: Record<string, string> = { fishery: '漁電共生', water: '水面型', rooftop: '屋頂型', ground: '地面型（L）' };
 
 /**
  * 首次建檔第 1 步：只建案場（名稱與電號必填）。無正式電號的特殊案場自訂唯一英數代號（例 NO-METER-01），沒有免填例外。
  * 存完就有案場；接著第 2 步補地主、第 3 步補合約，每一步各自存。中途離開，列表顯示「建檔第 N 步」，點了接著做。
  *
  * 卡 20261216-0630：畫在 5 步 Wizard 的第 1 步「案場與電號」。必填只有名稱＋電號（MPW68 方案 A），
- * 持有子公司、型別、併網日、序號、區域、容量、地址收進「補充基本資料（選填）」。
+ * 持有子公司、型別、併網日、區域、容量、地址收進「補充基本資料（選填）」。
  */
 export const NewSiteTask: React.FC<{ base: string; open: boolean; onClose: () => void; onCreated: (stationId: number) => void; subsidiaries: Array<{ id: number; name: string }> }> = ({ base, open, onClose, onCreated, subsidiaries }) => {
   const [f, setF] = React.useState<Record<string, string>>({});
@@ -28,7 +28,7 @@ export const NewSiteTask: React.FC<{ base: string; open: boolean; onClose: () =>
     setSaving(true); setError(null);
     try {
       const body: Record<string, unknown> = {};
-      for (const [k, v] of Object.entries(f)) if (v.trim()) body[k] = k === 'spvPayeeId' || k === 'serialNo' ? Number(v) : v.trim();
+      for (const [k, v] of Object.entries(f)) if (v.trim()) body[k] = k === 'spvPayeeId' ? Number(v) : v.trim();
       const { data } = await energyHttp.post(`${base}/stations`, body);
       onCreated(data.id);
     } catch (e: any) {
@@ -56,13 +56,13 @@ export const NewSiteTask: React.FC<{ base: string; open: boolean; onClose: () =>
             <MenuItem value="">—</MenuItem>{Object.entries(SITE_TYPES).map(([k, v]) => <MenuItem key={k} value={k}>{v}</MenuItem>)}
           </TextField>
           {tf('gridDate', '併網日', { type: 'date', InputLabelProps: { shrink: true } })}
-          {tf('serialNo', '序號')}
+          <small>填妥持有子公司、型別與併網日後，依子公司自動接續四碼序號。子公司須有代號。</small>
           {tf('region', '區域')}
           {tf('capacityKw', '容量（kW）')}
           <Box sx={{ gridColumn: { sm: '1 / -1' } }}>{tf('address', '地址')}</Box>
         </Box>
       )}
-      moreSummary="持有子公司、型別、併網日、序號（專案編號由這四項產生）、區域、容量、地址"
+      moreSummary="持有子公司、型別、併網日、自動編號、區域、容量、地址"
       after="進入第 2 步：地主與分配。這時列表已經看得到這個案場，並標出建檔進度。"
       error={error}
       buttons={[{ label: '存，下一步：地主', onClick: save, disabled: saving || !(f.name ?? '').trim(), testId: 'newsite-save' }]}

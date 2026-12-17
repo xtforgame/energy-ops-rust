@@ -30,3 +30,21 @@ test('voucher locator selects only the unique editable field beside selected vou
   await locateVoucher(p.mainFrame());assert.equal(await p.locator('[data-energy-voucher]').count(),0);
  }finally{await browser.close();}
 });
+
+import {verifyGreenetVoucher} from '../task-worker.mjs';
+test('天能開票僅對配對完整主單勾其他並核對說明，保留異常既有內容',async()=>{
+ const browser=await chromium.launch({channel:'msedge',headless:true});
+ try{
+ const pg=await browser.newPage(),frame=pg.mainFrame();
+ const payload={applicationType:'invoice',invoiceSop:{key:'tianneng_invoice'},invoiceAttachmentPairing:{state:'matched',parts:[{role:'tiannengBill',pages:[1]},{role:'taipowerFeeList',pages:[1,2,3]}]}};
+ const radio='<input id="MasterPage_MasterPageContent_odmfa012014_ctrolRadio1" type="radio">其他，';
+ await pg.setContent(radio+'<input type="text">');
+ assert.equal(await verifyGreenetVoucher(frame,{}),undefined);
+ await assert.rejects(verifyGreenetVoucher(frame,{...payload,invoiceAttachmentPairing:{}}),/缺少/);
+ assert.equal((await verifyGreenetVoucher(frame,payload)).description,'台電轉供單清單+天能電費單');
+ await pg.setContent(radio+'<input type="text" value="原值">');
+ await assert.rejects(verifyGreenetVoucher(frame,payload),/不符/);
+ await pg.setContent(radio);assert.equal((await verifyGreenetVoucher(frame,payload)).checked,true);
+ await pg.setContent('<input>'); await assert.rejects(verifyGreenetVoucher(frame,payload),/找不到/);
+ }finally{await browser.close();}
+});

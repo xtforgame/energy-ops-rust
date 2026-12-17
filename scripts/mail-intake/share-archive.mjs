@@ -22,7 +22,54 @@ export function noticeMonth(value){
  if(year<1912||year>9999||month<1||month>12)throw Error('missing_or_invalid_notice_month');
  return `${year}-${String(month).padStart(2,'0')}-01`;
 }
+// Same original, reviewed bills, one company and period. Never infer identity from filename.
+function stationLabel(s){
+ const code=String(s.plantNo??'').trim();
+ return code ? code+' '+s.name : s.name;
+}
+function issueDate(value){
+ if(!value)return null;
+ if(!/^\d{4}-\d\d-\d\d$/.test(value)||!Number.isFinite(Date.parse(value))||new Date(value).toISOString().slice(0,10)!==value)throw Error('invalid_issue_date');
+ return value.replaceAll('-','');
+}
+function taipeiDay(){
+ return new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Taipei',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date()).replaceAll('-','');
+}
+function billNameParts(doc,config){
+ const {bill,application}=doc;
+ if(doc.supporting||doc.invoiceKind||config.layout!=='finance')return null;
+ const company=component(application.fields.find(f=>f.key==='companyName')?.value,'companyName');
+ const base=company.replace(/(?:股份)?有限公司$/,'');
+ const alias=config.companyAliases?.[company]||config.companyAliases?.[base]||config.companyAliases?.[base+'股份有限公司'];
+ const short=component(alias||({'京承能源':'京承','辰宇能源':'辰宇','綠青能源':'綠青','綠順科技':'綠順'})[base]||base,'companyAlias');
+ const codes=(bill.station.plantNos??[bill.station.plantNo]).map(n=>String(n??'').trim().slice(0,4)||'未編號');
+ const prefix=[...new Set(codes)].join('、');
+ const device=['consumptionDevice','consumptionDeviceRental'].includes(bill.docType)&&!/[（(]逆變器[）)]$/.test(bill.station.name);
+ return {issued:issueDate(bill.issuedAt),suffix:component(`${prefix}_(${short})${bill.station.name}${device?'(逆變器)':''}.pdf`,'filename')};
+}
+function archiveGroup(d){
+ if(!Array.isArray(d)||d.length<2||d.some(x=>x.invoiceKind))return d;
+ const names=new Map(), ids=new Map();
+ let key;
+ for(const {bill:b,application:app} of d){
+  if(!b?.stationId||b.reviewStatus!=='reviewed'||!(b.docType==='retailerSale'||taipower.has(b.docType)))return d;
+  const company=component(app?.fields?.find(f=>f.key==='companyName')?.value,'companyName');
+  const name=component(b.station?.name,'stationName');
+  if(!b.billingPeriodStart||!b.billingPeriodEnd)return d;
+  const k=JSON.stringify([company,b.docType,b.billingPeriodStart,b.billingPeriodEnd,noticeMonth(b.detailFields?.noticeYearMonth??b.noticeYearMonth)]);
+  if((key&&key!==k)||(ids.has(b.stationId)&&ids.get(b.stationId)!==name)||(names.has(name)&&names.get(name)!==b.stationId))throw Error('mixed_pdf_requires_split');
+  key=k;ids.set(b.stationId,name);names.set(name,b.stationId);
+ }
+ const list=[...names.keys()].sort((a,b)=>Number(/低壓[)）]?$/.test(a))-Number(/低壓[)）]?$/.test(b))||(a<b?-1:a>b?1:0));
+ const dates=[...new Set(d.map(x=>x.bill.issuedAt).filter(Boolean))];
+ if(dates.length>1&&!d[0].supporting)throw Error('conflicting_issue_dates');
+ if(list.length===1)return d.map(x=>({...x,bill:{...x.bill,issuedAt:dates[0]}}));
+ const name=list.join('、');
+ if(name.length>120)throw Error('station_label_too_long');
+ return [{...d[0],bill:{...d[0].bill,issuedAt:dates[0],station:{name,plantNos:list.map(n=>d.find(x=>x.bill.station.name===n).bill.station.plantNo),archiveLabel:list.map(n=>stationLabel(d.find(x=>x.bill.station.name===n).bill.station)).join("、")}}}];
+}
 export function classifyArchive(documents,config){
+ documents=archiveGroup(documents);
  if(!dates.includes(config.dateField))throw Error('missing_or_invalid_dateField');
  if(!['gregorian','roc'].includes(config.yearFormat))throw Error('invalid_yearFormat');
  if(!documents?.length)throw Error('missing_bills');
@@ -57,6 +104,7 @@ export function classifyArchive(documents,config){
  if(new Set(routes.map(r=>JSON.stringify(r))).size!==1)throw Error('mixed_pdf_requires_split');
  const parts=routes[0].parts;
  if(documents[0].invoiceKind==='bill')parts.push('發票');
+ if(documents[0].supporting)parts.push('台電費用清單');
  if(config.layout==='finance'&&config.root?.replace(/[\\/]+$/,'').split(/[\\/]/).at(-1)==='案場電費單據')return parts.slice(1);
  return parts;
 }
@@ -101,13 +149,22 @@ async function archiveOriginal(job,config){
 }
 
 export async function archiveFile(job,config){
+ job={...job,documents:archiveGroup(job.documents)};
  if(job.documents?.[0]?.invoiceKind)config={...config,stampStation:false};
+ if(job.documents?.[0]?.supporting){
+  const {verifyFeePages}=await import('./pdf-station-label.generated.mjs');
+  await verifyFeePages(await fs.readFile(job.source),job.verifiedFeePages);
+ }
  const original=await archiveOriginal(job,config);
  if(!config.stampStation)return original;
  const parts=classifyArchive(job.documents,config),root=path.resolve(config.root);
  const dir=await ensurePath(root,parts),station=component(job.documents[0].bill.station.name,'stationName');
  const metadataDir=await ensurePath(root,[...parts,'原始檔','加註紀錄']);
- const manifest=path.join(metadataDir,`${job.hash}-${digest(Buffer.from(station)).slice(0,16)}.json`);
+ const info=job.documents[0].bill.station,label=info.archiveLabel??stationLabel(info);
+ const naming=billNameParts(job.documents[0],config);
+ // Do not include the wall clock in identity: retrying on another day reuses the saved name.
+ const identity=naming?JSON.stringify(['finance-v2',label,naming]):'flat-v1:'+label;
+ const manifest=path.join(metadataDir,`${job.hash}-${digest(Buffer.from(identity)).slice(0,16)}.json`);
  let prior;try{prior=JSON.parse(await fs.readFile(manifest,'utf8'));}catch(e){if(e.code!=='ENOENT')throw e;}
  if(prior){
   const safeName=component(prior.filename,'filename'),dest=path.join(dir,safeName);
@@ -115,15 +172,16 @@ export async function archiveFile(job,config){
   catch(e){if(e.code!=='ENOENT')throw e;}
  }
  const {labelStationPdf}=await import('./pdf-station-label.generated.mjs');
- let bytes;try{bytes=await labelStationPdf(await fs.readFile(job.source),station,config);}catch(e){if(/encrypted/i.test(e.message))throw Error('encrypted_pdf_annotation_failed');throw e;}
+ let bytes;try{bytes=await labelStationPdf(await fs.readFile(job.source),label,config);}catch(e){if(/encrypted/i.test(e.message))throw Error('encrypted_pdf_annotation_failed');throw e;}
  const annotatedHash=digest(bytes);
- let filename=prior?.filename||component(`${station}__${job.originalFilename}`,'filename'),dest=path.join(dir,filename);
- try{const st=await fs.lstat(dest);if(!st.isFile()||st.isSymbolicLink()||await hashFile(dest)!==annotatedHash){filename=component(`${station}__${job.hash.slice(0,12)}__${job.originalFilename}`,'filename');dest=path.join(dir,filename);}}catch(e){if(e.code!=='ENOENT')throw e;}
+ const preferred=naming?(naming.issued??taipeiDay())+'_'+naming.suffix:null;
+ let filename=prior?.filename||preferred||component(`${station}__${job.originalFilename}`,'filename'),dest=path.join(dir,filename);
+ try{const st=await fs.lstat(dest);if(!st.isFile()||st.isSymbolicLink()||await hashFile(dest)!==annotatedHash){filename=component(naming?filename.slice(0,-4)+"__"+job.hash.slice(0,12)+".pdf":`${station}__${job.hash.slice(0,12)}__${job.originalFilename}`,'filename');dest=path.join(dir,filename);}}catch(e){if(e.code!=='ENOENT')throw e;}
  // Mark complete only after the exclusive copy passes a content hash check.
  const temp=path.join(metadataDir,`${job.hash}.${process.pid}.tmp`);
  try{await fs.writeFile(temp,bytes);try{await fs.copyFile(temp,dest,constants.COPYFILE_EXCL);}catch(e){if(e.code!=='EEXIST'||await hashFile(dest)!==annotatedHash)throw Error('annotated_destination_conflict');}
   if(await hashFile(dest)!==annotatedHash)throw Error('copy_verification_failed');
-  await fs.writeFile(manifest+'.tmp',JSON.stringify({filename,sourceHash:job.hash,station,annotatedHash},null,2));await fs.rename(manifest+'.tmp',manifest);
+  await fs.writeFile(manifest+'.tmp',JSON.stringify({filename,sourceHash:job.hash,station,label,annotatedHash},null,2));await fs.rename(manifest+'.tmp',manifest);
  }finally{await fs.unlink(temp).catch(()=>{});}
  return {status:original.status==='archived_conflict'?'archived_conflict':'archived',destination:dest,originalDestination:original.destination,annotatedHash};
 }
@@ -164,7 +222,7 @@ export async function archiveBatch(jobs,config,stateDir,{now=Date.now(),run=runA
    let parts;
    try{parts=classifyArchive(job.documents,config);component(job.originalFilename,'filename');if(!config.root)throw Error('missing_root');}
    catch(e){report.push({source:job.source,hash:key,status:'needs_metadata',reason:job.error??e.message});continue;}
-   const route=JSON.stringify([config.root,...parts,config.stampStation===true,job.documents?.[0]?.bill?.station?.name]);
+   const route=JSON.stringify([config.root,...parts,config.stampStation===true,job.documents?.[0]?.bill?.station?.name,...(config.stampStation?["finance-v2",job.documents.map(d=>[d.bill?.station?.plantNo,d.bill?.issuedAt,d.bill?.docType]),config.companyAliases]:[])]);
    const prior=state.jobs[key];
    if(prior?.complete){report.push({...prior,status:prior.route===route?'already_archived':'classification_changed_needs_review'});continue;}
    if(prior?.nextRetryAt>now&&prior.route===route){report.push({...prior,status:'retry_wait'});continue;}

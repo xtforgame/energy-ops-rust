@@ -230,6 +230,29 @@ describe('單據校對：唯一頂部列', () => {
       .forEach((id) => expect(screen.queryByTestId(id)).toBeNull());
   });
 
+  it('天能缺少原單時直接指出流程關聯，無須切換分頁', async () => {
+    setWidth(1920);
+    vi.mocked(energyHttp.get).mockImplementation(async (url: string) => {
+      if (url === '/e/bills/7') return {data:{...bill,mode:'act',executions:[{id:20,status:'running',workflowKey:'retailer-bill-data-review'}]}} as any;
+      if (url.endsWith('/actions')) return {data:{requirements:[{type:'attachment',category:'taipowerNotice',met:false}]}} as any;
+      return {data:[]} as any;
+    });
+    render(<MemoryRouter><BillDetailBody billId={7} /></MemoryRouter>);
+    expect((await screen.findByTestId('review-required-warning')).textContent).toContain('天能電費單原檔');
+  });
+
+  it('審核完成提供同批下一筆入口', async () => {
+    setWidth(1920);
+    vi.mocked(energyHttp.get).mockImplementation(async (url:string) => {
+      if(url==='/e/bills/7')return {data:{...bill,mode:'view',executions:[{id:20,status:'completed'}]}} as any;
+      if(url.endsWith('/ingest-batches/9'))return {data:{items:[{subjectType:'energyBill',subjectId:8,executionId:21,status:'submitted',approvalState:'pending'}]}} as any;
+      return {data:[]} as any;
+    });
+    render(<MemoryRouter><BillDetailBody billId={7} /></MemoryRouter>);
+    fireEvent.click(await screen.findByText('同批下一筆待審'));
+    await waitFor(()=>expect(energyHttp.get).toHaveBeenCalledWith('/e/ingest-batches/9'));
+  });
+
   it('審查 1-1：未認領時頂部列有〔認領〕，流程分頁的 review-actions 裡也有一顆可按（不是空的動作列）', async () => {
     setWidth(1920);
     vi.mocked(energyHttp.get).mockImplementation(async (url: string) => {

@@ -231,7 +231,7 @@ pub(crate) async fn application_variant(tx: &mut Tx<'_>,ctx:&Ctx,bill_id:i64,pur
     if let Some(group)=group {
         if let Some(fields)=result["fields"].as_array_mut(){for field in fields{match field["key"].as_str(){
          Some("amount")=>{field["value"]=group["netTotal"].clone();field["source"]=group["source"].clone();},
-         Some("siteName")|Some("summary")=>{let names=group["members"].as_array().unwrap().iter().filter_map(|m|m["stationName"].as_str()).collect::<Vec<_>>().join("、");field["value"]=json!(if field["key"]=="summary"{format!("{names}合併售電收入")}else{names});},_=>{}}}}
+         Some("siteName")=>{let names=group["members"].as_array().unwrap().iter().filter_map(|m|m["stationName"].as_str()).collect::<Vec<_>>().join("、");field["value"]=json!(names);},_=>{}}}}
         if group["allApproved"]!=true{result["approvalState"]=json!("pending");}
         result["invoiceGroup"]=group;
     }
@@ -241,14 +241,22 @@ pub(crate) async fn application_variant(tx: &mut Tx<'_>,ctx:&Ctx,bill_id:i64,pur
         if result["invoiceSop"]["receiptDateRule"]=="mailPlusOneMonth" {
             if let Some(id)=bill.source_attachment_id {
                 let sources:Vec<Value>=sqlx::query_scalar(
-                    "SELECT b.data->'mailSources' FROM tbl_energy_ingest_item i
+                    "SELECT jsonb_build_object('mail',b.data->'mailSources','manual',b.note IS NULL OR b.note='') FROM tbl_energy_ingest_item i
                      JOIN tbl_energy_ingest_batch b ON b.id=i.batch_id AND b.organization_id=i.organization_id
-                     WHERE i.organization_id=$1 AND i.attachment_id=$2 AND i.deleted_at IS NULL
-                       AND b.deleted_at IS NULL AND jsonb_typeof(b.data->'mailSources')='array'"
+                     JOIN tbl_energy_attachment a ON a.id=i.attachment_id AND a.organization_id=i.organization_id
+                     JOIN tbl_energy_attachment orig ON orig.id=$2 AND orig.organization_id=i.organization_id
+                     WHERE i.organization_id=$1 AND (a.id=orig.id OR (a.hash=orig.hash AND a.hash_algo=orig.hash_algo AND a.hash<>'')) AND i.deleted_at IS NULL
+                       AND b.deleted_at IS NULL AND a.deleted_at IS NULL"
                 ).bind(org).bind(id).fetch_all(&mut **tx).await?;
-                let received=sources.iter().flat_map(|rows|rows.as_array().into_iter().flatten())
-                    .filter_map(|s|s["receivedDate"].as_str().and_then(super::mail_dates::day)).min();
+                let received=sources.iter().flat_map(|rows|rows["mail"].as_array().into_iter().flatten())
+                    .filter_map(|s|s["receivedDate"].as_str().or(s["receivedAt"].as_str()).and_then(super::mail_dates::day)).min();
                 result["mailReceivedDate"]=json!(received.map(|d|d.to_string()));
+                if received.is_none() && !sources.is_empty() && sources.iter().all(|s|s["manual"]==true && s["mail"].is_null()) {
+                    if let Some(date)=eo_domain::invoice_pairing::issue_day(&bill.ocr_raw) {
+                        result["invoiceIssueDate"]=json!(date.to_string());
+                        result["invoiceSop"]["receiptDateNote"]=json!("手動上傳未提供收信日，依天能主單產出日期加一個月預填，請於審核時核對。");
+                    }
+                }
             }
         }
         // Include parent OCR from mixed packets, plus standalone fee-list attachments in this organization.
@@ -257,20 +265,26 @@ pub(crate) async fn application_variant(tx: &mut Tx<'_>,ctx:&Ctx,bill_id:i64,pur
         let field=|key:&str|result["fields"].as_array().and_then(|fs|fs.iter().find(|f|f["key"]==key)).and_then(|f|f["value"].as_str()).unwrap_or("").to_string();
         let meter=bill.customer_number_raw.as_deref().unwrap_or("").chars().filter(char::is_ascii_digit).collect::<String>();
         let start=field("billingPeriodStart");let month=start.get(..7).unwrap_or("");
-        let mut pairing=eo_domain::invoice_pairing::pair(&meter,month,bill.source_attachment_id.unwrap_or(0),&candidates);
-        if let Some(members)=result["invoiceGroup"]["members"].as_array(){
-            let mut merged=Vec::new();let mut failure=None;
-            for member in members {
-                let part=eo_domain::invoice_pairing::pair(member["meter"].as_str().unwrap_or(""),month,bill.source_attachment_id.unwrap_or(0),&candidates);
-                if part["state"]!="matched"{failure=Some(part);break;}
-                for p in part["parts"].as_array().into_iter().flatten(){if !merged.iter().any(|x:&Value|x["attachmentId"]==p["attachmentId"]&&x["pages"]==p["pages"]){merged.push(p.clone());}}
-            }
-            if let Some(failed)=failure{pairing=failed;}else{pairing["parts"]=json!(merged);pairing["message"]=json!("已逐一核對合併主單內所有發電電號及同期台電費用清單；合併開立一張發票");}
-        }
+        let main=bill.source_attachment_id.unwrap_or(0);
+        let company=field("companyName");
+        let site=field("siteName");
+        let mut summary=None;
+        let mut pairing=if let Some(members)=result["invoiceGroup"]["members"].as_array(){
+            summary=eo_domain::invoice_pairing::group_summary(&candidates,main,&company,members,month);
+            eo_domain::invoice_pairing::pair_group(members,month,main,&candidates,&company,&bill.data["selectedFeeLists"])
+        }else{
+            eo_domain::invoice_pairing::resolved(&meter,month,main,&candidates,&company,&site,&bill.data["selectedFeeList"])
+        };
         pairing["filename"]=json!(format!("{}_{}_天能開立發票附件.pdf",month,field("siteName")));
         if pairing["state"]=="matched" {
             let ids:std::collections::BTreeSet<i64>=pairing["parts"].as_array().unwrap().iter().filter_map(|p|p["attachmentId"].as_i64()).collect();
             result["attachments"]=json!(candidates.iter().filter(|a|ids.contains(&a["id"].as_i64().unwrap_or(0))).map(|a|{let mut a=a.clone();a.as_object_mut().unwrap().remove("pages");a["downloadPath"]=json!(format!("/api/v1/orgs/{org}/energy/attachments/{}/download",a["id"]));a}).collect::<Vec<_>>());
+        }
+        if result["invoiceGroup"]["members"].is_array() {
+            if let Some(f)=result["fields"].as_array_mut().and_then(|fields|fields.iter_mut().find(|f|f["key"]=="summary"&&f["source"].as_str().is_some_and(|s|s.starts_with("天能綠電開票 SOP")))){
+                f["value"]=json!(summary);
+                if f["value"].is_null(){f["status"]=json!("missing");}
+            }
         }
         result["invoiceAttachmentPairing"]=pairing;
     }
@@ -310,7 +324,7 @@ pub async fn save_easyflow_application(core: Core,user: CurrentUser,meta: Reques
     let purpose=body["purpose"].as_str().unwrap_or("primary");
     let saved_key=if purpose=="payment"{"easyflowPaymentApplication"}else{"easyflowApplication"};
     let action=body["action"].as_str().unwrap_or("");
-    if !["save","confirm"].contains(&action){return Err(err(400,"invalid_application_action"));}
+    if !["save","confirm","selectFee"].contains(&action){return Err(err(400,"invalid_application_action"));}
     let allowed=["companyCode","applicant","department","applicationDate","summary","expectedReceiptDate","paymentMethod","paymentTerms","voucherStatus","contractOption"];
     let values=body["values"].as_object().ok_or_else(||err(400,"invalid_application_values"))?;
     if values.iter().any(|(k,v)|!allowed.contains(&k.as_str())||!v.is_string()||v.as_str().unwrap().len()>4000){return Err(err(400,"invalid_application_values"));}
@@ -322,7 +336,44 @@ pub async fn save_easyflow_application(core: Core,user: CurrentUser,meta: Reques
     if current["canReview"]!=true{return Err(err(403,"subject_not_editable"));}
     if body["sourceRevision"]!=current["sourceRevision"]{return Err(err(409,"application_source_changed"));}
     if body["draftRevision"]!=current["draftRevision"]{return Err(err(409,"application_draft_changed"));}
+    if action=="selectFee" {
+        let root=&current["invoiceAttachmentPairing"];
+        let selected_meter=body["meter"].as_str().unwrap_or("");
+        let p=if let Some(rows)=root["members"].as_array(){
+            rows.iter().find(|r|r["meter"]==selected_meter).ok_or_else(||err(409,"fee_selection_unavailable"))?
+        }else{root};
+        let id=body["attachmentId"].as_i64().ok_or_else(||err(400,"invalid_attachment"))?;
+        if purpose!="primary" || p["state"]!="ambiguous"
+            || !p["candidates"].as_array().is_some_and(|a|a.iter().any(|v|v["attachmentId"]==id))
+            || !matches!(current["efTask"]["state"].as_str(),None|Some("needs_attention"|"cancelled"|"superseded")){
+            return Err(err(409,"fee_selection_unavailable"));
+        }
+        let choice=json!({"id":id,"source":bill.source_attachment_id,"meter":p["meter"],"month":p["month"],"user":ctx.user_id(),"at":ctx.now()});
+        let (key,saved_choice)=if root["members"].is_array(){
+            let mut map=bill.data["selectedFeeLists"].as_object().cloned().unwrap_or_default();
+            map.insert(selected_meter.to_owned(),choice);
+            ("selectedFeeLists",Value::Object(map))
+        }else{("selectedFeeList",choice)};
+        sqlx::query("UPDATE tbl_energy_bill SET data=jsonb_set(COALESCE(data,'{}'),ARRAY[$4::text],$1),updated_at=clock_timestamp() WHERE organization_id=$2 AND id=$3").bind(saved_choice).bind(org).bind(bill_id).bind(key).execute(&mut *tx).await?;
+        let result=application_snapshot(&mut tx,&ctx,bill_id).await?;
+        let after=&result["invoiceAttachmentPairing"];
+        let check=after["members"].as_array().and_then(|rows|rows.iter().find(|r|r["meter"]==selected_meter)).unwrap_or(after);
+        if check["parts"][1]["attachmentId"]!=id {return Err(err(409,"fee_selection_unavailable"))}
+        tx.commit().await?;
+        return Ok(HttpResponse::Ok().insert_header(("Cache-Control","no-store")).json(result));
+    }
     let before=bill.data[saved_key].clone();
+    // 已確認的申請按「儲存草稿」但沒有改欄位時，保留原審核與排隊版本。
+    if (action=="save" || (action=="confirm" && current["efTask"]["state"]=="queued"
+        && sqlx::query_scalar::<_,bool>("SELECT EXISTS(SELECT 1 FROM tbl_energy_ef_task WHERE id=$1 AND organization_id=$2 AND state='queued' AND payload->>'draftRevision'=$3 AND payload->>'sourceRevision'=$4)")
+            .bind(current["efTask"]["id"].as_i64()).bind(org).bind(current["draftRevision"].as_str()).bind(current["sourceRevision"].as_str()).fetch_one(&mut *tx).await?))
+        && current["applicationReview"]["state"]=="confirmed_for_handoff"
+        && values.iter().all(|(key,value)| current["fields"].as_array().is_some_and(|fields|
+            fields.iter().any(|f|f["key"].as_str()==Some(key.as_str()) && f["value"]==*value))) {
+        let result=if purpose=="primary"{application_snapshot(&mut tx,&ctx,bill_id).await?}else{current};
+        tx.commit().await?;
+        return Ok(HttpResponse::Ok().insert_header(("Cache-Control","no-store")).json(result));
+    }
     // confirm：把「當下畫面上」的 10 個可編輯欄位（含案場預設值、申請日期這類自動帶入的）全部凍結進 saved.values，
     // 不然確認過的日期隔天重開又會被 fill_date_defaults 重算成新的一天（卡 20261126-0214）。
     // save：只累積使用者明確存過的值，不連帶凍結預設值。

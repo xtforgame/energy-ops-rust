@@ -1,3 +1,4 @@
+import {PaymentScope} from './PaymentScope';
 import * as React from 'react';
 import { Alert, Box, Button, Stack, Typography } from '@mui/material';
 import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
@@ -86,7 +87,7 @@ const RentRuleTaskPage: React.FC = () => {
           )}
         </>
       ) : (
-        <GroupPanel g={g} a={a} ctx={ctx} open onChange={onChange} errors={errors} />
+        <>{stage===RENT_STAGES&&<PaymentScope a={a} onChange={onChange}/>}<GroupPanel g={g} a={a} ctx={ctx} open onChange={onChange} errors={errors} /></>
       )}
       <Stack direction="row" justifyContent="space-between" gap={1.25} flexWrap="wrap" mt={1.5}>
         <Stack direction="row" gap={1}>

@@ -313,7 +313,8 @@ pub fn fill_date_defaults(result: &mut Value, today: chrono::NaiveDate, expected
     let Some(application_date) = application_date else { return };
     if result["applicationType"] != "invoice" { return }
     if result["invoiceSop"]["receiptDateRule"]=="mailPlusOneMonth" {
-        let received=result["mailReceivedDate"].as_str()
+        let manual=result["mailReceivedDate"].is_null();
+        let received=result["mailReceivedDate"].as_str().or(result["invoiceIssueDate"].as_str())
             .and_then(|d|chrono::NaiveDate::parse_from_str(d,"%Y-%m-%d").ok());
         let receipt=received.and_then(|d|d.checked_add_months(chrono::Months::new(1)));
         for f in result["fields"].as_array_mut().into_iter().flatten() {
@@ -321,7 +322,7 @@ pub fn fill_date_defaults(result: &mut Value, today: chrono::NaiveDate, expected
             if let (Some(base),Some(date))=(received,receipt) {
                 f["value"]=json!(date.to_string());
                 f["status"]=json!("available");
-                f["source"]=json!(format!("天能主單收信日 {base} 加一個月，次月無同日取月底"));
+                f["source"]=if manual{json!(format!("手動上傳，依主單產出日 {base} 加一個月預填"))}else{json!(format!("天能主單收信日 {base} 加一個月，次月無同日取月底"))};
             } else {
                 f["source"]=json!("缺天能主單收信日期，請補預計收款日");
             }

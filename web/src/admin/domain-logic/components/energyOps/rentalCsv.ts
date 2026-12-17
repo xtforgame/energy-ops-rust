@@ -4,7 +4,7 @@ import {rentCalculationDescription} from './rentPreviewFields';
 export function rentalCsv(r:any):string {
  const a=r.application??{};
  const components:any[]=r.components?.length?r.components:[r];
- const description=components.map(c=>`${components.length>1?`${c.payee}：`:''}${rentCalculationDescription(c)}`).join('\n');
+ const description=r.combinedPaymentLine?rentCalculationDescription(r):components.map(c=>`${components.length>1?`${c.payee}：`:''}${rentCalculationDescription(c)}`).join('\n');
  const fields:Record<string,unknown>={...a.fields,amount:r.grossRent??null,subtotal:r.grossRent??null,payee:r.payee??null,currency:'TWD',expenseDescription:description,paymentDeadline:components.map(c=>c.paymentDeadline).filter(Boolean).join('；')||null};
  const refs=new Map<number,any>();
  const add=(id:number,role:string,name?:string)=>{if(!Number.isSafeInteger(id)||id<1)return;const old=refs.get(id);refs.set(id,{id,originalFilename:old?.originalFilename??name??null,roles:[...new Set([...(old?.roles??[]),role])]});};

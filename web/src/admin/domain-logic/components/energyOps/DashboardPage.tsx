@@ -1,3 +1,4 @@
+import {ReceiptRegister} from './ReceiptRegister';
 import * as React from 'react';
 import {
   Box, Typography, Table, TableHead, TableBody, TableRow, TableCell,
@@ -167,6 +168,7 @@ const DashboardPage: React.FC = () => {
         </>}
       />
 
+      {orgId && !denied && <ReceiptRegister key={base} base={base} refresh={data}/>}
       <StatGrid testId="dashboard-kpis" min={200}>
         {/* **每一個數字都要有目的地**（`FRONTEND.md §2 P7`）——
             不能點的數字等於一張海報：使用者看到「3 件卡關」卻得自己回選單再篩一次。 */}

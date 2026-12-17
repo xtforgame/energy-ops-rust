@@ -30,7 +30,11 @@ export async function readActiveGrid(frame){
    if(hits.length!==1||col(hits[0])===undefined)return {error:'grid_header_locator_required'};
    indices[key]=col(hits[0]);
   }
-  const all=[...root.querySelectorAll('.aw-grid-row')];
+  // ActiveWidgets keeps an empty sizing row even when there are no records.
+ const all=[...root.querySelectorAll('.aw-grid-row')].filter(r=>!(
+  r.id==='GridUserControl1-box-sample' && r.classList.contains('aw-row-sample') &&
+  !r.querySelector('.aw-grid-cell,[id*="-cell-"]') && !text(r)
+ ));
   const rr=all.filter(e=>e.getBoundingClientRect().height>0);
   if(rr.length!==all.length)return {error:'grid_hidden_rows_require_review'};
   const rows=rr.map(r=>Object.fromEntries(Object.entries(indices).map(([k,index])=>{

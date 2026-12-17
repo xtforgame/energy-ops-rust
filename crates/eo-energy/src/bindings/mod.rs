@@ -435,7 +435,7 @@ pub async fn bind_by_contract_codes(tx: &mut Tx<'_>, ctx: &Ctx, contract_id: i64
         return Ok(vec![]);
     }
     if bill_codes.iter().any(|c| c == "E-C") {
-        crate::workflow::definition::ensure_bill_data_review_group(tx, ctx, "tianneng-reviewers").await?;
+        crate::workflow::definition::ensure_bill_data_review_group(tx, ctx, true).await?;
     }
     let station_ids: Vec<i64> = sqlx::query_scalar(
         "SELECT station_id FROM mn_energy_contract_station WHERE contract_id = $1 AND station_id IS NOT NULL AND deleted_at IS NULL",

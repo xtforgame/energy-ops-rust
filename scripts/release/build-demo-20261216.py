@@ -28,7 +28,8 @@ for folder,src,installer in [('ef-worker','ef-automation','ef-worker/Install-Wor
  p=d/installer
  s=read(p).replace('$names=@(',"$names=@('service-client.mjs',",1)
  if folder=='ef-worker':
-  s=s.replace('autoSubmit -NotePropertyValue $true','autoSubmit -NotePropertyValue $false').replace('已啟用核對後自動送出模式；送出成功後關閉該張並接續下一張。','展示模式停在送出前。')
+  s=read(repo/'scripts/ef-automation/Install-Worker.ps1').replace('$names=@(',"$names=@('service-client.mjs',",1).replace('$forceDemo=$false','$forceDemo=$true')
+  assert '$forceDemo=$true' in s
  write(p,s)
  shutil.copyfile(repo/'scripts/secure-access/service-client.mjs',d/folder/'service-client.mjs')
  for p in (d/folder).glob('*.mjs'):
@@ -59,7 +60,10 @@ s=s.replace("& (Join-Path $PSScriptRoot 'Update-Rent-Rules.ps1')","try { & (Join
 s=s.replace("& (Join-Path $EfDirectory 'Install-EF-Autostart.ps1') -TargetDirectory $EfDirectory","& (Join-Path $EfDirectory 'Install-EF-Autostart.ps1') -TargetDirectory $EfDirectory -NoStart")
 write(p,s+"""
 if($schoolPending){throw 'Platform and tools installed. School data requires review. See reports/rent-rules-plan.json. EF not started.'}
-Write-Host 'UPDATE COMPLETE. Demo mode: autoSubmit=false. Start EF and mail separately.'
+$installed=Get-Content -LiteralPath (Join-Path $EfDirectory 'worker-config.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+if($installed.autoSubmit -isnot [bool] -or $installed.autoSubmit){throw 'EF not started: expected demo mode.'}
+Start-ScheduledTask -TaskName 'EnergyOps-EF-AutoFill'
+Write-Host 'UPDATE COMPLETE. Demo mode: autoSubmit=false. EF startup requested. Start mail separately.'
 """)
 write(d/'version.json',json.dumps(dict(release=d.name,sourceCommit=git('rev-parse','HEAD'),image=tag,requires='20261214_R2',autoSubmit=False),indent=2))
 write(d/'START-HERE.md',read(repo/'scripts/release/DEMO-20261216.md'))

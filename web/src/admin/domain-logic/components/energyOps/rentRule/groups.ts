@@ -155,6 +155,18 @@ export function buildPayload(original: Answers | null, a: Answers, c: Ctx, statu
     else body[k] = isEmpty(v) ? null : typeof v === 'string' ? v.trim() : v;
   }
   if (!body.calculationType) body.calculationType = c.allowedTypes[0] ?? null;
+  if (Object.keys(a).some(k=>k.startsWith('scope'))) {
+    const g=a.paymentGroup;
+    const mode=a.scopeMode??g?.calculation;
+    delete body.paymentMode;
+    delete body.paymentGroup;
+    if(mode==='separate')body.paymentMode='separate';
+    else if(mode==='aggregateThenRound')body.paymentGroup=g;
+    else if(mode!=='legacy'){
+      const meters=String(a.scopeMeters??g?.meters?.join(',')??'').split(/[,，、\s]+/).filter(Boolean).map(v=>v.replace(/-/g,'')).sort();
+      body.paymentGroup={calculation:mode,meters,key:(a.scopeKey??g?.key??'').trim(),source:(a.scopeSource??g?.source??'').trim(),representativeMeter:String(a.scopeRepresentative??g?.representativeMeter??'').trim().replace(/-/g,'')};
+    }
+  }
   body.status = status;
   return body;
 }

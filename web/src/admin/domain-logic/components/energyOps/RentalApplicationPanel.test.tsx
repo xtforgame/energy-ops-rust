@@ -63,6 +63,11 @@ it('selects voucher filenames without requiring users to know attachment ids',as
 describe('欄位分級：租金付款預覽',()=>{
  const sources={companyName:'draft',companyCode:'stationDefault',department:'confirmedActor',applicant:'confirmedActor',applicationDate:'today',summary:'system',paymentMethod:'system',paymentDate:'draft',contractOption:'system',voucherStatus:'system'};
  const withApp=(over:any={})=>{const r=rental();r.application={...r.application,fieldSources:sources,canEdit:true,missingFields:[],...over};return r;};
+ it('歷史付款僅核對，不引導重送',()=>{
+  render(<RentalApplicationPanel base="/energy" r={{...withApp({canReview:true}),historicalPayment:{applicationNumber:'202609100002',paymentDate:'2026-09-24'},efTask:{state:'needs_attention'}}} onSaved={()=>{}} onDirty={()=>{}}/>);
+  expect(screen.queryByText(/自動填表需要協助/)).toBeNull();
+  expect(screen.getByText('確認本期租金（僅核對）')).toBeTruthy();
+ });
  it('完整：首屏有期間、受款對象、含稅總額與拆分；計算欄不是輸入框；來源分得出本次修改與案場預設',()=>{
   const {container}=render(<RentalApplicationPanel base="/energy" r={withApp()} onSaved={()=>{}} onDirty={()=>{}}/>);
   const result=screen.getByTestId('rent-result');

@@ -723,13 +723,13 @@ pub fn bill_data_review() -> WorkflowDefinition {
     d
 }
 
-/// Source-specific group; unknown retailer ownership must be selected by the user.
-pub fn bill_data_review_group(group:&str)->WorkflowDefinition {
+/// Retailer bills share reviewers but may list multiple meters.
+pub fn bill_data_review_group(retailer:bool)->WorkflowDefinition {
     let mut d=bill_data_review();
-    if group=="tianneng-reviewers" {
-        d.key="tianneng-data-review".into();d.name="天能電費單平台資料審核".into();
+    if retailer {
+        d.key="retailer-bill-data-review".into();d.name="天能電費單平台資料審核".into();
         for n in &mut d.nodes {if n.node_key=="platform-review" {
-            n.assignment_rule=AssignmentRule::department(group,"all");
+            n.assignment_rule=AssignmentRule::department(DEPT_BILL_REVIEW,"all");
             n.requirements.fields.retain(|f|f.path!="customerNumberRaw");
         }}
     }

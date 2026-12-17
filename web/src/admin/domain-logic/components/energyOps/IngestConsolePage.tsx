@@ -1,3 +1,4 @@
+import {OriginalFile} from './OriginalFile';
 import * as React from 'react';
 import {intakeProgress} from './intakeProgress';
 import {
@@ -30,7 +31,7 @@ export interface BatchRow {
   reviewingCount?: number;
   billIds: number[];
   workflowCounts: Record<string, number>;
-  attachments?: {itemId:number;filename:string;attachmentId:number|null;stationName:string|null;customerNumber:string|null;periodStart:string|null;periodEnd:string|null;reviewStatus:string|null;approvalState:string|null;status:string}[];
+  attachments?: {retainedKind?:string|null;itemId:number;filename:string;attachmentId:number|null;stationName:string|null;customerNumber:string|null;periodStart:string|null;periodEnd:string|null;reviewStatus:string|null;approvalState:string|null;status:string}[];
 }
 
 /**
@@ -334,9 +335,9 @@ const IngestConsolePage: React.FC = () => {
                     <TableCell sx={{ width: 6, p: 0, background: pending > 0 ? jvTokens.gold : 'transparent' }} />
                     <TableCell sx={{minWidth:{md:300},maxWidth:{md:480}}} data-testid="batch-attachments">
                       {(b.attachments??[]).map(a=><Box key={a.itemId} sx={{mb:1}}>
-                        <Typography variant="body2" fontWeight={600} sx={{overflowWrap:'anywhere'}}>{a.filename}</Typography>
-                        <Typography variant="body2">{a.stationName??'案場待辨識'}{a.customerNumber?` · ${a.customerNumber}`:''}</Typography>
-                        <Typography variant="caption" display="block">{a.periodStart??'期間待辨識'}{a.periodEnd?` ～ ${a.periodEnd}`:''}</Typography>
+                        <Typography variant="body2" fontWeight={600} sx={{overflowWrap:'anywhere'}}><OriginalFile name={a.filename} url={a.attachmentId?`${base}/attachments/${a.attachmentId}/download`:null}/></Typography>
+                        <Typography variant="body2">{a.status==='supporting'?(a.retainedKind||'台電轉供費用清單'):a.status==='unclassified'?(/^HU\d{8}/i.test(a.filename)?'疑似發票，請核對原檔':'文件類型待確認'):a.stationName??'案場待辨識'}{a.customerNumber?` · ${a.customerNumber}`:''}</Typography>
+                        <Typography variant="caption" display="block">{a.status==='supporting'?(a.retainedKind?'已保留原檔，無須送審':'天能開票佐證，無須另送審'):a.status==='unclassified'?'請開啟原檔確認用途':a.periodStart??'期間待辨識'}{a.periodEnd?` ～ ${a.periodEnd}`:''}</Typography>
                         <Chip size="small" label={intakeProgress(a)} sx={{mt:.5}}/>
                       </Box>)}
                     </TableCell>
@@ -379,9 +380,9 @@ const IngestConsolePage: React.FC = () => {
                     </TableCell>
                     <TableCell>
                       <Stack direction="row" gap={0.5} flexWrap="wrap">
-                        {Object.entries(b.workflowCounts ?? {}).map(([k, n]) => (
+                        {Object.entries(intakeWorkflows(b.workflowCounts,b.counts?.supporting??0)).map(([k, n]) => (
                           <Typography key={k} variant="caption" color="text.secondary">
-                            {translate(`energy.workflowName.${k}`, { _: k })}
+                            {k==='supporting'?'保留附件':k==='unclassified'?'待判定':translate(`energy.workflowName.${k}`, { _: k })}
                             {' × '}
                             {n}
                           </Typography>
@@ -409,3 +410,13 @@ const IngestConsolePage: React.FC = () => {
 };
 
 export default IngestConsolePage;
+
+function intakeWorkflows(counts:Record<string,number>,supporting:number){
+ const result={...counts};
+ if(supporting && !result.supporting){
+  result.supporting=supporting;
+  if(result.unclassified>supporting) result.unclassified-=supporting;
+  else delete result.unclassified;
+ }
+ return result;
+}

@@ -572,3 +572,29 @@ async fn staged_upload_round_trip() {
     r.recognize(batch, json!({})).await;
     assert_eq!(r.batch(batch).await["items"][0]["status"], "extracted");
 }
+
+#[actix_web::test]
+async fn retained_sources_do_not_block_or_queue() {
+ let r=rx(0, |_| {}).await;
+ let batch=r.new_batch(4).await;
+ let ctx=eo_energy::common::Ctx::system(&r.fx.app.core,r.fx.org);
+ for (name,text,expected) in [
+  ("HU00781986.pdf","電子發票證明聯 發票號碼 HU00781986 買方 京承能源 統一編號 42617111","supporting"),
+  ("notice.pdf","台灣電力公司 繳 款 通 知 單 製發日期 2026/12/14 繳款通知單編號 FI01900000281415 計費期間 2026/11/01 ~ 2026/11/30 客戶名稱 天能綠電股份有限公司 轉供電能輸電服務收入 68,015 轉供電能配電服務收入 156,315 調度服務收入 23,955 輔助服務收入 31,823 總計 280,108","supporting"),
+  ("lease.pdf","租賃契約書 甲方 乙方","supporting"),
+  ("HU00781987.pdf","無法判定的文件","unclassified")] {
+  let (_,a)=r.upload(batch,name,"application/pdf").await;
+  let id=a["itemId"].as_i64().unwrap();
+  let raw=json!({"status":"succeeded","record":{"fields":{},"templateId":"unknown","sourcePages":[{"pageNumber":1,"text":text}]}});
+  let mut tx=r.fx.app.core.pool.begin().await.unwrap();
+  let row=eo_energy::ingest::service::apply_recognition_to_item(&mut tx,&ctx,id,&raw).await.unwrap();
+  if name=="notice.pdf" {
+    assert_eq!(row.data["retainedKind"],"台電轉供繳款通知單");
+    assert!(row.execution_id.is_none() && row.workflow_key.is_none() && row.installment_id.is_none());
+    assert_eq!(row.data["invoiceSupportingDocument"],true);
+    assert_eq!(r.fx.app.scalar_i64("SELECT count(*) FROM tbl_energy_ef_task").await,0);
+  }
+  assert_eq!(row.status,expected);assert!(row.bill_id.is_none());
+  tx.commit().await.unwrap();
+ }
+}

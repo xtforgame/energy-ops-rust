@@ -65,7 +65,7 @@ pub fn split_bill_pages(raw: &Value) -> Vec<Value> {
     let mut parts=Vec::new();
     for page in pages {
         let Some(number)=page["pageNumber"].as_u64().filter(|n|*n>0) else { continue; };
-        let text:String=page["text"].as_str().unwrap_or("").nfkc().filter(|c|!c.is_whitespace()).map(|c|match c {'费'=>'費','数'=>'數','单'=>'單','湾'=>'灣',_=>c}).collect();
+        let text:String=page["text"].as_str().unwrap_or("").nfkc().filter(|c|!c.is_whitespace()).map(|c|match c {'臺'=>'台','费'=>'費','数'=>'數','单'=>'單','湾'=>'灣',_=>c}).collect();
         let greenet=all_hit(&text,&["天能綠電股份有限公司","售電電費單","未稅電能費","轉供度數"]);
         if greenet {
             if let Some(allocations)=greenet_allocations(page["text"].as_str().unwrap_or("")) {
@@ -84,7 +84,8 @@ pub fn split_bill_pages(raw: &Value) -> Vec<Value> {
         }
         if pages.len()<2 {continue;}
         let taipower=all_hit(&text,&["台灣電力公司","購電度數","購電電費"])
-            && Regex::new(r"\d{2}-\d{2}-\d{4}-\d{2}-\d").is_ok_and(|re|re.is_match(&text))
+            // A damaged meter must remain visible for review in mixed packets.
+            && (all_hit(&text,&["電號","契約編號"]) || Regex::new(r"\d{2}-\d{2}-\d{4}-\d{2}-\d").is_ok_and(|re|re.is_match(&text)))
             && (text.contains("再生能源電能躉購電費通知單") || text.contains("再生能源購售電通知單") || text.contains("再生能源電能購電費通知單"));
         if !greenet && !taipower { continue; }
         let mut part=raw.clone();

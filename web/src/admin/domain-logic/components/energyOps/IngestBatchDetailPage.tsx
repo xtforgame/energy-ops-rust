@@ -1,3 +1,5 @@
+import {ReceivedInvoice} from './BillInvoice';
+import {OriginalFile} from './OriginalFile';
 import * as React from 'react';
 import {intakeProgress} from './intakeProgress';
 import {
@@ -55,6 +57,7 @@ interface IngestItem {
   originalFilename: string;
   docType: string | null;
   workflowKey: string | null;
+  retainedKind?: string | null;
   classifyReason: string | null;
   attachmentId: number | null;
   billId: number | null;
@@ -857,8 +860,12 @@ const IngestBatchDetailPage: React.FC = () => {
                     <TableCell sx={{ width: 6, p: 0, background: STATUS_BAR[i.status] ?? jvTokens.border }} />
                     <TableCell>
                       <Typography variant="body2" fontWeight={600} data-testid="intake-item-file">
-                        {i.originalFilename}
+                        <OriginalFile name={i.originalFilename} url={i.attachmentId?attachmentDownloadUrl(i.attachmentId,orgId):null}/>
                       </Typography>
+                      {i.attachmentId&&i.status==='unclassified'&&/^(?:[a-z]{2}[- ]?\d{8}|.*發票).*\.pdf$/i.test(i.originalFilename)&&<>
+                        <Typography variant="body2">疑似發票，請先開啟原檔。核對後可關聯電費單，無須指定電費單別。</Typography>
+                        <ReceivedInvoice base={base} id={i.attachmentId} name={i.originalFilename}/>
+                      </>}
                       {i.extracted?.contractNoRaw && (
                         <Typography variant="caption" color="text.secondary">
                           {i.extracted.contractNoRaw}
@@ -1047,7 +1054,7 @@ const IngestBatchDetailPage: React.FC = () => {
                   {i.status === 'submitted'
                     ? <CheckCircleIcon fontSize="small" sx={{ color: jvTokens.ok }} />
                     : <RemoveCircleOutlineIcon fontSize="small" sx={{ color: jvTokens.muted }} />}
-                  <Typography variant="body2">{i.originalFilename}</Typography>
+                  <Typography variant="body2"><OriginalFile name={i.originalFilename} url={i.attachmentId?attachmentDownloadUrl(i.attachmentId,orgId):null}/></Typography>
                   {i.status === 'submitted' && (
                     <>
                       <Typography variant="body2" color="text.secondary">→</Typography>
@@ -1071,7 +1078,8 @@ const IngestBatchDetailPage: React.FC = () => {
                       )}
                     </>
                   )}
-                  {i.status === 'supporting' && <Typography variant="body2" color="success.main">已保留開票佐證附件，不另送審；配對結果請看天能開票預覽</Typography>}
+                  {i.attachmentId&&i.retainedKind==='電子發票'&&<ReceivedInvoice base={base} id={i.attachmentId} name={i.originalFilename}/>}
+                  {i.status === 'supporting' && <Typography variant="body2" color="success.main">{i.retainedKind?i.classifyReason:'已保留開票佐證附件，不另送審；配對結果請看天能開票預覽'}</Typography>}
                   {i.status === 'discarded' && (
                     <Typography variant="caption" color="text.secondary">
                       {translate('energy.itemStatus.discarded')}

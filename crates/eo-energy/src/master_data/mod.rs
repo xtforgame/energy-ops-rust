@@ -131,7 +131,7 @@ fn site_type_code(site_type: &str) -> Option<char> {
         "fishery" => Some('B'),
         "water" => Some('W'),
         "rooftop" => Some('R'),
-        "other" => Some('L'),
+        "ground" | "other" => Some('L'),
         _ => None,
     }
 }
@@ -625,6 +625,25 @@ fn validate_station_entry(b: &Value) -> ApiResult<()> {
     Ok(())
 }
 
+// Caller holds the organization meter-write lock. Imported stations may only
+// have the composed code. Include retired numbers so they cannot be reused.
+async fn allocate_serial(tx:&mut Tx<'_>,org:i64,exclude:Option<i64>,spv:i64,code:&str,requested:Option<i32>)->ApiResult<i32>{
+    let (last,taken):(i32,bool)=sqlx::query_as(r#"
+        WITH used AS (
+          SELECT serial_no AS n FROM tbl_energy_station
+          WHERE organization_id=$1 AND id IS DISTINCT FROM $2 AND spv_payee_id=$3
+          UNION ALL
+          SELECT right(project_code,4)::int FROM tbl_energy_station
+          WHERE organization_id=$1 AND id IS DISTINCT FROM $2 AND project_code ~ '^-?[0-9]+[BRWL].+[0-9]{4}$'
+            AND upper(regexp_replace(left(project_code,-4),'^-?[0-9]+[BRWL]',''))=upper($4)
+        ) SELECT coalesce(max(n),0),coalesce(bool_or(n=$5),false) FROM used
+    "#).bind(org).bind(exclude).bind(spv).bind(code).bind(requested).fetch_one(&mut **tx).await?;
+    let n=requested.unwrap_or_else(||last.saturating_add(1));
+    if !(1..=9999).contains(&n){return Err(err(422,"station_serial_out_of_range"))}
+    if taken{return Err(err(409,"station_serial_taken"))}
+    Ok(n)
+}
+
 pub async fn create_station(tx: &mut Tx<'_>, ctx: &Ctx, b: &Value) -> ApiResult<i64> {
     let name = vstr(b, "name").ok_or_else(|| err(400, "name_required"))?;
     // Serialize manual station creation and meter edits in this organization.
@@ -658,6 +677,11 @@ pub async fn create_station(tx: &mut Tx<'_>, ctx: &Ctx, b: &Value) -> ApiResult<
     let spv_code = match spv_payee_id {
         Some(id) => spv_code_of(tx, org, id).await?,
         None => None,
+    };
+    let serial_no = match (spv_payee_id,spv_code.as_deref()) {
+        (Some(id),Some(code)) if project_code(grid_date,site_type.as_deref(),Some(code),Some(1)).is_some() =>
+            Some(allocate_serial(tx,org,None,id,code,serial_no).await?),
+        _=>serial_no,
     };
     let project_code = project_code(grid_date, site_type.as_deref(), spv_code.as_deref(), serial_no);
 
@@ -720,15 +744,16 @@ pub async fn create_station(tx: &mut Tx<'_>, ctx: &Ctx, b: &Value) -> ApiResult<
 
 /// 編輯案場：表單整包送上來（缺的欄位視同清空），重新算專案編號。
 pub async fn update_station(tx: &mut Tx<'_>, ctx: &Ctx, station_id: i64, b: &Value) -> ApiResult<()> {
+    meters::lock_meter_writes(tx, ctx.org_id()).await?;
     let st = station_in_org(tx, &ctx.access, station_id).await?;
     let org = ctx.org_id();
     let name = vstr(b, "name").unwrap_or(st.name.clone());
     let status = vstr(b, "status").unwrap_or(st.status.clone());
-    let site_type = vstr(b, "siteType");
-    let spv_payee_id = vi64(b, "spvPayeeId");
+    let site_type = if b.get("siteType").is_some(){vstr(b, "siteType")}else{st.site_type.clone()};
+    let spv_payee_id = if b.get("spvPayeeId").is_some(){vi64(b, "spvPayeeId")}else{st.spv_payee_id};
     let capacity_kw = vdecimal(b, "capacityKw")?;
-    let grid_date = vday(b, "gridDate")?;
-    let serial_no = vi32(b, "serialNo");
+    let grid_date = if b.get("gridDate").is_some(){vday(b, "gridDate")?}else{st.grid_date};
+    let serial_no = if b.get("serialNo").is_some(){vi32(b, "serialNo")}else{st.serial_no};
     let enabled = vbool(b, "enabled", st.enabled);
     let landowner_id = vi64(b, "landownerId").or(st.landowner_id);
 
@@ -736,7 +761,15 @@ pub async fn update_station(tx: &mut Tx<'_>, ctx: &Ctx, station_id: i64, b: &Val
         Some(id) => spv_code_of(tx, org, id).await?,
         None => None,
     };
-    let project_code = project_code(grid_date, site_type.as_deref(), spv_code.as_deref(), serial_no);
+    let unchanged=st.spv_payee_id==spv_payee_id && st.serial_no==serial_no && st.site_type==site_type && st.grid_date==grid_date;
+    let serial_no=match (spv_payee_id,spv_code.as_deref()){
+        (Some(id),Some(code)) if (!unchanged || st.project_code.is_none()) && project_code(grid_date,site_type.as_deref(),Some(code),Some(1)).is_some() =>
+            Some(allocate_serial(tx,org,Some(station_id),id,code,serial_no).await?),
+        _=>serial_no,
+    };
+    let project_code=if unchanged && st.project_code.is_some(){st.project_code.clone()}else{
+        project_code(grid_date,site_type.as_deref(),spv_code.as_deref(),serial_no).or(st.project_code.clone())
+    };
 
     sqlx::query(
         "UPDATE tbl_energy_station SET

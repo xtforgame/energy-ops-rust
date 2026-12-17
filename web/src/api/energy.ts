@@ -70,6 +70,9 @@ export const ENERGY_ROUTES: EnergyRoute[] = [
   { method: 'GET', path: '/audit-events', adapt: unwrapItems },
   { method: 'GET', path: '/audit-actors', adapt: unwrapItems },
   // 儀表板、工作台
+  { method: 'GET', path: '/receipt-register' },
+  { method: 'GET', path: '/rule-catalogue' },
+  { method: 'POST', path: '/rule-catalogue/label' },
   { method: 'GET', path: '/dashboard' },
   { method: 'GET', path: '/calendar-events', adapt: unwrapItems },
   // 卡 MPW84：行事曆資料流（items＋stats＋pendingConfirm＋options，不拆 items）。

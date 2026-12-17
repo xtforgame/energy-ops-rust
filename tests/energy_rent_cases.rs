@@ -70,3 +70,107 @@ async fn rental_handoff_persists_versions_and_any_group_member_can_confirm(){
 
 }
 include!("rent_recipients.inc.rs");
+
+#[actix_web::test]
+async fn independent_payees_adjustment_and_archive(){
+ let app=TestApp::new().await;let(admin,org)=app.energy_org("group-rent").await;
+ let owner=app.landowner(org,"Owner A").await;let sid=app.station(org,owner,"GROUP","Group station").await;
+ let lease=test_lease(&app,&admin,org).await;
+ let rules=app.e(org,&format!("/stations/{sid}/rent-rules"));
+ for (name,amount) in [("Owner A","91"),("Owner B","200.20")]{
+  expect_status!(app.post(&admin,&rules,json!({"paymentMode":"separate","status":"confirmed","validFrom":"2026-11-01","cycleAnchor":"2026-11-01","cycleMonths":1,"calculationType":"fixed","fixedAmount":amount,"fixedUnit":"month","taxPercent":"0","rounding":"total","payee":name,"ruleSource":"test contract","leaseEvidence":{"status":"excerpt","attachmentIds":[lease]}})).await,200);
+ }
+ let read=app.e(org,&format!("/stations/{sid}/rent-payment?periodStart=2026-11-01"));
+ let write=app.e(org,&format!("/stations/{sid}/rent-payment/application"));
+ let items=expect_status!(app.get(&admin,&read).await,200)["items"].as_array().unwrap().clone();assert_eq!(items.len(),2);
+ for (index,item) in items.iter().enumerate(){
+  let saved=expect_status!(app.post(&admin,&write,json!({"ruleId":item["ruleId"],"periodStart":item["periodStart"],"periodEnd":item["periodEnd"],"sourceRevision":item["application"]["sourceRevision"],"draftRevision":0,"fields":{"paymentDate":"2026-12-10","companyName":"Test","companyCode":"002"},"invoiceTiming":"later","voucherAttachmentIds":[],"action":"confirm","adjustment":if index==0{json!({"delta":-1,"reason":"核對尾差"})}else{serde_json::Value::Null}})).await,200);
+  assert_eq!(saved["handoff"]["state"],"queued");
+ }
+ assert_eq!(app.scalar_i64("SELECT count(*) FROM tbl_energy_ef_task WHERE state='queued'").await,2);
+
+ let config=app.e(org,"/archive/config");
+ let mut c=app.get(&admin,&config).await.1["config"].clone();c["enabled"]=json!(true);c["root"]=json!("Z:\\");
+ expect_status!(app.post(&admin,&config,c).await,200);
+ let jobs=app.get(&admin,&app.e(org,"/archive/rent")).await.1;
+ let rows=jobs["jobs"].as_array().unwrap();assert_eq!(rows.len(),2);
+ let j=rows.iter().find(|j|j["snapshot"]["rental"]["payee"]=="Owner A").unwrap();
+ assert_eq!(j["snapshot"]["rental"]["grossRent"],"90");
+ assert_eq!(j["snapshot"]["rental"]["adjustment"]["original"],"91");
+ let r=app.e(org,"/archive/rent/result");
+ expect_status!(app.post(&admin,&r,json!({"taskId":j["taskId"],"revision":j["revision"],"state":"retry","reason":"offline"})).await,200);
+ assert_eq!(app.scalar_i64("SELECT count(*) FROM tbl_energy_rent_archive WHERE state='retry'").await,1);
+ assert_eq!(app.scalar_i64("SELECT count(*) FROM tbl_energy_ef_task WHERE state='queued'").await,2);
+ let next=app.get(&admin,&app.e(org,&format!("/stations/{sid}/rent-payment?periodStart=2026-12-01"))).await.1;
+ assert!(next["items"].as_array().unwrap().iter().any(|i|i["payee"]=="Owner A"&&i["grossRent"]=="91"));
+}
+
+#[actix_web::test]
+async fn seven_fixed_without_bills_one_archive_and_one_payment(){
+ let app=TestApp::new().await;let(admin,org)=app.energy_org("fixed-seven").await;
+ let owner=app.landowner(org,"Owner").await;
+ let lease=test_lease(&app,&admin,org).await;
+ let meters:Vec<_>=(0..7).map(|i|format!("1234567890{i}")).collect();
+ let mut stations=vec![];
+ for m in &meters{
+  let sid=app.station(org,owner,m,m).await;stations.push(sid);
+  let g=json!({"key":"seven","source":"test","calculation":"fixedGroupOnce","meters":meters,"representativeMeter":meters[2]});
+  let rule=json!({"status":"confirmed","paymentGroup":g,"validFrom":"2026-01-01","cycleAnchor":"2026-01-01","cycleMonths":12,"calculationType":"fixed","fixedAmount":"7000","fixedUnit":"year","taxPercent":"0","rounding":"total","payee":"Owner","ruleSource":"test contract","leaseEvidence":{"status":"excerpt","attachmentIds":[lease]}});
+  expect_status!(app.post(&admin,&app.e(org,&format!("/stations/{sid}/rent-rules")),rule).await,200);
+ }
+ for (n,sid) in stations.iter().enumerate(){
+  let read=app.e(org,&format!("/stations/{sid}/rent-payment?periodStart=2026-01-01"));
+  let write=app.e(org,&format!("/stations/{sid}/rent-payment/application"));
+  let result=expect_status!(app.get(&admin,&read).await,200);
+  let item=&result["items"][0];
+  assert!(item["paymentGroupPreview"]["grossRent"].is_string(),"{} {} {}",item["paymentGroupIssue"],item["issues"],item["sourceBlockers"]);
+  let mut body=json!({"ruleId":item["ruleId"],"periodStart":item["periodStart"],"periodEnd":item["periodEnd"],"sourceRevision":item["application"]["sourceRevision"],"draftRevision":0,"fields":{"paymentDate":"2027-01-10","companyName":"Test","companyCode":"002"},"invoiceTiming":"later","voucherAttachmentIds":[],"action":"confirm"});
+  if n==2{body["adjustment"]=json!({"delta":1,"reason":"核對尾差"});}
+  let v=expect_status!(app.post(&admin,&write,body).await,200);
+  assert_eq!(v["handoff"]["state"],if n==6{"queued"}else{"waiting"},"{}",v["handoff"]);
+ }
+ assert_eq!(app.scalar_i64("SELECT count(*) FROM tbl_energy_rent_archive").await,1);
+ assert_eq!(app.scalar_i64("SELECT count(*) FROM tbl_energy_ef_task").await,1);
+ let task=expect_status!(app.post(&admin,&app.e(org,"/ef-tasks/claim"),json!({"worker":"seven"})).await,200);
+ let p=&task["task"]["payload"];
+ assert_eq!(p["stationId"],stations[2]);assert_eq!(p["rental"]["grossRent"],"7001");
+}
+
+#[actix_web::test]
+async fn january_payment_independent_year_and_month(){
+ let app=TestApp::new().await;let(admin,org)=app.energy_org("group-rent").await;
+ let owner=app.landowner(org,"Owner A").await;let sid=app.station(org,owner,"GROUP","Group station").await;
+ let lease=test_lease(&app,&admin,org).await;
+ let rules=app.e(org,&format!("/stations/{sid}/rent-rules"));
+ for (name,amount) in [("Owner A","91"),("Owner B","200.20")]{
+  expect_status!(app.post(&admin,&rules,json!({"paymentMode":"separate","status":"confirmed","validFrom":"2026-01-01","cycleAnchor":"2026-01-01","cycleMonths":if name=="Owner A"{12}else{1},"calculationType":"fixed","fixedAmount":amount,"fixedUnit":if name=="Owner A"{"year"}else{"month"},"taxPercent":"0","rounding":"total","payee":name,"ruleSource":"test contract","leaseEvidence":{"status":"excerpt","attachmentIds":[lease]}})).await,200);
+ }
+ let read=app.e(org,&format!("/stations/{sid}/rent-payment?paymentMonth=2027-01"));
+ let write=app.e(org,&format!("/stations/{sid}/rent-payment/application"));
+ let items=expect_status!(app.get(&admin,&read).await,200)["items"].as_array().unwrap().clone();assert_eq!(items.len(),2);
+ for item in &items {
+  assert_eq!(item["periodEnd"],"2026-12-31");assert_eq!(item["periodStart"],if item["payee"]=="Owner A"{"2026-01-01"}else{"2026-12-01"});
+  let saved=expect_status!(app.post(&admin,&write,json!({"ruleId":item["ruleId"],"periodStart":item["periodStart"],"periodEnd":item["periodEnd"],"sourceRevision":item["application"]["sourceRevision"],"draftRevision":0,"fields":{"paymentDate":"2027-01-10","companyName":"Test","companyCode":"002"},"invoiceTiming":"later","voucherAttachmentIds":[],"action":"confirm"})).await,200);
+  assert_eq!(saved["handoff"]["state"],"queued");
+ }
+ assert_eq!(app.scalar_i64("SELECT count(*) FROM tbl_energy_ef_task WHERE state='queued'").await,2);
+
+}
+
+#[actix_web::test]
+async fn renewal_does_not_reprice_prior_month(){
+ let app=TestApp::new().await;let(admin,org)=app.energy_org("group-rent").await;
+ let owner=app.landowner(org,"Owner A").await;let sid=app.station(org,owner,"GROUP","Group station").await;
+ let lease=test_lease(&app,&admin,org).await;
+ let rules=app.e(org,&format!("/stations/{sid}/rent-rules"));
+ for (start,end,amount) in [("2026-11-01",Some("2026-11-30"),"91"),("2026-12-01",None,"100")]{
+  expect_status!(app.post(&admin,&rules,json!({"paymentMode":"separate","status":"confirmed","validFrom":start,"validTo":end,"cycleAnchor":start,"cycleMonths":1,"calculationType":"fixed","fixedAmount":amount,"fixedUnit":"month","taxPercent":"0","rounding":"total","payee":"Owner A","ruleSource":"test contract","leaseEvidence":{"status":"excerpt","attachmentIds":[lease]}})).await,200);
+ }
+ for (period,amount) in [("2026-12-01","100"),("2026-11-01","91")] {
+   let read=app.e(org,&format!("/stations/{sid}/rent-payment?periodStart={period}"));
+   let res=expect_status!(app.get(&admin,&read).await,200);
+   let rows=res["items"].as_array().unwrap();
+   assert_eq!(rows.len(),1);
+   assert_eq!(rows[0]["grossRent"],amount);
+ }
+}

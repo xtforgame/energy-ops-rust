@@ -10,13 +10,41 @@ async fn context(core:&web::Data<CoreRef>,u:&CurrentUser,org:i64,m:&RequestMeta,
  Ok(Ctx::new(core,core.rbac.authorize_org(u,org,gate).await?,m))
 }
 async fn config(core:&CoreRef,org:i64)->ApiResult<Value>{
- let mut value=sqlx::query_scalar::<_,Value>("SELECT config || jsonb_build_object('version',version) FROM tbl_energy_archive_config WHERE organization_id=$1").bind(org).fetch_optional(&core.pool).await?.unwrap_or(json!({"enabled":false,"root":"","dateField":"noticeYearMonth","yearFormat":"gregorian","version":0}));
+ let mut value=sqlx::query_scalar::<_,Value>("SELECT (config - 'agentHealth') || jsonb_build_object('version',version) FROM tbl_energy_archive_config WHERE organization_id=$1").bind(org).fetch_optional(&core.pool).await?.unwrap_or(json!({"enabled":false,"root":"","dateField":"noticeYearMonth","yearFormat":"gregorian","version":0}));
  if value["layout"]=="finance" {value["dateField"]=json!("noticeYearMonth");}
  Ok(value)
 }
 pub async fn get_config(core:web::Data<CoreRef>,u:CurrentUser,m:RequestMeta,org:web::Path<i64>)->ApiResult<HttpResponse>{
  let ctx=context(&core,&u,*org,&m,false).await?;let manage=context(&core,&u,*org,&m,true).await.is_ok();
- Ok(HttpResponse::Ok().json(json!({"config":config(&core,ctx.org_id()).await?,"canManage":manage})))
+ let health=sqlx::query_scalar::<_,Option<Value>>("SELECT config->'agentHealth' FROM tbl_energy_archive_config WHERE organization_id=$1").bind(ctx.org_id()).fetch_optional(&core.pool).await?.flatten();
+ let audit=sqlx::query_scalar::<_,Value>("SELECT report || jsonb_build_object('at',updated_at) FROM tbl_energy_mail_audit WHERE organization_id=$1").bind(ctx.org_id()).fetch_optional(&core.pool).await?;
+ let rent=sqlx::query_scalar::<_,Value>("SELECT jsonb_build_object('taskId',a.task_id,'state',a.state,'result',a.result,'station',t.payload#>>'{rental,stationName}','start',t.payload->>'periodStart')
+ FROM tbl_energy_rent_archive a JOIN tbl_energy_ef_task t ON t.id=a.task_id AND t.organization_id=a.organization_id
+ WHERE a.organization_id=$1 AND t.state NOT IN ('cancelled','superseded') ORDER BY a.task_id DESC LIMIT 50").bind(ctx.org_id()).fetch_all(&core.pool).await?;
+ Ok(HttpResponse::Ok().json(json!({"rentArchives":rent,"mailAudit":audit,"config":config(&core,ctx.org_id()).await?,"canManage":manage,"health":health})))
+}
+pub async fn mail_audit(core:web::Data<CoreRef>,u:CurrentUser,m:RequestMeta,org:web::Path<i64>,b:web::Json<Value>)->ApiResult<HttpResponse>{
+ let ctx=Ctx::new(&core,core.rbac.authorize_org(&u,*org,gates::FLOW_ACT).await?,&m);
+ let mut report=json!({"scanError":b["scanError"]==true,"issues":[]});
+ for key in ["messages","downloaded","pendingRetries","failed","uploaded","duplicates","pending","skipped","existing","contentDuplicates","noAttachmentDetected"]{
+    report[key]=json!(b[key].as_u64());
+ }
+ if let Some(items)=b["issues"].as_array(){
+    report["issues"]=json!(items.iter().take(100).map(|item|json!({
+       "name":item["name"].as_str().unwrap_or("").rsplit(['/', '\\']).next().unwrap_or("").chars().take(250).collect::<String>(),
+       "status":item["status"].as_str().unwrap_or("").chars().take(48).collect::<String>(),
+       "batchId":item["batchId"].as_i64()
+    })).collect::<Vec<_>>());
+ }
+ sqlx::query("INSERT INTO tbl_energy_mail_audit(organization_id,report) VALUES($1,$2) ON CONFLICT(organization_id) DO UPDATE SET report=excluded.report,updated_at=clock_timestamp()")
+    .bind(ctx.org_id()).bind(report).execute(&core.pool).await?;
+ Ok(HttpResponse::Ok().json(json!({"ok":true})))
+}
+pub async fn pulse(core:web::Data<CoreRef>,u:CurrentUser,m:RequestMeta,org:web::Path<i64>,b:web::Json<Value>)->ApiResult<HttpResponse>{
+ let ctx=context(&core,&u,*org,&m,true).await?;
+ let state=b["state"].as_str().filter(|s|matches!(*s,"checking"|"running"|"disabled"|"error")).ok_or_else(||err(400,"invalid_status"))?;
+ sqlx::query("UPDATE tbl_energy_archive_config SET config=jsonb_set(config,'{agentHealth}',jsonb_build_object('state',$2::text,'at',clock_timestamp())) WHERE organization_id=$1").bind(ctx.org_id()).bind(state).execute(&core.pool).await?;
+ Ok(HttpResponse::Ok().json(json!({"ok":true})))
 }
 pub async fn save_config(core:web::Data<CoreRef>,u:CurrentUser,m:RequestMeta,org:web::Path<i64>,b:web::Json<Value>)->ApiResult<HttpResponse>{
  let ctx=context(&core,&u,*org,&m,true).await?;
@@ -38,11 +66,29 @@ pub async fn save_config(core:web::Data<CoreRef>,u:CurrentUser,m:RequestMeta,org
  if n==0 {let n=sqlx::query("UPDATE tbl_energy_archive_config SET config=$2,version=version+1,updated_at=clock_timestamp() WHERE organization_id=$1 AND version=$3").bind(ctx.org_id()).bind(&v).bind(b["version"].as_i64().unwrap_or(-1) as i32).execute(&core.pool).await?.rows_affected();if n==0{return Err(err(409,"archive_config_changed_refresh"))}}
  Ok(HttpResponse::Ok().json(config(&core,ctx.org_id()).await?))
 }
-#[derive(Deserialize)]pub struct Page{#[serde(default)]after:i64}
+#[derive(Deserialize)]pub struct Page{#[serde(default)]after:i64,#[serde(default,rename="readyOnly")]ready_only:bool}
 const SOURCE:&str="a.deleted_at IS NULL AND a.status='active' AND a.mime_type='application/pdf' AND (a.ingest_batch_id IS NOT NULL OR a.invoice_bill_id IS NOT NULL OR a.rent_station_id IS NOT NULL)";
 pub async fn list(core:web::Data<CoreRef>,u:CurrentUser,m:RequestMeta,org:web::Path<i64>,q:web::Query<Page>)->ApiResult<HttpResponse>{
  let ctx=context(&core,&u,*org,&m,false).await?;
- let rows:Vec<Value>=sqlx::query_scalar(&format!("SELECT jsonb_build_object('id',a.id,'originalFilename',a.original_filename,'kind',CASE WHEN a.invoice_bill_id IS NOT NULL THEN 'billInvoice' WHEN a.rent_station_id IS NOT NULL THEN 'rentInvoice' ELSE 'source' END,'state',COALESCE(t.state,'queued'),'result',t.result,'updatedAt',t.updated_at,'retryAt',t.retry_at,'attempt',COALESCE(t.attempt,0)) FROM tbl_energy_attachment a LEFT JOIN tbl_energy_archive_task t ON t.organization_id=a.organization_id AND t.attachment_id=a.id WHERE a.organization_id=$1 AND {SOURCE} AND a.id>$2 ORDER BY a.id LIMIT 100"))
+ // Do not poll application snapshots for unrelated PDFs or unreviewed sources.
+ let ready="(a.invoice_bill_id IS NOT NULL OR a.rent_station_id IS NOT NULL OR
+    (EXISTS(SELECT 1 FROM tbl_energy_ingest_item si WHERE si.attachment_id=a.id AND si.organization_id=a.organization_id AND si.deleted_at IS NULL AND si.status='supporting')
+     AND EXISTS(SELECT 1 FROM tbl_energy_ef_task et WHERE et.organization_id=a.organization_id AND et.state NOT IN ('cancelled','superseded')
+       AND et.payload->'invoiceAttachmentPairing'->'parts' @> jsonb_build_array(jsonb_build_object('attachmentId',a.id,'role','taipowerFeeList')))) OR
+    (EXISTS(SELECT 1 FROM tbl_energy_bill b WHERE b.organization_id=a.organization_id AND b.source_attachment_id=a.id AND b.deleted_at IS NULL AND b.review_status='reviewed' AND b.station_id IS NOT NULL)
+    AND NOT EXISTS(SELECT 1 FROM tbl_energy_bill b WHERE b.organization_id=a.organization_id AND b.source_attachment_id=a.id AND b.deleted_at IS NULL AND (b.review_status IS DISTINCT FROM 'reviewed' OR b.station_id IS NULL))))";
+ let filter=if q.ready_only {format!(" AND {ready} AND (t.state IS NULL OR t.state NOT IN ('archived','duplicate','archived_conflict','classification_changed_needs_review')) AND (t.retry_at IS NULL OR t.retry_at<=clock_timestamp()) AND (t.lease_until IS NULL OR t.lease_until<=clock_timestamp())")}else{String::new()};
+ let detail=if q.ready_only {""} else {r#"
+ 'batchId',a.ingest_batch_id,'hash',a.hash,
+ 'mail',(SELECT jsonb_build_object('count',count(DISTINCT src->>'messageId'),'date',min(src->>'receivedDate'))
+    FROM tbl_energy_ingest_batch b CROSS JOIN LATERAL jsonb_array_elements(b.data->'mailSources') src
+    WHERE b.id=a.ingest_batch_id AND b.organization_id=a.organization_id AND b.deleted_at IS NULL),
+ 'recognition',(SELECT jsonb_agg(DISTINCT i.status) FROM tbl_energy_ingest_item i
+    WHERE i.attachment_id=a.id AND i.organization_id=a.organization_id AND i.deleted_at IS NULL),
+ 'bills',(SELECT jsonb_agg(jsonb_build_object('id',b.id,'meter',b.customer_number_raw,'review',b.review_status,'approval',b.approval_state) ORDER BY b.id)
+    FROM tbl_energy_bill b WHERE b.source_attachment_id=a.id AND b.organization_id=a.organization_id AND b.deleted_at IS NULL AND NOT (b.data ? 'supersededByRecognitionBillId')),
+ "#};
+ let rows:Vec<Value>=sqlx::query_scalar(&format!("SELECT jsonb_build_object('id',a.id,{detail}'originalFilename',a.original_filename,'kind',CASE WHEN a.invoice_bill_id IS NOT NULL THEN 'billInvoice' WHEN a.rent_station_id IS NOT NULL THEN 'rentInvoice' ELSE 'source' END,'state',COALESCE(t.state,CASE WHEN {ready} THEN 'queued' WHEN EXISTS(SELECT 1 FROM tbl_energy_ingest_item i WHERE i.organization_id=a.organization_id AND i.attachment_id=a.id AND i.status IN ('discarded','supporting') AND i.deleted_at IS NULL) THEN 'retained' ELSE 'waiting_review' END),'result',t.result,'updatedAt',t.updated_at,'retryAt',t.retry_at,'attempt',COALESCE(t.attempt,0)) FROM tbl_energy_attachment a LEFT JOIN tbl_energy_archive_task t ON t.organization_id=a.organization_id AND t.attachment_id=a.id WHERE a.organization_id=$1 AND {SOURCE} AND a.id>$2 {filter} ORDER BY a.id LIMIT 100"))
  .bind(ctx.org_id()).bind(q.after).fetch_all(&core.pool).await?;
  Ok(HttpResponse::Ok().json(json!({"items":rows,"nextAfter":if rows.len()==100 {rows.last().unwrap()["id"].clone()}else{Value::Null}})))
 }
@@ -85,16 +131,49 @@ async fn snapshot(core:&CoreRef,ctx:&Ctx,id:i64,c:&Value)->ApiResult<(Value,Stri
  .bind(ctx.org_id()).bind(id).fetch_optional(&mut *tx).await?.ok_or_else(||err(404,"archive_source_not_found"))?;
  let (invoice,rent):(Option<i64>,Option<i64>)=sqlx::query_as("SELECT invoice_bill_id,rent_station_id FROM tbl_energy_attachment WHERE organization_id=$1 AND id=$2")
     .bind(ctx.org_id()).bind(id).fetch_one(&mut *tx).await?;
- let ids:Vec<i64>=if let Some(bid)=invoice {vec![bid]}else if rent.is_some(){vec![]}else{sqlx::query_scalar("SELECT id FROM tbl_energy_bill WHERE organization_id=$1 AND source_attachment_id=$2 AND deleted_at IS NULL ORDER BY id").bind(ctx.org_id()).bind(id).fetch_all(&mut *tx).await?};
+ let mut ids:Vec<i64>=if let Some(bid)=invoice {vec![bid]}else if rent.is_some(){vec![]}else{sqlx::query_scalar("SELECT id FROM tbl_energy_bill WHERE organization_id=$1 AND source_attachment_id=$2 AND deleted_at IS NULL ORDER BY id").bind(ctx.org_id()).bind(id).fetch_all(&mut *tx).await?};
+ // A fee list is eligible only through a matched invoice, never by filename alone.
+ let supporting=ids.is_empty() && rent.is_none() && invoice.is_none() && sqlx::query_scalar::<_,bool>(
+    "SELECT EXISTS(SELECT 1 FROM tbl_energy_ingest_item WHERE organization_id=$1 AND attachment_id=$2 AND status='supporting' AND deleted_at IS NULL)")
+    .bind(ctx.org_id()).bind(id).fetch_one(&mut *tx).await?;
+ if supporting {
+    let selected:Vec<(i64,Value)>=sqlx::query_as("SELECT DISTINCT b.source_attachment_id,t.payload->'invoiceAttachmentPairing'->'parts'
+        FROM tbl_energy_ef_task t JOIN tbl_energy_bill b ON b.organization_id=t.organization_id AND t.subject_key='bill:'||b.id::text
+        WHERE t.organization_id=$1 AND t.state NOT IN ('cancelled','superseded') AND b.deleted_at IS NULL
+        AND b.approval_state='approved' AND b.source_attachment_id IS NOT NULL AND b.source_attachment_id<>$2
+        AND t.payload->'invoiceAttachmentPairing'->>'state'='matched'
+        AND t.payload->'invoiceAttachmentPairing'->'parts' @> jsonb_build_array(jsonb_build_object('attachmentId',$2::bigint,'role','taipowerFeeList'))")
+        .bind(ctx.org_id()).bind(id).fetch_all(&mut *tx).await?;
+    let mut pages=std::collections::BTreeSet::new();
+    let mut sources=std::collections::BTreeSet::new();
+    for (source,parts) in selected {
+        sources.insert(source);
+        for part in parts.as_array().into_iter().flatten().filter(|x|x["role"]=="taipowerFeeList" && x["attachmentId"]==id) {
+            pages.extend(part["pages"].as_array().into_iter().flatten().filter_map(Value::as_u64));
+        }
+    }
+    if !sources.is_empty() && !pages.is_empty() {
+        ids=sqlx::query_scalar("SELECT id FROM tbl_energy_bill WHERE organization_id=$1 AND source_attachment_id=ANY($2) AND deleted_at IS NULL ORDER BY id")
+            .bind(ctx.org_id()).bind(sources.into_iter().collect::<Vec<_>>()).fetch_all(&mut *tx).await?;
+        p["verifiedFeePages"]=json!(pages);
+    }
+ }
  let mut documents=Vec::new();
  for bid in ids{
   let b=super::bills::bill_in_org(&mut tx,ctx.org_id(),bid,false).await?;
   let mut bill=super::bills::to_view(&b);
   // Use the same effective type as the reviewed application.
   let app=super::handlers::application_snapshot(&mut tx,ctx,bid).await?;
+  if supporting && (b.approval_state!="approved" || app["invoiceAttachmentPairing"]["state"]!="matched" ||
+   !app["invoiceAttachmentPairing"]["parts"].as_array().into_iter().flatten().any(|x|x["role"]=="taipowerFeeList"&&x["attachmentId"]==id)) {
+    p["feeMismatch"]=json!(true);
+  }
   bill["docType"]=json!(b.effective_doc_type().as_str());
-  if let Some(sid)=b.station_id {let s:Option<Value>=sqlx::query_scalar("SELECT jsonb_build_object('name',name) FROM tbl_energy_station WHERE organization_id=$1 AND id=$2 AND deleted_at IS NULL").bind(ctx.org_id()).bind(sid).fetch_optional(&mut *tx).await?;bill["station"]=s.unwrap_or(Value::Null);}
+  if let Some(sid)=b.station_id {let s:Option<Value>=sqlx::query_scalar("SELECT jsonb_build_object('name',name,'plantNo',data->>'plantNo') FROM tbl_energy_station WHERE organization_id=$1 AND id=$2 AND deleted_at IS NULL").bind(ctx.org_id()).bind(sid).fetch_optional(&mut *tx).await?;bill["station"]=s.unwrap_or(Value::Null);}
   // Only classification inputs enter the revision; money/review of EF is independent.
+  if bill["issuedAt"].is_null() && !supporting && invoice.is_none() {
+   bill["issuedAt"]=json!(eo_domain::invoice_pairing::archive_issue_day(&b.ocr_raw,bill["docType"]=="retailerSale"));
+  }
   documents.push(json!({"bill":{"id":bid,"stationId":bill["stationId"],"station":bill["station"],"reviewStatus":bill["reviewStatus"],"docType":bill["docType"],"billingPeriodStart":bill["billingPeriodStart"],"billingPeriodEnd":bill["billingPeriodEnd"],"issuedAt":bill["issuedAt"],"noticeYearMonth":notice_month(&b.detail_fields,&b.ocr_raw)},"application":{"fields":app["fields"].as_array().into_iter().flatten().filter(|f|f["key"]=="companyName").cloned().collect::<Vec<_>>()}}));
  }
  let incomplete:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM tbl_energy_ingest_item WHERE organization_id=$1 AND attachment_id=$2 AND deleted_at IS NULL AND status IN ('uploaded','recognizing','failed','unclassified'))").bind(ctx.org_id()).bind(id).fetch_one(&mut *tx).await?;
@@ -110,7 +189,8 @@ async fn snapshot(core:&CoreRef,ctx:&Ctx,id:i64,c:&Value)->ApiResult<(Value,Stri
     documents=if rows.len()==1 {rows} else {vec![json!({"invoiceKind":"rent","unlinked":rows.is_empty(),"ambiguous":rows.len()>1})]};
  }
  if invoice.is_some(){documents[0]["invoiceKind"]=json!("bill");}
- p["incomplete"]=json!(incomplete);
+ if supporting {for doc in &mut documents {doc["supporting"]=json!(true);}}
+ p["incomplete"]=json!(incomplete || p["feeMismatch"]==true);
  p["documents"]=json!(documents);p["config"]=c.clone();if invoice.is_some()||rent.is_some(){p["config"]["stampStation"]=json!(false);}tx.commit().await?;
  let mut identity=p.clone();if let Some(c)=identity["config"].as_object_mut(){c.remove("enabled");c.remove("version");}
  let rev=format!("{:x}",Sha256::digest(serde_json::to_vec(&identity).unwrap()));Ok((p,rev))
@@ -153,4 +233,23 @@ pub async fn report(core:web::Data<CoreRef>,u:CurrentUser,m:RequestMeta,path:web
  let n=sqlx::query("UPDATE tbl_energy_archive_task SET state=$4,result=$5,token=NULL,lease_until=NULL,retry_at=CASE WHEN $4='retry' THEN clock_timestamp()+make_interval(mins => LEAST(360,30*(1<<LEAST(attempt-1,4)))) ELSE NULL END,updated_at=clock_timestamp() WHERE organization_id=$1 AND attachment_id=$2 AND token=$3 AND state='copying' AND lease_until>clock_timestamp() AND revision=$6")
  .bind(org).bind(id).bind(token).bind(state).bind(json!({"reason":body["reason"],"destination":body["destination"],"originalDestination":body["originalDestination"],"annotatedHash":body["annotatedHash"],"hash":body["hash"]})).bind(rev).execute(&core.pool).await?.rows_affected();
  if n==0{return Err(err(409,"archive_claim_expired_or_changed"))}Ok(HttpResponse::Ok().json(json!({"ok":true})))
+}
+
+pub async fn rent_next(core:web::Data<CoreRef>,u:CurrentUser,m:RequestMeta,org:web::Path<i64>)->ApiResult<HttpResponse>{
+ let ctx=context(&core,&u,*org,&m,true).await?;
+ if config(&core,ctx.org_id()).await?["enabled"]!=true{return Ok(HttpResponse::Ok().json(json!({"jobs":[]})))}
+ let jobs=sqlx::query_scalar::<_,Value>("SELECT jsonb_build_object('taskId',a.task_id,'revision',t.revision,'snapshot',t.payload)
+ FROM tbl_energy_rent_archive a JOIN tbl_energy_ef_task t ON t.id=a.task_id AND t.organization_id=a.organization_id
+ WHERE a.organization_id=$1 AND a.state<>'archived' AND t.state NOT IN ('cancelled','superseded') AND a.retry_at<=clock_timestamp()
+ ORDER BY a.retry_at LIMIT 5").bind(ctx.org_id()).fetch_all(&core.pool).await?;
+ Ok(HttpResponse::Ok().insert_header(("Cache-Control","no-store")).json(json!({"jobs":jobs})))
+}
+pub async fn rent_result(core:web::Data<CoreRef>,u:CurrentUser,m:RequestMeta,org:web::Path<i64>,b:web::Json<Value>)->ApiResult<HttpResponse>{
+ let ctx=context(&core,&u,*org,&m,true).await?;
+ let ok=b["state"]=="archived" && b["destination"].as_str().is_some_and(|s|!s.is_empty());
+ let result=if ok{json!({"destination":b["destination"]})}else{json!({"reason":b["reason"].as_str().unwrap_or("archive_error").chars().take(160).collect::<String>()})};
+ sqlx::query("UPDATE tbl_energy_rent_archive a SET state=$3,result=$4,retry_at=clock_timestamp()+interval '5 minutes'
+ FROM tbl_energy_ef_task t WHERE t.id=a.task_id AND a.organization_id=$1 AND a.task_id=$2 AND t.organization_id=$1 AND t.revision=$5 AND a.state<>'archived'")
+ .bind(ctx.org_id()).bind(b["taskId"].as_i64()).bind(if ok{"archived"}else{"retry"}).bind(result).bind(b["revision"].as_str()).execute(&core.pool).await?;
+ Ok(HttpResponse::Ok().json(json!({"ok":true})))
 }

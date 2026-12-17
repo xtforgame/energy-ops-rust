@@ -25,3 +25,10 @@ it('shows known contribution and actionable gaps without internal income errors'
 it('keeps zero as known, does not invent a payable',()=>{const r={grossRent:null,sourceContributions:[{income:0,sourceContributionRaw:'0'}]};expect(financeRentSummary(r).amounts.length).toBe(1);expect(financeRentHtml(r)).toContain('尚未結算');});
 it('uses final amount only when available',()=>expect(financeRentHtml({grossRent:'12982',sourceContributions:[]})).toContain('12,982'));
 });
+
+it('leaves the trial visible without claiming unknown tax is included',()=>{
+ const html=financeRentHtml({grossRent:null,sourceContributions:[{income:16874,sourceContributionRaw:'674.96',sourceContributionGross:'674.96',sourceContributionTax:null}]});
+ expect(html).toContain('674.96');
+ expect(html).not.toContain('本張含稅試算');
+ expect(html).not.toContain('待補 元');
+});

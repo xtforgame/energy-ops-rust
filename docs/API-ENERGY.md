@@ -35,6 +35,9 @@
 | 方法 | 新路徑 | 舊 | 閘 |
 |---|---|---|---|
 | GET | `E/dashboard` | 同 | FLOW_VIEW |
+| GET | `E/receipt-register` | 全案場、電號、原信日期及尚未完成的應收事件 | FLOW_VIEW |
+| GET | `E/rule-catalogue` | 案場、持有公司及租金規則版本 | FLOW_VIEW |
+| POST | `E/rule-catalogue/label` | 核對版本及原名稱後整批變更顯示名稱，不改租金公式 | MASTER_MANAGE |
 | GET | `E/calendar-events`（卡 E：多回 `stationId`／`stationName`／`occurredOn`；MPW84：同時給 `from`、`to` 時回範圍內全部，不再截 500 筆；沒給範圍照舊最多 500） | 同 | FLOW_VIEW |
 | GET | `E/calendar-feed`（MPW84 行事曆資料流，見下節） | 新 | FLOW_VIEW |
 | POST | `E/calendar-events`（卡 E S1：手動新增預定事件；`title`／`kind`／`eventDate` 必填） | 新 | MASTER_MANAGE |

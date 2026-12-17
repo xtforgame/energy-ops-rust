@@ -6,11 +6,11 @@ test('production runner logs in, opens, fills, adds two rows and attachments, se
  const ref={id:1,hash:createHash('sha256').update(bytes).digest('hex'),originalFilename:'source.pdf'};
  const fields={applicationType:'payment',companyCode:'002',companyName:'京承能源',department:'J03102',applicant:'JVSS02',applicationDate:'2026-12-11',amount:'30',currency:'TWD',counterpartyName:'台電',summary:'案場使用費',paymentMethod:'自動扣款',paymentTerms:'依公司正常請款規定',contractOption:'有合約',voucherStatus:'無，後補',expectedReceiptDate:'2026-12-18',counterpartyTaxId:'03765704'};
  const base={kind:'bill',approvalState:'approved',applicationReview:{state:'confirmed_for_handoff'},attachments:[ref],paymentLineItems:[{description:'設備使用費',amount:'20',currency:'TWD'},{description:'電表租費',amount:'10',currency:'TWD'}]};
- const api={update:async()=>{},download:async()=>bytes};const config={autoSubmit:true,efUrl:fixture.url,fieldWaitMs:0,submitTimeoutMs:350,loginTimeoutMs:5000,formMappings:{payment:mapping,invoice:mapping}};
+ const stages=new Set();const api={update:async(t,state,result)=>{if(result?.stage)stages.add(result.stage);},download:async()=>bytes};const config={autoSubmit:true,efUrl:fixture.url,fieldWaitMs:0,submitTimeoutMs:350,loginTimeoutMs:5000,formMappings:{payment:mapping,invoice:mapping}};
  try{for(const [id,type,mode] of [[1,'payment','success'],[2,'invoice','lost'],[3,'invoice','success']]){
  const payload={...base,applicationType:type,fields:Object.entries(fields).map(([key,value])=>({key,value}))};fixture.set(taskFields(payload),mode);
  const result=await runApprovedJob({chromium:engine,api,task:{id,token:'t',payload},dir,config,credentials:{EF_PAYMENT_USER:'JVSS02',EF_PAYMENT_PASSWORD:'local-only',EF_INVOICE_USER:'JVSS01',EF_INVOICE_PASSWORD:'local-only'},headless:true});assert.equal(result.state,mode==='success'?'submitted':'submission_unknown',JSON.stringify(result));assert.equal(live,0,'no browser left open');
- if(type==='payment')assert.equal(result.result.completion.details.rows,2);
+ assert.deepEqual([...stages],['login','fields','attachments','verified']);stages.clear();if(type==='payment')assert.equal(result.result.completion.details.rows,2);
  }
  assert.equal(fixture.events.filter(x=>x.event==='send').length,3);assert.deepEqual(fixture.events.filter(x=>x.event==='login').map(x=>x.account),['JVSS02','JVSS01','JVSS01']);assert(fixture.events.filter(x=>x.event==='login').every(x=>x.cookie===''));
  }finally{await fixture.close();await fs.rm(dir,{recursive:true,force:true});}

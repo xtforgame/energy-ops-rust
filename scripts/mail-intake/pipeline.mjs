@@ -12,24 +12,28 @@ export async function runCycle(config,deps={}){
  if(!deps.importOnly){
   try{report.mail.exitCode=await (deps.collect??collect)(config.collectorDirectory);}catch(e){report.mail.exitCode=1;report.mail.error=e.message;}
   const after=await read(file);
-  if(after&&after!==before){try{const m=json(after);Object.assign(report.mail,{messages:m.messages??null,downloaded:m.downloaded??null,pendingRetries:m.pendingRetries??m.failed??0,failed:m.failed??0,status:m.status,reportPath:file});}catch{report.mail.error='本輪收信報告無法讀取';}}
+  if(after&&after!==before){try{const m=json(after);Object.assign(report.mail,{messages:m.messages??null,downloaded:m.downloaded??null,pendingRetries:m.pendingRetries??m.failed??0,failed:m.failed??0,skipped:m.skipped,existing:m.existing,contentDuplicates:m.contentDuplicates,noAttachmentDetected:m.noAttachmentDetected,
+    scanIncomplete:m.scanCompleted===false,errors:(Array.isArray(m.errors)?m.errors:[]).slice(0,100).map((e,i)=>({
+      name:typeof e?.name==='string'?path.basename(e.name):'本輪收信異常 #'+(i+1),
+      status:/逾時|timeout/i.test(e?.error??e)?'mail_timeout':e?.name?'download_failed':'mail_read_failed'
+    })),status:m.status,reportPath:file});}catch{report.mail.error='本輪收信報告無法讀取';}}
   else report.mail.error??='沒有取得本輪收信結果，未使用上次數字。';
  }
  if(stopping)return {...report,status:'stopped'};
  try{
-  const rows=await (deps.ingest??ingestFolder)({folder:path.join(mailConfig.outputDirectory,'ready'),metadataDirectory:path.join(mailConfig.outputDirectory,'metadata'),stateDir:config.stateDirectory,baseUrl:config.baseUrl,orgId:config.orgId,serviceFile:config.serviceFile,username:process.env.EO_INTAKE_USER,password:process.env.EO_INTAKE_PASSWORD});
+  const rows=await (deps.ingest??ingestFolder)({uploadOnly:true,mailAudit:deps.importOnly?undefined:report.mail,folder:path.join(mailConfig.outputDirectory,'ready'),metadataDirectory:path.join(mailConfig.outputDirectory,'metadata'),stateDir:config.stateDirectory,baseUrl:config.baseUrl,orgId:config.orgId,serviceFile:config.serviceFile,username:process.env.EO_INTAKE_USER,password:process.env.EO_INTAKE_PASSWORD});
   const business=rows.filter(x=>!x.status.startsWith('archive_'));
-  report.platform.completed=business.filter(x=>['prepared','rental_prepared'].includes(x.status)).length;
+  report.platform.completed=business.filter(x=>['prepared','rental_prepared','supporting','handed_off'].includes(x.status)).length;
   report.platform.alreadyPresent=business.filter(x=>x.status==='already_prepared').length;
   report.platform.pending=business.length-report.platform.completed-report.platform.alreadyPresent;
-  report.platform.items=business.map(({name,status,batchId,message,reason})=>({name:name?path.basename(name):undefined,status,batchId,message,reason}));
+  report.platform.items=business.map(({name,status,batchId,message,reason,hash,mailCount})=>({name:name?path.basename(name):undefined,status,batchId,message,reason,hash,mailCount}));
   report.archive=rows.filter(x=>x.status.startsWith('archive_'));
  }catch(e){report.platform.error=e.message;}
- if(report.mail.error||report.mail.exitCode||report.mail.pendingRetries||report.platform.error||report.platform.pending)report.status='needs_attention';
+ if(report.mail.error||report.mail.exitCode||report.mail.scanIncomplete||report.mail.failed||report.mail.pendingRetries||report.platform.error||report.platform.pending)report.status='needs_attention';
  await fs.mkdir(config.stateDirectory,{recursive:true});
  const dest=path.join(config.stateDirectory,'pipeline-last-run.json');await fs.writeFile(dest+'.tmp',JSON.stringify(report,null,2));await fs.rename(dest+'.tmp',dest);
  const display=n=>n==null?'未取得':n;
- const text=`收信與上傳結果 ${report.at}\n收信檢查 ${display(report.mail.messages)} 封；新增下載 ${display(report.mail.downloaded)} 份；信件待重試 ${display(report.mail.pendingRetries)} 封\n本輪平台處理完成 ${report.platform.completed} 份；已在平台、不重送 ${report.platform.alreadyPresent} 份；待處理 ${report.platform.pending} 份\n${report.mail.error??''}\n${report.platform.error??''}\n請至平台「我的工作」核對。未自動審核、未送 EF。\n完整紀錄：${dest}\n`;
+ const text=`收信與上傳結果 ${report.at}\n收信檢查 ${display(report.mail.messages)} 封；新增下載 ${display(report.mail.downloaded)} 份；信件待重試 ${display(report.mail.pendingRetries)} 封\n本輪已交給平台 ${report.platform.completed} 份；已在平台、不重送 ${report.platform.alreadyPresent} 份；待處理 ${report.platform.pending} 份\n${report.mail.error??''}\n${report.platform.error??''}\n請至平台「我的工作」核對。未自動審核、未送 EF。\n完整紀錄：${dest}\n`;
  await fs.writeFile(path.join(config.stateDirectory,'pipeline-last-run.txt'),'\ufeff'+text);
  return report;
 }

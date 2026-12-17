@@ -84,3 +84,8 @@ it('R-D exposes the tariff and retains it in the saved rule',()=>{
  expect(visibleFields(g('calc'),a,c).some(f=>f.key==='basis')).toBe(false);
  expect(buildPayload(null,a,c,'pending').feedInTariff).toBe('5');
 });
+
+it('逐月計租保留來源及代表電號', () => {
+  const body = buildPayload(null, { ...pctFull, scopeMode:'monthlyThenTax', scopeKey:'S', scopeMeters:'03-43-2888-92-2、03-43-2888-96-6', scopeSource:'條款', scopeRepresentative:'03-43-2888-92-2' }, ctx, 'confirmed');
+  expect(body.paymentGroup).toEqual({calculation:'monthlyThenTax',key:'S',source:'條款',meters:['03432888922','03432888966'],representativeMeter:'03432888922'});
+});
