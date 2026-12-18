@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {setTimeout as delay} from 'node:timers/promises';
-import {archivePlatform,archiveRent} from './platform-archive.mjs';
+import {archivePlatform,archiveRent,archiveInvoices} from './platform-archive.mjs';
 import {acquireLock} from './process-lock.mjs';
 
 // Separate session and state. There is no upload, approval or EF API here.
@@ -65,12 +65,16 @@ async function main(){
     else{
      const audit=Date.now()>=auditAt;
      await status({state:'checking'});
+     // Avoid claiming a whole backlog while the share is offline.
+     await checkArchiveRoot(config.root);
      const report=await archivePlatform({...session,stateDir,budgetMs:45000,readyOnly:!audit});
+     report.push(...await archiveInvoices({...session,config}));
      report.push(...await archiveRent({...session,config}));
      if(audit)auditAt=Date.now()+3600000;
      const counts={};for(const r of report)counts[r.status]=(counts[r.status]??0)+1;
-     await status({state:counts.archive_error?'error':'running',counts,reason:report.find(x=>x.status==='archive_error')?.reason});
-     if(counts.archive_error&&once)process.exitCode=1;
+     const failed=report.find(x=>['archive_error','retry','archived_conflict','classification_changed_needs_review'].includes(x.status));
+     await status({state:failed?'error':'running',counts,reason:failed?.reason??failed?.status});
+     if(failed&&once)process.exitCode=1;
     }
    }catch(e){await status({state:'error',reason:e.message});pause=60000;if(once)process.exitCode=1;}
    if(!once)await delay(pause);
@@ -78,3 +82,9 @@ async function main(){
  }finally{await release();}
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(path.resolve(process.argv[1])).href)await main();
+
+export async function checkArchiveRoot(root){
+ if(!root||!path.isAbsolute(root))throw Error('invalid_archive_root');
+ const st=await fs.lstat(root).catch(e=>{throw Error('archive_root_unavailable_'+(e.code??'unknown'));});
+ if(!st.isDirectory()||st.isSymbolicLink())throw Error('unsafe_archive_root');
+}

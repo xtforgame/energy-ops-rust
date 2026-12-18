@@ -18,15 +18,18 @@ pub async fn get_config(core:web::Data<CoreRef>,u:CurrentUser,m:RequestMeta,org:
  let ctx=context(&core,&u,*org,&m,false).await?;let manage=context(&core,&u,*org,&m,true).await.is_ok();
  let health=sqlx::query_scalar::<_,Option<Value>>("SELECT config->'agentHealth' FROM tbl_energy_archive_config WHERE organization_id=$1").bind(ctx.org_id()).fetch_optional(&core.pool).await?.flatten();
  let audit=sqlx::query_scalar::<_,Value>("SELECT report || jsonb_build_object('at',updated_at) FROM tbl_energy_mail_audit WHERE organization_id=$1").bind(ctx.org_id()).fetch_optional(&core.pool).await?;
+ let invoices=sqlx::query_scalar::<_,Value>("SELECT jsonb_build_object('taskId',i.task_id,'state',i.state,'result',i.result)
+ FROM tbl_energy_invoice_archive i JOIN tbl_energy_ef_task t ON t.id=i.task_id AND t.organization_id=i.organization_id AND t.revision=i.revision
+ WHERE i.organization_id=$1 AND t.state NOT IN ('cancelled','superseded') ORDER BY i.task_id DESC LIMIT 50").bind(ctx.org_id()).fetch_all(&core.pool).await?;
  let rent=sqlx::query_scalar::<_,Value>("SELECT jsonb_build_object('taskId',a.task_id,'state',a.state,'result',a.result,'station',t.payload#>>'{rental,stationName}','start',t.payload->>'periodStart')
  FROM tbl_energy_rent_archive a JOIN tbl_energy_ef_task t ON t.id=a.task_id AND t.organization_id=a.organization_id
  WHERE a.organization_id=$1 AND t.state NOT IN ('cancelled','superseded') ORDER BY a.task_id DESC LIMIT 50").bind(ctx.org_id()).fetch_all(&core.pool).await?;
- Ok(HttpResponse::Ok().json(json!({"rentArchives":rent,"mailAudit":audit,"config":config(&core,ctx.org_id()).await?,"canManage":manage,"health":health})))
+ Ok(HttpResponse::Ok().json(json!({"invoiceArchives":invoices,"rentArchives":rent,"mailAudit":audit,"config":config(&core,ctx.org_id()).await?,"canManage":manage,"health":health})))
 }
 pub async fn mail_audit(core:web::Data<CoreRef>,u:CurrentUser,m:RequestMeta,org:web::Path<i64>,b:web::Json<Value>)->ApiResult<HttpResponse>{
  let ctx=Ctx::new(&core,core.rbac.authorize_org(&u,*org,gates::FLOW_ACT).await?,&m);
  let mut report=json!({"scanError":b["scanError"]==true,"issues":[]});
- for key in ["messages","downloaded","pendingRetries","failed","uploaded","duplicates","pending","skipped","existing","contentDuplicates","noAttachmentDetected"]{
+ for key in ["newUploads","backlogUploads","messages","downloaded","pendingRetries","failed","uploaded","duplicates","pending","skipped","existing","contentDuplicates","noAttachmentDetected"]{
     report[key]=json!(b[key].as_u64());
  }
  if let Some(items)=b["issues"].as_array(){
@@ -251,5 +254,37 @@ pub async fn rent_result(core:web::Data<CoreRef>,u:CurrentUser,m:RequestMeta,org
  sqlx::query("UPDATE tbl_energy_rent_archive a SET state=$3,result=$4,retry_at=clock_timestamp()+interval '5 minutes'
  FROM tbl_energy_ef_task t WHERE t.id=a.task_id AND a.organization_id=$1 AND a.task_id=$2 AND t.organization_id=$1 AND t.revision=$5 AND a.state<>'archived'")
  .bind(ctx.org_id()).bind(b["taskId"].as_i64()).bind(if ok{"archived"}else{"retry"}).bind(result).bind(b["revision"].as_str()).execute(&core.pool).await?;
+ Ok(HttpResponse::Ok().json(json!({"ok":true})))
+}
+
+// The approved EF plan owns the selected pages. Archive independently so a late
+// fee list never forces a rewrite of the source PDF or another EF submission.
+pub async fn invoices_next(core:web::Data<CoreRef>,u:CurrentUser,m:RequestMeta,org:web::Path<i64>)->ApiResult<HttpResponse>{
+ let ctx=context(&core,&u,*org,&m,true).await?;
+ if config(&core,ctx.org_id()).await?["enabled"]!=true{return Ok(HttpResponse::Ok().json(json!({"jobs":[]})))}
+ let jobs=sqlx::query_scalar::<_,Value>("SELECT jsonb_build_object('taskId',t.id,'revision',t.revision,'destination',a.result->>'destination',
+   'plan',t.payload->'invoiceAttachmentPairing','attachments',t.payload->'attachments')
+ FROM tbl_energy_ef_task t JOIN tbl_energy_bill b ON b.organization_id=t.organization_id AND t.subject_key='bill:'||b.id::text
+ JOIN tbl_energy_archive_task a ON a.organization_id=t.organization_id AND a.attachment_id=b.source_attachment_id
+ LEFT JOIN tbl_energy_invoice_archive i ON i.task_id=t.id AND i.organization_id=t.organization_id AND i.revision=t.revision
+ WHERE t.organization_id=$1 AND t.state NOT IN ('cancelled','superseded') AND b.deleted_at IS NULL AND b.approval_state='approved'
+ AND a.state IN ('archived','duplicate') AND t.payload->'invoiceAttachmentPairing'->>'state'='matched'
+ AND t.payload->'invoiceAttachmentPairing'->'parts'->0->>'attachmentId'=b.source_attachment_id::text
+ AND (i.task_id IS NULL OR (i.state='retry' AND i.retry_at<=clock_timestamp())) ORDER BY t.id LIMIT 5")
+ .bind(ctx.org_id()).fetch_all(&core.pool).await?;
+ Ok(HttpResponse::Ok().insert_header(("Cache-Control","no-store")).json(json!({"jobs":jobs})))
+}
+pub async fn invoices_result(core:web::Data<CoreRef>,u:CurrentUser,m:RequestMeta,org:web::Path<i64>,b:web::Json<Value>)->ApiResult<HttpResponse>{
+ let ctx=context(&core,&u,*org,&m,true).await?;
+ let c=config(&core,ctx.org_id()).await?;
+ let root=c["root"].as_str().unwrap_or("").replace('/',"\\").trim_end_matches('\\').to_lowercase()+"\\";
+ let dest=b["destination"].as_str().unwrap_or("").replace('/',"\\");
+ let ok=b["state"]=="archived";
+ if ok && (root.len()<3||!dest.to_lowercase().starts_with(&root)||dest.split('\\').any(|s|s=="..")||!b["hash"].as_str().is_some_and(|s|s.len()==64&&s.bytes().all(|v|v.is_ascii_hexdigit()))){return Err(err(422,"invoice_archive_evidence_invalid"))}
+ let result=if ok{json!({"destination":dest,"hash":b["hash"]})}else{json!({"reason":b["reason"].as_str().unwrap_or("failed").chars().take(160).collect::<String>()})};
+ sqlx::query("INSERT INTO tbl_energy_invoice_archive AS i(task_id,organization_id,revision,state,result,retry_at)
+ SELECT id,organization_id,revision,$4,$5,clock_timestamp()+interval '5 minutes' FROM tbl_energy_ef_task WHERE organization_id=$1 AND id=$2 AND revision=$3 AND state NOT IN ('cancelled','superseded') AND payload->'invoiceAttachmentPairing'->>'state'='matched'
+ ON CONFLICT(task_id) DO UPDATE SET state=excluded.state,revision=excluded.revision,result=excluded.result,retry_at=excluded.retry_at WHERE i.state<>'archived' OR i.revision<>excluded.revision")
+ .bind(ctx.org_id()).bind(b["taskId"].as_i64()).bind(b["revision"].as_str()).bind(if ok{"archived"}else{"retry"}).bind(result).execute(&core.pool).await?;
  Ok(HttpResponse::Ok().json(json!({"ok":true})))
 }

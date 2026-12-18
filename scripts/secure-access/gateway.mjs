@@ -32,7 +32,7 @@ const cookie=(key,value,seconds)=>'__Host-'+key+'='+value+'; Secure; HttpOnly; S
 const getCookie=(r,key)=>r.headers.cookie?.split(/;\s*/).find(v=>v.startsWith('__Host-'+key+'='))?.split('=')[1];
 const fail=(res,status)=>{if(res.headersSent)return res.destroy();res.writeHead(status,{'content-type':'application/json'});res.end(JSON.stringify({code:'access_denied'}));};
 const policies={
-  intake:/^(GET (ingest-batches\/\d+|bills\/\d+(\/(easyflow-application|rent-payment))?|stations\/\d+\/rent-payment|archive\/(config|tasks|rent))|POST (ingest-batches(\/\d+\/(mail-source|attachments|recognize))?|archive\/(heartbeat|mail-audit|rent\/result)|archive\/tasks\/\d+\/(claim|report)))$/,
+  intake:/^(GET (ingest-batches\/\d+|bills\/\d+(\/(easyflow-application|rent-payment))?|stations\/\d+\/rent-payment|archive\/(config|tasks|rent|invoices))|POST (ingest-batches(\/\d+\/(mail-source|attachments|recognize))?|archive\/(heartbeat|mail-audit|(rent|invoices)\/result)|archive\/tasks\/\d+\/(claim|report)))$/,
   ef:/^(GET ef-tasks|POST ef-tasks\/(claim|\d+(\/resolve)?))$/
 };
 export function gateway(config,transport){
@@ -70,8 +70,14 @@ export function gateway(config,transport){
       r.on('end',()=>{
         const data=Buffer.concat(parts);
         try{
-          const payload=JSON.parse(data).task?.payload;
-          const ids=grant==='ef'?payload?.attachments?.map(a=>a.id):[payload?.id];
+          const response=JSON.parse(data),payload=response.task?.payload;
+          const ids=grant==='intake' && req.url.split('?')[0].endsWith('/archive/invoices') ?
+            response.jobs.filter(j=>j.plan?.state==='matched').flatMap(j=>j.plan.parts.filter(p=>j.attachments.some(a=>a.id===p.attachmentId&&a.hashAlgorithm==='sha256')).map(p=>p.attachmentId))
+            : grant==='intake' && req.method==='GET'
+            ? response.jobs.filter(j=>j.snapshot?.kind==='rent' && j.snapshot.rental?.application?.state==='dataConfirmed'
+                && !j.snapshot.rental.application.stale && j.snapshot.rental.grossRent)
+              .flatMap(j=>j.snapshot.attachments.map(a=>a.id))
+            : grant==='ef'?payload?.attachments?.map(a=>a.id):[payload?.id];
           for(const n of ids??[])if(Number.isSafeInteger(n))grants.set(grant+'/'+n,{until:Date.now()+600000});
           res.end(data);
         }catch{res.destroy();}
@@ -133,7 +139,7 @@ export function gateway(config,transport){
         if(download&&req.method==='GET'){
           if(!(grants.get(role+'/'+download[1])?.until>Date.now()))return fail(res,403);
         }else if(!policies[role].test(req.method+' '+route))return fail(res,403);
-        proxy(req,res,services[role].id,route.endsWith('/claim')?role:null);
+        proxy(req,res,services[role].id,(route.endsWith('/claim')||route==='archive/rent'||route==='archive/invoices')?role:null);
       }catch{fail(res,400);}
     });
   return {web,local};

@@ -44,3 +44,16 @@ test('explicit new attempt can retry without erasing prior local records',async(
 });
 
 test('historical payment references can never be submitted again by the worker',()=>{assert.throws(()=>taskFields({kind:'rent',rental:{historicalPayment:{applicationNumber:'202610280016'},application:{state:'dataConfirmed'}}}),/historical_payment_record_no_resubmit/);});
+
+test('zero-value renewable notice never opens EF payment',()=>{
+ assert.throws(()=>taskFields({...payload,applicationType:'payment',fields:[{key:'amount',value:'0.00'}]}),/non_positive_payment/);
+});
+
+test('fixed rent shared by seven projects prints the payment only once',async()=>{
+ const {calculationHtml}=await import('../rent-calculation-document.mjs');
+ const rental={grossRent:'838761',application:{state:'dataConfirmed'},combinedPaymentLine:true,
+  paymentGroup:{calculation:'fixedGroupOnce'},components:Array.from({length:7},(_,i)=>({stationName:'案場'+i,grossRent:'838761'}))};
+ const html=calculationHtml({id:1,payload:{kind:'rent',rental}},{currency:'TWD',amount:rental.grossRent});
+ assert.equal(html.split('838761').length-1,1);
+ assert.equal(html.split('併入整組，不另付').length-1,7);
+});

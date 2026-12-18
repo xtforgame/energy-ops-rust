@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {createHash} from 'node:crypto';
-import {classifyArchive,runArchiveWorker} from './share-archive.mjs';
+import {classifyArchive,runArchiveWorker,ensurePath} from './share-archive.mjs';
 
 // Platform-backed queue includes manual uploads; no dependence on local intake state.
 export async function archivePlatform({request,download,stateDir,run=runArchiveWorker,budgetMs=120000,readyOnly=true}){
@@ -72,14 +72,16 @@ export async function archiveRent({request,download,config}){
    const amounts=r.monthlyBreakdown??[];
    const items=r.components??[r];
    const calc=html+'<h1>租金計算表</h1><p>'+escapeText([r.stationName,r.periodStart,r.periodEnd,r.formulaSummary].join(' · '))+'</p>'+
-     table(['案場','收款人','原試算','本期調整','原因'],items.map(i=>[i.stationName,i.payee,i.adjustment?.original??i.grossRent,i.adjustment?.delta??0,i.adjustment?.reason]))+
+     table(['案場','收款人','原試算','本期調整','原因'],items.map(i=>[i.stationName,i.payee,r.paymentGroup?.calculation==='fixedGroupOnce'?'併入整組，不另付':(i.adjustment?.original??i.grossRent),i.adjustment?.delta??0,i.adjustment?.reason]))+
      table(['電號','來源','開始','截止','收入','比例','原始附件'],items.flatMap(i=>(i.lines??[]).map(l=>[i.customerNumber,l.source,l.start,l.end,l.income,i.percent,l.attachmentId])))+
      (amounts.length?table(['月份','電號','收入','比例','未取整','取整'],amounts.map(m=>[m.month,m.meter,m.income,m.percent,m.raw,m.base])):'')+
      (r.monthlyTotals?.length?table(['月份','月租合計','本月稅額'],r.monthlyTotals.map(m=>[m.month,m.base,m.tax??'整期計稅'])):'')+
      (r.paymentGroup?.calculation==='fixedGroupOnce'?'<p>各案共用同一筆固定租金，整組只支付一次。</p>':'')+
      (r.adjustment?table(['調整前','尾差','原因'],[[r.adjustment.original,r.adjustment.delta,r.adjustment.reason]]):'')+
      '<p>本期付款金額 '+escapeText(r.grossRent)+' 元</p>';
-   const outputs=new Map([['租金計算表.html',Buffer.from(calc)],['付款申請單.html',Buffer.from(html+rentApplicationHtml({...r.application,fields}))],['核對紀錄.json',Buffer.from(JSON.stringify({taskId,revision,snapshot},null,2))]]);
+   const {calculationHtml,readFields,rentalCsv}=await import('./pdf-station-label.generated.mjs');
+   const efHtml=calculationHtml({id:taskId,payload:snapshot},readFields(rentalCsv(r)));
+   const outputs=new Map([['EF租金計算表.html',Buffer.from(efHtml)],['租金計算表.html',Buffer.from(calc)],['付款申請單.html',Buffer.from(html+rentApplicationHtml({...r.application,fields}))],['核對紀錄.json',Buffer.from(JSON.stringify({taskId,revision,snapshot},null,2))]]);
    const sources=snapshot.attachments.map(a=>{
     if(!Number.isSafeInteger(a.id)||a.hashAlgorithm!=='sha256'||!/^[a-f0-9]{64}$/.test(a.hash))throw Error('unsupported_source_hash');
     return {...a,name:a.id+'_'+safeSegment(a.originalFilename)};
@@ -103,6 +105,39 @@ export async function archiveRent({request,download,config}){
   finally{if(tmp)await fs.rm(tmp,{recursive:true,force:true}).catch(()=>{});}
   await request('POST','/archive/rent/result',result);
   report.push({...result,status:result.state==='retry'?'archive_error':'archived'});
+ }
+ return report;
+}
+
+export async function archiveInvoices({request,download,config}){
+ if(!config?.enabled)return [];
+ const report=[],root=path.resolve(config.root);
+ for(const {taskId,revision,destination:source,plan,attachments} of (await request('GET','/archive/invoices')).jobs){
+  let result;
+  try{
+   const rel=path.relative(root,path.dirname(path.resolve(source)));
+   if(!rel||path.isAbsolute(rel)||rel.split(path.sep).includes('..'))throw Error('invalid_source_directory');
+   const dir=await ensurePath(root,[...rel.split(path.sep),'合併開票附件']);
+   const {mergeInvoicePdf}=await import('./pdf-station-label.generated.mjs');
+   const pdf=await mergeInvoicePdf(plan,async id=>{
+    const ref=attachments.find(a=>a.id===id);
+    if(ref?.hashAlgorithm!=='sha256')throw Error('unsupported_source_hash');
+    const bytes=await download(id);
+    if(digest(bytes)!==ref.hash)throw Error('source_hash_changed');
+    return bytes;
+   });
+   const hash=digest(pdf),destination=path.join(dir,safeSegment(plan.filename?.replace(/\.pdf$/i,''))+'_'+hash.slice(0,12)+'.pdf');
+   const temp=await fs.mkdtemp(path.join(dir,'.tmp-'));
+   try{
+    const file=path.join(temp,'merged.pdf');
+    await fs.writeFile(file,pdf,{flag:'wx'});
+    await fs.copyFile(file,destination,fs.constants.COPYFILE_EXCL).catch(e=>{if(e.code!=='EEXIST')throw e;});
+    if(!(await fs.lstat(destination)).isFile()||digest(await fs.readFile(destination))!==hash)throw Error('invoice_readback_failed');
+   }finally{await fs.rm(temp,{recursive:true,force:true});}
+   result={state:'archived',destination,hash};
+  }catch(e){result={state:'retry',reason:e.code||e.message};}
+  await request('POST','/archive/invoices/result',{taskId,revision,...result});
+  report.push({taskId,status:result.state==='archived'?'archived':'archive_error',...result});
  }
  return report;
 }

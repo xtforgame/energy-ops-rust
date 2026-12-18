@@ -236,7 +236,7 @@ const ContractsPage: React.FC = () => {
   const today = taiwanToday();
   const ownersFor=(c:ContractRow)=>[...new Set(entries.filter(e=>c.stations.some(st=>st.id===e.sid)).map(e=>e.spv).filter(Boolean))].join('、');
   const namesFor=(c:ContractRow)=>[...new Set(entries.filter(e=>e.rule&&related(e,c)).map(e=>e.alias||e.rule?.ruleName||formula(e.rule!)))].join('、');
-  const matches=(c:ContractRow)=>!keyword.trim()||[c.contractNo,c.landownerName,...(c.landowners??[]).map(l=>l.name),...c.stations.map(st=>st.name),ownersFor(c),namesFor(c)].join(' ').toLowerCase().includes(keyword.trim().toLowerCase());
+  const matches=(c:ContractRow)=>!keyword.trim()||[c.contractNo,c.landownerName,...(c.landowners??[]).map(l=>l.name),...c.stations.map(st=>st.name),ownersFor(c),namesFor(c),c.contractType,c.rentCalcCode,c.rentPayCode,c.paymentTerms].join(' ').toLowerCase().includes(keyword.trim().toLowerCase());
   const validityOf = (r: ContractRow): Validity => (r.validFrom && r.validFrom > today ? 'future' : r.validTo && r.validTo < today ? 'expired' : 'active');
   const vcount = { active: 0, future: 0, expired: 0 } as Record<Validity, number>;
   rows.forEach((r) => { vcount[validityOf(r)] += 1; });
@@ -314,19 +314,19 @@ const ContractsPage: React.FC = () => {
                     <Typography variant="body2" fontWeight={600} sx={{ overflowWrap: 'anywhere', whiteSpace: { md: 'nowrap' } }}>{r.contractNo}</Typography>
                     <Box sx={{ mt: 0.5 }}><StatusPill testId="contract-validity" tone={v === 'active' ? 'ok' : v === 'future' ? 'wait' : 'muted'} label={VALIDITY_LABEL[v]} /></Box>
                   </TableCell>
-                  <TableCell>{r.contractType || '—'}</TableCell>
+                  <TableCell>{r.contractType || '合約類型待補'}</TableCell>
                   <TableCell sx={{ overflowWrap: 'anywhere' }}>{(r.landowners?.length ? r.landowners.map((l) => l.name).join('、') : r.landownerName) || '—'}</TableCell>
                   <TableCell sx={{ overflowWrap: 'anywhere' }}>{r.stations.map((s) => s.name).join('、') || '—'}
                     <Typography variant="body2">持有公司　{ownersFor(r)||'待確認'}</Typography>
                     <Typography variant="body2" color="text.secondary">{r.rentCalcCode && RENT_CALC_CODE_NAMES[r.rentCalcCode]}</Typography>
-                    {(namesFor(r)||r.paymentTerms)&&<details><summary>相關規則與付款條件</summary>{namesFor(r)}<div>{r.paymentTerms}</div></details>}
+                    {(namesFor(r)||r.paymentTerms)&&<Typography variant="body2">{namesFor(r)}<br/>{r.paymentTerms}</Typography>}
                   </TableCell>
                   <TableCell sx={{ whiteSpace: { md: 'nowrap' }, fontVariantNumeric: 'tabular-nums' }}>
                     <Box>{r.validFrom}～{r.validTo || '—'}</Box>
                     <Typography variant="caption" color="text.secondary">{translate('energy.contracts.signedOn')} {r.signedOn || '—'}</Typography>
                   </TableCell>
                   <TableCell sx={{ fontVariantNumeric: 'tabular-nums' }}>{r.renewalRemindOn || '—'}</TableCell>
-                  <TableCell>{r.paymentFrequency ? translate(`energy.paymentFrequency.${r.paymentFrequency}`) : '—'}</TableCell>
+                  <TableCell>{r.paymentFrequency ? translate(`energy.paymentFrequency.${r.paymentFrequency}`) : '週期待補'}<br/>{r.rentPayCode&&RENT_PAY_CODE_NAMES[r.rentPayCode]}</TableCell>
                   <TableCell data-testid="contract-codes" data-codes={[r.billCodes?.join('、'), r.rentCalcCode, r.rentPayCode].filter(Boolean).join('／')}>
                     {(r.billCodes?.length || r.rentCalcCode || r.rentPayCode) ? (
                       <Stack direction="row" gap={0.5} flexWrap="wrap">

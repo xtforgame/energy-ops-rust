@@ -123,7 +123,7 @@ test('mail and watched folders stop at platform handoff without calling rent, EF
 
 test('對帳區分缺件、重寄和上傳，回報失敗也不重傳',async t=>{
  const c=await setup(t),s=server(),audits=[],dates=[];
- c.uploadOnly=true;c.mailAudit={messages:3,downloaded:2,pendingRetries:1};
+ c.priorReady=new Set();c.uploadOnly=true;c.mailAudit={messages:3,downloaded:2,pendingRetries:1};
  c.metadataDirectory=path.join(c.folder,'..','metadata');await fs.mkdir(c.metadataDirectory);
  const savedPath=path.join(c.folder,'bill.pdf'),{createHash}=await import('node:crypto');
  const sha256=createHash('sha256').update(await fs.readFile(savedPath)).digest('hex');
@@ -133,7 +133,7 @@ test('對帳區分缺件、重寄和上傳，回報失敗也不重傳',async t=>
  }));
  const fetcher=async(url,o)=>{
   if(url.endsWith('/mail-source')){dates.push(JSON.parse(o.body));return new Response('{}');}
-  if(url.endsWith('/mail-audit')){audits.push(JSON.parse(o.body));return new Response('{}',{status:audits.length===1?500:200});}
+  if(url.endsWith('/mail-audit')){const audit=JSON.parse(o.body);assert.equal(audit.newUploads,audit.uploaded);assert.equal(audit.backlogUploads,0);audits.push(audit);return new Response('{}',{status:audits.length===1?500:200});}
   return s.fetch(url,o);
  };
  const first=await ingestFolder(c,fetcher);assert.equal(first.at(-1).status,'audit_failed');

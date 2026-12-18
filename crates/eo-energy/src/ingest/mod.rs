@@ -55,6 +55,8 @@ impl eo_platform::azldi::Plugin for IngestPlugin {
 #[async_trait::async_trait]
 impl AppPlugin for IngestPlugin {
     fn configure_routes(&self, cfg: &mut RouteRegistrar<'_>, _self_arc: &Arc<dyn AppPlugin>) {
+        cfg.get(&path("/archive/invoices"), web::get().to(archive::invoices_next));
+        cfg.post(&path("/archive/invoices/result"), web::post().to(archive::invoices_result));
         cfg.get(&path("/archive/rent"), web::get().to(archive::rent_next));
         cfg.post(&path("/archive/rent/result"), web::post().to(archive::rent_result));
         cfg.post(&path("/archive/mail-audit"), web::post().to(archive::mail_audit));

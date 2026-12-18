@@ -4,11 +4,34 @@ use crate::common::{Ctx,err};
 use eo_platform::error::ApiResult;
 use std::collections::BTreeSet;
 pub fn meter(v:&Value)->String {v.as_str().unwrap_or("").chars().filter(char::is_ascii_digit).collect()}
+/// Fixed rent is keyed by station, not by meter. Two phases may share one meter.
+pub fn fixed_members(g:&Value)->Result<BTreeSet<i64>,String>{
+ let ids=g["stationIds"].as_array().ok_or("缺少固定租金案場清單")?;
+ let unique:BTreeSet<_>=ids.iter().filter_map(Value::as_i64).filter(|id|*id>0).collect();
+ if g["calculation"]!="fixedGroupOnce" || !g["meters"].is_null() || !g["representativeMeter"].is_null()
+    || !(2..=20).contains(&ids.len()) || unique.len()!=ids.len()
+    || !g["representativeStationId"].as_i64().is_some_and(|id|unique.contains(&id)){
+   return Err("整組固定租金須指定不重複的案場及組內代表案場".into())
+ }
+ Ok(unique)
+}
 pub fn validate(items:&[Value])->Result<bool,String>{
  let Some(first)=items.first() else{return Ok(false)};
  if items.iter().all(|i|i["paymentGroup"].is_null()){return Ok(false)}
  let g=&first["paymentGroup"];
  if !g["key"].as_str().is_some_and(|s|!s.is_empty())||!g["source"].as_str().is_some_and(|s|!s.is_empty()){return Err("合併付款缺少明確來源或群組識別".into())}
+ if !g["stationIds"].is_null(){
+  let ids=fixed_members(g)?;
+  let present:BTreeSet<_>=items.iter().filter_map(|v|v["stationId"].as_i64()).collect();
+  if ids!=present || items.len()!=ids.len(){return Err("固定租金案場有缺漏或重複".into())}
+  for i in items {
+   if i["paymentGroup"]!=*g || i["calculationType"]!="fixed"{return Err("固定租金群組或計價方式不一致".into())}
+   for k in ["payee","companyName","companyCode","taxPercent","taxMode","rounding","periodStart","periodEnd"]{
+    if i[k]!=first[k]{return Err(format!("固定租金的 {k} 不一致"))}
+   }
+  }
+  return Ok(true)
+ }
  let expected:BTreeSet<String>=g["meters"].as_array().into_iter().flatten().map(meter).collect();
  if expected.len()<2||expected.len()>20||expected.iter().any(|m|m.len()!=11){return Err("合併付款電號設定不完整".into())}
  if g["representativeMeter"].is_string()&&!expected.contains(&meter(&g["representativeMeter"])){return Err("代表電號不在合併群組".into())}
@@ -23,12 +46,17 @@ pub fn validate(items:&[Value])->Result<bool,String>{
 }
 /// Re-read every member from the current DB. An incoming save may overlay only its own locked case.
 pub async fn collect(ctx:&Ctx,origin:&Value,overlay:Option<&Value>)->ApiResult<Vec<Value>>{
- let g=&origin["paymentGroup"];let meters=g["meters"].as_array().ok_or_else(||err(422,"rent_group_meters_missing"))?;
+ let g=&origin["paymentGroup"];let by_id=!g["stationIds"].is_null();
+ if by_id{fixed_members(g).map_err(|_|err(422,"rent_group_invalid"))?;}
+ let meters=g[if by_id{"stationIds"}else{"meters"}].as_array().ok_or_else(||err(422,"rent_group_meters_missing"))?;
  if meters.len()<2||meters.len()>20{return Err(err(422,"rent_group_meters_invalid"))}
  let period=origin["periodStart"].as_str().and_then(crate::common::parse_day).zip(origin["periodEnd"].as_str().and_then(crate::common::parse_day));let mut result=Vec::new();
  for m in meters {
   let number=meter(m);
-  let stations:Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_object('id',s.id,'name',s.name,'customerNumber',s.customer_number,'data',s.data) FROM tbl_energy_station s WHERE s.organization_id=$1 AND s.deleted_at IS NULL AND (regexp_replace(s.customer_number,'[^0-9]','','g')=$2 OR EXISTS(SELECT 1 FROM tbl_energy_station_meter sm WHERE sm.station_id=s.id AND sm.organization_id=s.organization_id AND sm.deleted_at IS NULL AND regexp_replace(sm.customer_number,'[^0-9]','','g')=$2)) ORDER BY s.id").bind(ctx.org_id()).bind(&number).fetch_all(&ctx.core.pool).await?;
+  let stations:Vec<Value>=if by_id{
+   sqlx::query_scalar("SELECT jsonb_build_object('id',id,'name',name,'customerNumber',customer_number,'data',data) FROM tbl_energy_station WHERE organization_id=$1 AND deleted_at IS NULL AND id=$2")
+    .bind(ctx.org_id()).bind(m.as_i64()).fetch_all(&ctx.core.pool).await?
+  }else{sqlx::query_scalar("SELECT jsonb_build_object('id',s.id,'name',s.name,'customerNumber',s.customer_number,'data',s.data) FROM tbl_energy_station s WHERE s.organization_id=$1 AND s.deleted_at IS NULL AND (regexp_replace(s.customer_number,'[^0-9]','','g')=$2 OR EXISTS(SELECT 1 FROM tbl_energy_station_meter sm WHERE sm.station_id=s.id AND sm.organization_id=s.organization_id AND sm.deleted_at IS NULL AND regexp_replace(sm.customer_number,'[^0-9]','','g')=$2)) ORDER BY s.id").bind(ctx.org_id()).bind(&number).fetch_all(&ctx.core.pool).await?};
   if stations.len()!=1{return Err(err(422,"rent_group_station_not_unique"))}
   let s=&stations[0];let sid=s["id"].as_i64().unwrap();let mut items=super::rent_payment::station_items(&ctx.core,ctx.org_id(),sid,s,period).await?;
   items.retain(|i|i["paymentGroup"]==*g&&i["periodStart"]==origin["periodStart"]&&i["periodEnd"]==origin["periodEnd"]&&i["rentRequired"]!=false);
@@ -115,6 +143,10 @@ pub fn same_payment(i:&Value,origin:&Value)->bool{
 }
 pub fn leader(items:&[Value])->Option<i64>{
  let g=&items.first()?["paymentGroup"];
+ if !g["stationIds"].is_null(){
+  let id=g["representativeStationId"].as_i64()?;
+  return items.iter().any(|i|i["stationId"]==id).then_some(id)
+ }
  if g["representativeMeter"].is_string(){items.iter().find(|i|meter(&i["customerNumber"])==meter(&g["representativeMeter"]))?["stationId"].as_i64()}
  else{items.iter().filter_map(|i|i["stationId"].as_i64()).min()}
 }
@@ -136,3 +168,7 @@ mod cycle_tests{
  assert!(monthly(&items,&mut g).unwrap_err().contains("03432888966 2026-12"));
  }
 }
+
+#[cfg(test)]
+#[path="rent_evidence_tests.rs"]
+mod rent_evidence_tests;

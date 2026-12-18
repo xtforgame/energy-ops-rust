@@ -11,7 +11,7 @@ const escape = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const fieldNames={applicant:'申請人',department:'申請部門',paymentDate:'指定付款日',companyCode:'公司代碼',companyName:'公司名稱'};
 function rentGaps(r){return [...new Set([...(r.issues??[]),...(r.sourceBlockers??[]),...(r.requirements??[]),...(r.warnings??[]),...(r.application?.missingFields??[]).map(k=>`尚缺${fieldNames[k]??k}`)])];}
-async function files(root) {
+export async function files(root) {
   const result = [];
   const entries=await fs.readdir(root,{withFileTypes:true}).catch(e=>{if(e.code==='ENOENT')return [];throw e;});
   for (const entry of entries) {
@@ -204,7 +204,9 @@ export async function ingestFolder(config, fetcher = fetch) {
       const duplicates=report.filter(r=>r.status==='already_prepared');
       const complete=new Set([...done,...duplicates]);
       const issues=report.filter(r=>!complete.has(r));
-      const summary={messages:scan.messages,downloaded:scan.downloaded,pendingRetries:scan.pendingRetries,failed:scan.failed,
+      const prior=config.priorReady;
+      if(prior)for(const row of done)row.origin=prior.has(row.name)?'backlog':'new_file';
+      const summary={newUploads:prior?done.filter(r=>r.origin==='new_file').length:null,backlogUploads:prior?done.filter(r=>r.origin==='backlog').length:null,messages:scan.messages,downloaded:scan.downloaded,pendingRetries:scan.pendingRetries,failed:scan.failed,
         scanError:!!(scan.error||scan.exitCode||scan.scanIncomplete),skipped:scan.skipped,existing:scan.existing,contentDuplicates:scan.contentDuplicates,noAttachmentDetected:scan.noAttachmentDetected,uploaded:done.length,duplicates:duplicates.length,pending:issues.length,
         issues:[...(scan.errors??[]),...issues].slice(0,100).map(({name,status,batchId})=>({name:path.basename(name),status,batchId}))};
       try{await request('POST','/archive/mail-audit',summary);}

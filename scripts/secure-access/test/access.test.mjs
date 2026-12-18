@@ -4,11 +4,13 @@ import {mkdtempSync,rmSync,readFileSync as read,writeFileSync as write,mkdirSync
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {once} from 'node:events';
-import {randomUUID,randomBytes,createHash} from 'node:crypto';
+import {randomUUID,randomBytes,createHash,X509Certificate} from 'node:crypto';
 import http from 'node:http';
 import https from 'node:https';
-import {generateKeyPair,SignJWT} from 'jose';
+import {entra} from '../entra.mjs';
+import {generateKeyPair,SignJWT,jwtVerify} from 'jose';
 import {gateway,checkCertificate} from '../gateway.mjs';
+import {registerApp} from '../prepare.mjs';
 import {certificates} from './certs.mjs';
 import {serviceClient} from '../service-client.mjs';
 import {Platform,processTask,taskFields,runApprovedJob} from '../../ef-automation/task-worker.mjs';
@@ -39,6 +41,8 @@ test('HTTPS + Entra + two independent certificate workers',async t=>{
    if(p==='/api/v1/auth/session')return send({user:{id:human}});
    if(p==='/archive/config')return send({config:{enabled:false}});
    if(p==='archive/config')return send({config:{enabled:false}});
+   if(p==='archive/rent')return send({jobs:[false,true].map((stale,i)=>({snapshot:{kind:'rent',
+      rental:{grossRent:100,application:{state:'dataConfirmed',stale}},attachments:[{id:4+i}]}}))});
    if(p==='ingest-batches')return send({id:10});
    if(p==='ingest-batches/10/attachments'){uploads++;return send({});}
    if(p==='ingest-batches/10/mail-source')return send({});
@@ -57,12 +61,35 @@ test('HTTPS + Entra + two independent certificate workers',async t=>{
  const port=Number(process.env.EO_TEST_WEB_PORT||24443);
  const origin='https://127.0.0.1'+(port===443?'':':'+port);
  process.env.TEST_TLS_PASS='temporary';
+ const seen=new Set();
+ process.env.EO_APP_KEY_PASSWORD=randomBytes(24).toString('hex');
+ const appDir=join(dir,'registration');
+ const {uploadPublicOnly,sha256}=registerApp(appDir);
+ assert.throws(()=>registerApp(appDir),/EEXIST/);
+ const app=new X509Certificate(read(uploadPublicOnly));
+ assert.equal(app.fingerprint256,sha256);
+ const files={cert:uploadPublicOnly,key:join(appDir,'entra.key'),passwordEnv:'EO_APP_KEY_PASSWORD'};
+ assert.match(read(files.key,'utf8'),/BEGIN ENCRYPTED PRIVATE KEY/);
+ const registration={tenantId,clientId,users:{[oid]:human},origin,entraCertificate:files};
+ assert.throws(()=>entra({...registration,secret:'mock'}),/ambiguous/);
+ assert.throws(()=>entra({...registration,entraCertificate:{cert:files.cert,key:certs.ef.key}}),/invalid_application/);
  const {local,web}=gateway({web:{pfx:certs.pfx,passwordEnv:'TEST_TLS_PASS'},local:{...certs.server,ca:certs.ca},
-   key,upstream,origin,tenantId,clientId,users:{[oid]:human},groups:[group],secret:'mock',org,
+   key,upstream,origin,tenantId,clientId,users:{[oid]:human},groups:[group],...(live?{secret:'mock'}:{entraCertificate:files}),org,
    services:{intake:{id:intake,cert:certs.intake.cert},ef:{id:ef,cert:certs.ef.cert}}},{
    jwks:publicKey,fetch:async(url,{body})=>{
      assert.equal(body.get('redirect_uri'),origin+'/auth/entra/callback');
      assert.equal(createHash('sha256').update(body.get('code_verifier')).digest('base64url'),challenge);
+     assert.equal(url,'https://login.microsoftonline.com/'+tenantId+'/oauth2/v2.0/token');
+     if(live)assert.equal(body.get('client_secret'),'mock');
+     else {
+       assert.equal(body.has('client_secret'),false);
+       assert.equal(body.get('client_assertion_type'),'urn:ietf:params:oauth:client-assertion-type:jwt-bearer');
+       const {payload,protectedHeader}=await jwtVerify(body.get('client_assertion'),app.publicKey,
+         {algorithms:['PS256'],issuer:clientId,subject:clientId,audience:url});
+       assert.equal(protectedHeader['x5t#S256'],createHash('sha256').update(app.raw).digest('base64url'));
+       assert.equal(payload.exp-payload.iat,180);
+       assert.ok(payload.jti&&!seen.has(payload.jti));seen.add(payload.jti);
+     }
      const now=Math.floor(Date.now()/1000);
      const jwt=await new SignJWT({iss:'https://login.microsoftonline.com/'+tenantId+'/v2.0',sub:'test',tid:tenantId,
         aud:clientId,iat:now,exp:now+300,oid,groups:[group],nonce,...patch})
@@ -96,6 +123,7 @@ test('HTTPS + Entra + two independent certificate workers',async t=>{
    patch=changes;
    const start=await visit('/auth/entra/login?review='+encodeURIComponent(review));
    const params=new URL(start.headers.location).searchParams;
+   assert.equal(params.get('scope'),'openid profile');
    state=params.get('state');nonce=params.get('nonce');challenge=params.get('code_challenge');
    const url='/auth/entra/callback?code=demo&state='+state;
    const cookie=start.headers['set-cookie'][0].split(';')[0];
@@ -133,6 +161,13 @@ test('HTTPS + Entra + two independent certificate workers',async t=>{
    assert.equal((await worker.send(prefix+'ingest-batches',{method:'POST'})).status,403);
    assert.equal((await mail.send(prefix+'bills/12/approve',{method:'POST'})).status,403);
    assert.equal((await worker.send(prefix+'attachments/4/download')).status,403);
+   if(!live){
+     assert.equal((await mail.send(prefix+'attachments/4/download')).status,403);
+     assert.equal((await mail.send(prefix+'archive/rent')).status,200);
+     assert.equal((await mail.send(prefix+'attachments/4/download')).status,200);
+     assert.equal((await mail.send(prefix+'attachments/5/download')).status,403);
+     assert.equal((await worker.send(prefix+'attachments/4/download')).status,403);
+   }
    await assert.rejects(mail.send(base+'/api/v1/orgs/900/energy/ingest-batches'));
  });
  await t.test('mail receipt and PDF intake',async()=>{

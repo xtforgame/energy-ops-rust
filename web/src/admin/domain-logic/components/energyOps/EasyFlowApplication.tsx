@@ -24,6 +24,7 @@ const missingReasons:Record<string,string>={
  siteName:'電號尚未對到案場',
  amount:'原單金額未辨識，請先在電費單校對欄位補正',
  sourceAttachment:'尚未取得原單附件，請在電費單補上傳',
+ nonPositivePayment:'付款總額為零或負數，已停止付款。請核對原單，零元單據僅留存。',
  paymentLineItems:'費用明細與付款總額不符，請核對原單的應付總金額及各項費用',
  applicationType:'單據類型待確認',
 };

@@ -112,6 +112,21 @@ pub fn merge_rental_items(mut items:Vec<Value>)->Result<Value,String>{
   b["paymentGroup"]["key"]=json!("unrelated");assert!(merge_rental_items(vec![a.clone(),b.clone()]).is_err());
   b["paymentGroup"]=group;b["customerNumber"]=a["customerNumber"].clone();assert!(merge_rental_items(vec![a,b]).is_err());
  }
+ #[test]fn shared_meters_across_seven_fixed_projects(){
+  let ids=[255,256,257,162,258,259,260];
+  let group=json!({"key":"fixed-projects","stationIds":ids,"representativeStationId":255,
+    "calculation":"fixedGroupOnce","source":"付款紀錄 BV111:BV117 202607210009"});
+  let mut all=vec![];
+  for (n,m) in ["19917274018","19916572222","19916572222","19916572111","19916544023","19912298867","19912298867"].iter().enumerate(){
+   let mut v=item(n as i64+1,"晁陽農產科技股份有限公司","838761");
+   v["paymentGroup"]=group.clone();v["amountScope"]=json!("sharedGroup");v["calculationType"]=json!("fixed");v["stationId"]=json!(ids[n]);v["customerNumber"]=json!(m);all.push(v);
+  }
+  let r=merge_rental_items(all.clone()).unwrap();
+  assert_eq!(r["grossRent"],"838761");assert_eq!(r["stationIds"].as_array().unwrap().len(),7);
+  assert_eq!(super::super::rent_groups::leader(&all),Some(255));
+  all[6]["stationId"]=json!(259);assert!(merge_rental_items(all.clone()).is_err());
+  all.pop();assert!(merge_rental_items(all).is_err());
+ }
  #[test]fn seven_fixed_representative(){
  let meters:Vec<_>=(0..7).map(|i|format!("1234567890{i}")).collect();
  let g=json!({"key":"fixed7","meters":meters,"representativeMeter":meters[4],"calculation":"fixedGroupOnce","source":"契約整組年額"});
@@ -348,7 +363,7 @@ pub async fn resolve(core:web::Data<CoreRef>,u:CurrentUser,m:RequestMeta,path:we
 fn complete_evidence(r:&Value)->bool {
  r["status"]=="ui_filled_business_unverified"&&r["completion"]["verified"]==true&&r["pending"].as_array().is_some_and(|a|a.is_empty())&&r["fields"].as_array().is_some_and(|rows|!rows.is_empty()&&rows.iter().all(|f|matches!(f["status"].as_str(),Some("matched_ui"|"preserved"))))
 }
-fn valid_submission_result(r:&Value)->bool {complete_evidence(r)&&r["submitted"]==true&&r["submission"]["status"]=="confirmed"&&r["submission"]["message"].as_str().is_some_and(|s|!s.trim().is_empty())&&r["submission"]["observedAt"].as_str().is_some_and(|s|chrono::DateTime::parse_from_rfc3339(s).is_ok())}
+fn valid_submission_result(r:&Value)->bool {complete_evidence(r)&&r["submission"]["receipt"].as_str().is_some_and(|v|v.len()==12&&v.bytes().all(|b|b.is_ascii_digit()))&&r["submitted"]==true&&r["submission"]["status"]=="confirmed"&&r["submission"]["message"].as_str().is_some_and(|s|!s.trim().is_empty())&&r["submission"]["observedAt"].as_str().is_some_and(|s|chrono::DateTime::parse_from_rfc3339(s).is_ok())}
 pub async fn update(core:web::Data<CoreRef>,u:CurrentUser,m:RequestMeta,path:web::Path<(i64,i64)>,body:web::Json<Value>)->ApiResult<HttpResponse>{
  let(org,id)=path.into_inner();let ctx=context(&core,&u,org,&m).await?;
  let state=body["state"].as_str().filter(|s|["claimed","submitting","submitted","submission_unknown","awaiting_manual_submit","needs_attention"].contains(s)).ok_or_else(||err(400,"invalid_task_state"))?;
@@ -382,7 +397,7 @@ pub async fn update(core:web::Data<CoreRef>,u:CurrentUser,m:RequestMeta,path:web
 }
 #[cfg(test)]mod submission_tests{use super::*;
  #[test]fn sent_requires_positive_receipt_and_complete_field_evidence(){
- let r=json!({"status":"ui_filled_business_unverified","fields":[{"status":"matched_ui"}],"pending":[],"completion":{"verified":true},"submission":{"status":"confirmed","message":"表單傳送成功","observedAt":"2026-12-11T00:00:00Z"},"submitted":true});
- assert!(valid_submission_result(&r));let mut missing=r.clone();missing["submission"]=Value::Null;assert!(!valid_submission_result(&missing));let mut incomplete=r;incomplete["completion"]["verified"]=json!(false);assert!(!valid_submission_result(&incomplete));
+ let r=json!({"status":"ui_filled_business_unverified","fields":[{"status":"matched_ui"}],"pending":[],"completion":{"verified":true},"submission":{"status":"confirmed","message":"表單傳送成功","receipt":"202612110001","observedAt":"2026-12-11T00:00:00Z"},"submitted":true});
+ assert!(valid_submission_result(&r));let mut missing=r.clone();missing["submission"]["receipt"]=Value::Null;assert!(!valid_submission_result(&missing));missing["submission"]=Value::Null;assert!(!valid_submission_result(&missing));let mut incomplete=r;incomplete["completion"]["verified"]=json!(false);assert!(!valid_submission_result(&incomplete));
  }
 }

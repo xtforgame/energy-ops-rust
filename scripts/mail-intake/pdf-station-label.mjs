@@ -1,3 +1,4 @@
+export {mergeInvoicePdf} from '../ef-automation/invoice-merge.mjs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {PDFDocument,rgb,pushGraphicsState,popGraphicsState,concatTransformationMatrix,drawObject} from 'pdf-lib';
@@ -101,3 +102,7 @@ function findSpace({width:W,height:H,data},font,title){
   }
  }
 }
+
+export {calculationHtml} from '../ef-automation/rent-calculation-document.mjs';
+export {readFields} from '../ef-automation/csv-fields.mjs';
+export {rentalCsv} from '../ef-automation/rental-csv.generated.mjs';

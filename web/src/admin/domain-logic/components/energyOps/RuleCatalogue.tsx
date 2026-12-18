@@ -3,13 +3,17 @@ import {Alert,Box,Button,Chip,Dialog,DialogActions,DialogContent,DialogTitle,Sta
 import {useNavigate} from 'react-router-dom';
 import {energyHttp,attachmentDownloadUrl} from '@/api/energy';
 import {stationRoute} from './routes';
-import {TYPE_LABEL} from './rentRule/groups';
+import {TYPE_LABEL,TYPES_BY_CODE} from './rentRule/groups';
 import {taiwanToday} from './calendarModel';
 
 export type Contract={id:number;contractNo:string;stations:{id:number;name:string}[];validFrom:string;validTo:string|null;landowners:{id:number}[];landownerId:number|null;attachmentCount:number;contractType:string|null};
 export type Entry={id:number|null;sid:number;station:string;spv:string|null;meter:string|null;project:string|null;plant:string|null;version:number;alias:string|null;rule:Record<string,any>|null};
 const unit:Record<string,string>={month:'月',year:'年',cycle:'期',day:'日',quarter:'季'};
 const rounding:Record<string,string>={monthlyThenTax:'逐月取整、整期計稅',monthlyTaxThenSum:'逐月取整及計稅',fixedGroupOnce:'整組一次',aggregateThenRound:'合計取整',perReceipt:'逐筆取整',total:'合計取整'};
+export function ruleCategory(type:string){
+ const code=Object.keys(TYPES_BY_CODE).find(k=>TYPES_BY_CODE[k].includes(type));
+ return code?code+' '+TYPE_LABEL[type]:'類別待核對';
+}
 export function formula(r:NonNullable<Entry['rule']>){
  const label=TYPE_LABEL[r.calculationType]||r.calculationType||'待設定';
  const basis=r.basis==='gross'?'含稅收入':r.basis==='untaxed'?'未稅收入':'收入基礎待確認';
@@ -82,9 +86,10 @@ export function RuleCatalogue<T extends Contract>({base,org,rows,entries,open,ma
  <Typography variant="body2">按顯示名稱與計算條件整理。待確認規則另有標示，展開可查合約及原件。未指定合約時只列同案場、效期相交的候選。</Typography>
  {[...groups].map(([k,list])=>{
  const [title,...rest]=k.split('|');
- if(![k,...list.map(e=>[e.station,e.spv,e.project,e.plant,e.meter].join(' '))].join(' ').toLowerCase().includes(query.trim().toLowerCase()))return null;
+ const category=list[0].rule?ruleCategory(list[0].rule.calculationType):"";
+ if(![k,category,...list.map(e=>[e.station,e.spv,e.project,e.plant,e.meter].join(' '))].join(' ').toLowerCase().includes(query.trim().toLowerCase()))return null;
  return <Box key={k} component="details" sx={{borderBottom:1,borderColor:'divider',py:1.5}}>
- <Box component="summary" sx={{cursor:'pointer',fontWeight:600}}>{title&&title+' · '}{rest.join('|')} （{new Set(list.map(e=>e.sid)).size} 案場）</Box>
+ <Box component="summary" sx={{cursor:'pointer',fontWeight:600}}>{category&&<Chip size="small" label={category}/>} {title&&title+' · '}{rest.join('|')} （{new Set(list.map(e=>e.sid)).size} 案場）</Box>
  {manage&&list[0].rule&&<Button onClick={()=>{select(list);name(title);error('');}}>變更這組顯示名稱</Button>}
  {list.map(e=><Box key={e.sid+'-'+e.id} mt={1} p={1.5} bgcolor="action.hover">
  <Button onClick={()=>navigate(stationRoute(e.sid))}>{e.station}</Button> {e.spv||'未設定 SPV'}　案場編號 {e.plant||'—'}　專案 {e.project?.startsWith('-')?'編號異常，請核對併網日':e.project||'—'}　電號 {e.meter||'—'}

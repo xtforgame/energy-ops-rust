@@ -1,0 +1,59 @@
+{
+  "106RCY0016": {
+    "case": 18,
+    "files": [
+      "2df9a315e60e1cef49e52b93f8df740d63ff21b3d390ba0dc3c6eba5d53c8de9"
+    ]
+  },
+  "107RCY0010": {
+    "case": 19,
+    "files": [
+      "4ef3d7bfda046c2801822a8b1fea85bc5032c602c33f344c9202e16ef9bf2180"
+    ]
+  },
+  "107RJC0038": {
+    "case": 20,
+    "files": [
+      "f6006070412d813171e583c53866e3bb35b60b7824ea5da6128693b66263e70c",
+      "d2c842a52a456d213dd835e92e16282e6c4f1c916a4c633c7c500a3c75afb025",
+      "1e2859bdb2da15e887a465aee58eae61edd2270a1e58dbba34d6dfcd653d72c9"
+    ]
+  },
+  "108RJC0040": {
+    "case": 24,
+    "files": [
+      "3fe0a387cbf1c1bd39f8874d6697005ee647a0e9eedcb985405fc0bbb371e77c",
+      "94186deeaa5986d2fd263a7dd8562201cb24de84ca3c2bbcaa62fa95d27c9cb3"
+    ]
+  },
+  "108RJC0041": {
+    "case": 25,
+    "files": [
+      "3fe0a387cbf1c1bd39f8874d6697005ee647a0e9eedcb985405fc0bbb371e77c",
+      "94186deeaa5986d2fd263a7dd8562201cb24de84ca3c2bbcaa62fa95d27c9cb3"
+    ]
+  },
+  "107RHH0001": {
+    "case": 26,
+    "files": [
+      "06d6d7a3e5f52aee792e11e52ba6fd88dc6c9c751b8c45ca0030bcfce6080ad0",
+      "63c3ec98a130f0856254396ab0629a5ab7038ff326ccd4740ee4bbeb982a6527"
+    ]
+  },
+  "110RJC0042": {
+    "case": 27,
+    "files": [
+      "14536acbabf45129cf6129710e972b7a29b3c708d70e1935c23d8b44ab2ec8a5",
+      "80be45ccef4739dc42a84c0d4e6a123f065f0da025b7c43fd77a445acc872cec",
+      "7727a15936bc149bacd04117db3477d9aced497ab7f37e3233bd01c31a0f0125"
+    ]
+  },
+  "112RGL0001": {
+    "case": 28,
+    "files": [
+      "6c3efd6a0ce049f0a1fce9480410b72915712369534f2f44a3946966e782c7e6",
+      "e6061025e11ad0b7dd4fb1a4875c41a2950a41291b548f7f152ee0b09365580c",
+      "637f6bf94b4212b7254f3dc1a0aaabb9cc203145f1e0ae2892867f5c068f2ea0"
+    ]
+  }
+}

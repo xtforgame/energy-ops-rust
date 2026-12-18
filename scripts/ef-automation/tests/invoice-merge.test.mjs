@@ -9,3 +9,16 @@ test('extract selected pages in order, dedup repeats, retain source bytes',async
  await assert.rejects(mergeInvoicePdf({...plan,parts:[plan.parts[0],{...plan.parts[1],pages:[5]}]},async()=>bytes));
 });
 
+
+test('one main and three independent lists are complete and reproducible',async()=>{
+ const files=new Map();
+ for(let id=1;id<=4;id++){const doc=await PDFDocument.create();doc.addPage([100+id,200]);files.set(id,await doc.save());}
+ const parts=[1,2,3,4].map(attachmentId=>({attachmentId,pages:[1],role:attachmentId===1?'tiannengBill':'taipowerFeeList'}));
+ const p={state:'matched',parts,members:parts.slice(1).map(f=>({state:'matched',parts:[parts[0],f]}))};
+ const run=plan=>mergeInvoicePdf(plan,id=>files.get(id));
+ const bytes=await run(p);
+ assert.deepEqual((await PDFDocument.load(bytes)).getPages().map(page=>page.getWidth()),[101,102,103,104]);
+ assert.deepEqual(bytes,await run(p));
+ await assert.rejects(run({...p,parts:parts.slice(0,3)}),/incomplete_invoice_group/);
+ await assert.rejects(run({...p,parts:[...parts,parts[1]]}),/duplicate_page/);
+});

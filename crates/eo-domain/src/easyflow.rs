@@ -30,6 +30,10 @@ pub fn missing_handoff_fields(application: &Value) -> Vec<String> {
         let value=fields.and_then(|f|f.iter().find(|f|f["key"]==key)).and_then(|f|f["value"].as_str()).filter(|s|!s.trim().is_empty());
         if value.is_none() || (["applicationDate","expectedReceiptDate"].contains(&key) && value.is_some_and(|v|chrono::NaiveDate::parse_from_str(v,"%Y-%m-%d").is_err())) {missing.push(key.to_string());}
     }
+    if application["applicationType"]=="payment" && fields.and_then(|fs|fs.iter().find(|f|f["key"]=="amount"))
+        .and_then(|f|f["value"].as_str()).is_some_and(|s|s.trim().parse::<Decimal>().is_ok_and(|v|v<=Decimal::ZERO)){
+        missing.push("nonPositivePayment".into());
+    }
     if application["applicationType"]=="payment" && application["lineItemsReconciled"]!=true {missing.push("paymentLineItems".into());}
     if application["attachments"].as_array().is_none_or(|a|a.is_empty()){missing.push("sourceAttachment".into());}
     if application["invoiceSop"]["key"]=="tianneng_invoice" && application["invoiceAttachmentPairing"]["state"]!="matched" {missing.push("tiannengAttachmentPair".into());}
@@ -434,4 +438,10 @@ pub fn has_companion_payment(p:&Value)->bool {
   let mut s=station;s["easyflowDefaults"]=json!({"companyCode":"CUSTOM"});
   let p=build_application(&bill,&s,&json!([]));assert_eq!(p["fields"].as_array().unwrap().iter().find(|f|f["key"]=="companyCode").unwrap()["value"],"CUSTOM");
  }
+}
+
+#[test]
+fn zero_payment_cannot_be_handed_off(){
+ let p=json!({"applicationType":"payment","fields":[{"key":"amount","value":"0.00"}],"lineItemsReconciled":true});
+ assert!(missing_handoff_fields(&p).iter().any(|k|k=="nonPositivePayment"));
 }

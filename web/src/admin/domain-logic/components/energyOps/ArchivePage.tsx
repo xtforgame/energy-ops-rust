@@ -14,11 +14,13 @@ export default function ArchivePage(){
  const org=useSelection()?.organizationId,base=energyBase(org),notify=useNotify();
  const [config,setConfig]=React.useState<any>(null),[draft,setDraft]=React.useState<any>(null),[manage,setManage]=React.useState(false),[rows,setRows]=React.useState<any[]>([]),[next,setNext]=React.useState<number|null>(null),[loading,setLoading]=React.useState(false),[denied,setDenied]=React.useState(false);
  const [health,setHealth]=React.useState<{state:string;at:string}|null>(null);
+ const [invoices,setInvoices]=React.useState<any[]>([]);
+ const [openOnly,showOpen]=React.useState(false);
  const [rent,setRent]=React.useState<any[]>([]);
  const [audit,setAudit]=React.useState<any>(null),[query,setQuery]=React.useState('');
  const request=React.useRef(0);
- const load=React.useCallback(async(after=0)=>{if(!org)return;const n=++request.current;setLoading(true);try{const [c,r]=await Promise.all([energyHttp.get(`${base}/archive/config`),energyHttp.get(`${base}/archive/tasks?after=${after}`)]);if(n!==request.current)return;setRent(c.data.rentArchives??[]);setAudit(c.data.mailAudit??null);setHealth(c.data.health??null);setConfig(c.data.config);setManage(c.data.canManage);setRows(old=>after?[...old,...r.data.items]:r.data.items);setNext(r.data.nextAfter);setDenied(false);}catch(e:any){if(n!==request.current)return;setRows([]);setDenied(e?.response?.status===403);notify('無法讀取歸檔結果，請確認權限與平台版本',{type:'error'});}finally{if(n===request.current)setLoading(false);}},[org,base,notify]);
- React.useEffect(()=>{setRent([]);setAudit(null);setQuery('');setConfig(null);setDraft(null);setRows([]);void load();return()=>{request.current++;};},[load]);
+ const load=React.useCallback(async(after=0)=>{if(!org)return;const n=++request.current;setLoading(true);try{const [c,r]=await Promise.all([energyHttp.get(`${base}/archive/config`),energyHttp.get(`${base}/archive/tasks?after=${after}`)]);if(n!==request.current)return;setInvoices(c.data.invoiceArchives??[]);setRent(c.data.rentArchives??[]);setAudit(c.data.mailAudit??null);setHealth(c.data.health??null);setConfig(c.data.config);setManage(c.data.canManage);setRows(old=>after?[...old,...r.data.items]:r.data.items);setNext(r.data.nextAfter);setDenied(false);}catch(e:any){if(n!==request.current)return;setRows([]);setDenied(e?.response?.status===403);notify('無法讀取歸檔結果，請確認權限與平台版本',{type:'error'});}finally{if(n===request.current)setLoading(false);}},[org,base,notify]);
+ React.useEffect(()=>{setInvoices([]);showOpen(false);setRent([]);setAudit(null);setQuery('');setConfig(null);setDraft(null);setRows([]);void load();return()=>{request.current++;};},[load]);
  const save=async()=>{const n=request.current;setLoading(true);try{await energyHttp.post(`${base}/archive/config`,draft);if(n!==request.current)return;setDraft(null);await load();notify('設定已儲存，歸檔服務下次檢查時套用');}catch{if(n===request.current)notify('儲存失敗或設定已被其他人修改，請重新整理',{type:'error'});}finally{if(n===request.current)setLoading(false);}};
  // 卡 20261216-0757（第 2 批）：統一頁首；「歸檔設定」一張卡（狀態膠囊＋路徑＋設定表單）；「歸檔結果」一張卡，每份 PDF 一列＋狀態膠囊。
  const tone=(st:string)=>st==='archived'||st==='duplicate'?'ok':st==='queued'||st==='copying'||st==='retry'?'wait':'todo';
@@ -48,25 +50,27 @@ export default function ArchivePage(){
   </Stack>}
   </OutlinedFields>
   </SectionCard>
+  {invoices.length>0&&<SectionCard testId="invoice-archive" title="合併開票附件（最近 50 筆）">{invoices.map(r=><Typography key={r.taskId} sx={{overflowWrap:'anywhere'}}>EF 任務 #{r.taskId} · {r.state==='archived'?r.result.destination:'待重試 · '+(reasons[r.result.reason]||r.result.reason)}</Typography>)}</SectionCard>}
   {rent.length>0&&<SectionCard testId="rent-archive" title="租金付款歸檔（最近 50 筆）">{rent.map(r=><Typography key={r.taskId} sx={{overflowWrap:'anywhere'}}>#{r.taskId} · {r.station} · {r.start} · {r.state==='archived'?r.result.destination:r.state==='retry'?'五分鐘後重試 · '+r.result.reason:'待歸檔'}</Typography>)}</SectionCard>}
   <SectionCard testId="mail-audit" title="收信對帳">
    {audit?<Stack gap={1}>
     <Typography>最近回報 {new Date(audit.at).toLocaleString('zh-TW')} · 檢查 {audit.messages??'—'} 封 · 新下載 {audit.downloaded??'—'} 份</Typography>
     <Typography variant="body2">已處理附件 {audit.existing??'—'} 份 · 內容重複 {audit.contentDuplicates??'—'} 份 · 略過 {audit.skipped??'—'} 份 · 未偵測附件 {audit.noAttachmentDetected??'—'} 封</Typography>
-    <Typography>資料夾掃描（含歷次下載） · 新交付 {audit.uploaded} 份 · 已交付免重傳 {audit.duplicates} 份 · 待處理 {audit.pending} 份</Typography>
+    <Typography>資料夾掃描（含歷次下載） · 交付 {audit.uploaded} 份{audit.newUploads!=null&&audit.backlogUploads!=null?`（本輪新增檔 ${audit.newUploads}、舊檔補傳 ${audit.backlogUploads}）`:"（無掃描前清冊）"} · 已交付免重傳 {audit.duplicates} 份 · 待處理 {audit.pending} 份</Typography>
     {(audit.scanError||audit.pendingRetries>0||audit.failed>0||audit.pending>0)&&<Alert severity="warning">
      {audit.scanError?'收信未正常完成，請核對收信工具紀錄。':''}信件待重試 {audit.pendingRetries??'—'} 封 · 本次失敗 {audit.failed??'—'} 件
-     {audit.issues?.map((x:any,i:number)=><div key={i}>{x.name} · {issueNames[x.status]??x.status} {x.batchId?'送件 #'+x.batchId:''}</div>)}
+     {audit.issues?.map((x:any,i:number)=><div key={i}>{x.name} · {issueNames[x.status]??x.status} {x.batchId?<a href={`#/energyIngestConsole/${x.batchId}?org=${org}`}>查看送件 #{x.batchId}</a>:'請核對原信及下載紀錄'}</div>)}
      {audit.pending+(audit.failed??0)>100?'僅列前 100 項，請查收信及上傳紀錄':''}
     </Alert>}
    </Stack>:<Typography>尚無收信回報，可由下方核對已上傳附件。</Typography>}
+   <Button aria-pressed={openOnly} onClick={()=>showOpen(!openOnly)}>{openOnly?'顯示所有歸檔狀態':'只看尚未歸檔（已載入）'}</Button>
    <TextField size="small" fullWidth sx={{mt:2}} label="篩選已載入的檔名、首次收信日期、電號或批次" value={query} onChange={e=>setQuery(e.target.value)}/>
   </SectionCard>
   <SectionCard testId="archive-results" title="歸檔結果" flush>
   {!loading&&!rows.length&&<Typography sx={{px:2.5,py:2}} color="text.secondary">目前沒有上傳的 PDF。</Typography>}
-  {rows.filter(r=>[r.originalFilename,r.mail?.date,r.batchId,...(r.bills??[]).map((b:any)=>b.meter)].join(' ').includes(query.trim())).map((r,i)=><Box key={r.id} data-testid="archive-row" data-state={r.state} sx={{px:2.5,py:1.5,borderTop:i?`1px solid ${jvTokens.cardBorder}`:0,overflowWrap:'anywhere',minWidth:0}}>
+  {rows.filter(r=>(!openOnly||!['archived','duplicate','retained'].includes(r.state))&&[r.id,r.originalFilename,r.mail?.date,r.batchId,...(r.bills??[]).map((b:any)=>b.meter)].join(' ').includes(query.trim())).map((r,i)=><Box key={r.id} data-testid="archive-row" data-state={r.state} sx={{px:2.5,py:1.5,borderTop:i?`1px solid ${jvTokens.cardBorder}`:0,overflowWrap:'anywhere',minWidth:0}}>
    <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap" sx={{minWidth:0}}><Typography fontWeight="bold" sx={{minWidth:0,overflowWrap:'anywhere'}}>{r.kind==='billInvoice'?'【電費發票】':r.kind==='rentInvoice'?'【租金憑證】':''}{r.originalFilename}</Typography><StatusPill tone={tone(r.state)} state={r.state} label={labels[r.state]||r.state}/></Stack>
-   {r.batchId&&<Typography variant="body2">{r.mail?.date?'首次收信 '+r.mail.date+' · '+r.mail.count+' 封來源':'無收信日期'} · <a href={`#/energyIngestConsole/${r.batchId}?org=${org}`}>送件 #{r.batchId}</a> · {(r.recognition??[]).map((s:string)=>issueNames[s]??s).join('、')}</Typography>}
+   {r.batchId&&<Typography variant="body2">{r.mail?.date?'首次收信 '+r.mail.date+' · '+r.mail.count+' 封來源':'無收信日期'} · <a href={`#/energyIngestConsole/${r.batchId}?org=${org}`}>送件 #{r.batchId} · {r.state==='waiting_review'?'前往校對':r.state==='needs_metadata'?'核對原件與案場':'查看處理進度'}</a> · {(r.recognition??[]).map((s:string)=>issueNames[s]??s).join('、')}</Typography>}
    {r.bills?.map((b:any)=><Typography variant="body2" key={b.id}>單據 #{b.id} · {b.meter} · {b.review==='reviewed'?'已校對':'待校對'} · {issueNames[b.approval]??b.approval??'未送審'}</Typography>)}
    {r.result?.destination&&<Typography variant="body2">歸檔位置：{r.result.destination}</Typography>}{r.result?.originalDestination&&<Typography variant="body2">原始附件：{r.result.originalDestination}</Typography>}{r.result?.reason&&<Typography variant="body2" sx={{color:jvTokens.warn}}>原因：{reasons[r.result.reason]||r.result.reason}</Typography>}{r.retryAt&&<Typography variant="body2">下次重試：{new Date(r.retryAt).toLocaleString()}</Typography>}<Typography variant="caption" color="text.secondary">附件 #{r.id} · 嘗試 {r.attempt} 次 · {r.updatedAt?new Date(r.updatedAt).toLocaleString():'等待工具處理'}</Typography></Box>)}
   {next&&<Box sx={{px:2.5,py:1.5,borderTop:`1px solid ${jvTokens.cardBorder}`}}><Button variant="outlined" disabled={loading} onClick={()=>load(next)}>載入更多</Button></Box>}

@@ -36,6 +36,7 @@ export function taskFields(p){
  if(p.kind!=='bill'||p.approvalState!=='approved'||p.applicationReview?.state!=='confirmed_for_handoff'||p.applicationReview?.stale)throw Error('bill_not_approved');
  if(p.invoiceSop?.key==='tianneng_invoice'&&p.invoiceAttachmentPairing?.state!=='matched')throw Error('invoice_attachment_pair_not_ready');
  const f=Object.fromEntries(p.fields.map(x=>[x.key,x.value==null?'':String(x.value)]));
+ if(p.applicationType==='payment' && !(/^[0-9]+(?:\.[0-9]+)?$/.test(f.amount) && Number(f.amount)>0))throw Error('non_positive_payment');
  f.applicationType=p.applicationType;
  f.paymentLineItems=JSON.stringify(p.paymentLineItems||[]);
  dataOperations(f.applicationType,f);return f;
@@ -87,7 +88,7 @@ export async function processTask(api,task,dir,fill,{submit}={}){
   if(submit&&state==='awaiting_manual_submit'){
    await api.update(task,'submitting',filled);intent=true;await persist('submitting',filled);
    let submission;try{submission=await submit(filled);}catch(e){submission={status:'unknown',reason:e.message,observedAt:new Date().toISOString()};}
-   const confirmed=submission?.status==='confirmed'&&!!submission.message&&!!submission.observedAt;
+   const confirmed=submission?.status==='confirmed'&&/^[0-9]{12}$/.test(submission.receipt??'')&&!!submission.message&&!!submission.observedAt;
    state=confirmed?'submitted':'submission_unknown';result={...filled,submission,saved:false,submitted:confirmed?true:null,pending:confirmed?[]:['EF送出結果未確認；請查核EF，不會自動重送。']};
   }
   await persist(state,result);

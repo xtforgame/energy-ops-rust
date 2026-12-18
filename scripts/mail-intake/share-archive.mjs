@@ -32,7 +32,7 @@ function issueDate(value){
  if(!/^\d{4}-\d\d-\d\d$/.test(value)||!Number.isFinite(Date.parse(value))||new Date(value).toISOString().slice(0,10)!==value)throw Error('invalid_issue_date');
  return value.replaceAll('-','');
 }
-function taipeiDay(){
+export function taipeiDay(){
  return new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Taipei',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date()).replaceAll('-','');
 }
 function billNameParts(doc,config){
@@ -110,7 +110,7 @@ export function classifyArchive(documents,config){
 }
 async function hashFile(file){return digest(await fs.readFile(file));}
 async function directory(dir){const st=await fs.lstat(dir);if(!st.isDirectory()||st.isSymbolicLink())throw Error('unsafe_directory');}
-async function ensurePath(root,parts){
+export async function ensurePath(root,parts){
  // The configured share must exist. Do not manufacture a missing drive or UNC root.
  await directory(root);
  let current=root;
@@ -174,7 +174,7 @@ export async function archiveFile(job,config){
  const {labelStationPdf}=await import('./pdf-station-label.generated.mjs');
  let bytes;try{bytes=await labelStationPdf(await fs.readFile(job.source),label,config);}catch(e){if(/encrypted/i.test(e.message))throw Error('encrypted_pdf_annotation_failed');throw e;}
  const annotatedHash=digest(bytes);
- const preferred=naming?(naming.issued??taipeiDay())+'_'+naming.suffix:null;
+ const preferred=naming?(taipeiDay())+'_'+naming.suffix:null;
  let filename=prior?.filename||preferred||component(`${station}__${job.originalFilename}`,'filename'),dest=path.join(dir,filename);
  try{const st=await fs.lstat(dest);if(!st.isFile()||st.isSymbolicLink()||await hashFile(dest)!==annotatedHash){filename=component(naming?filename.slice(0,-4)+"__"+job.hash.slice(0,12)+".pdf":`${station}__${job.hash.slice(0,12)}__${job.originalFilename}`,'filename');dest=path.join(dir,filename);}}catch(e){if(e.code!=='ENOENT')throw e;}
  // Mark complete only after the exclusive copy passes a content hash check.

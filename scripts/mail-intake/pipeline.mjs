@@ -1,5 +1,6 @@
+import {createHash} from 'node:crypto';
 import fs from 'node:fs/promises';import path from 'node:path';import {spawn} from 'node:child_process';import {pathToFileURL} from 'node:url';
-import {ingestFolder} from './ingest-folder.mjs';import {acquireLock} from './process-lock.mjs';
+import {ingestFolder,files} from './ingest-folder.mjs';import {acquireLock} from './process-lock.mjs';
 const read=async p=>fs.readFile(p,'utf8').catch(e=>{if(e.code==='ENOENT')return null;throw e;});
 const json=s=>JSON.parse(s.replace(/^\ufeff/,''));
 let child,stopping=false;
@@ -9,19 +10,20 @@ export async function runCycle(config,deps={}){
  const file=path.join(mailConfig.outputDirectory,'last-run.json'),before=await read(file);
  const report={at:new Date().toISOString(),status:'complete',mail:{skipped:!!deps.importOnly,downloaded:null,messages:null,pendingRetries:null},platform:{completed:0,alreadyPresent:0,pending:0},platformUrl:config.baseUrl};
  if(config.serviceFile)report.platformUrl=json(await read(config.serviceFile)).webOrigin;
+ const priorReady=deps.importOnly?null:await files(path.join(mailConfig.outputDirectory,'ready')).then(rows=>new Set(rows)).catch(()=>null);
  if(!deps.importOnly){
   try{report.mail.exitCode=await (deps.collect??collect)(config.collectorDirectory);}catch(e){report.mail.exitCode=1;report.mail.error=e.message;}
   const after=await read(file);
   if(after&&after!==before){try{const m=json(after);Object.assign(report.mail,{messages:m.messages??null,downloaded:m.downloaded??null,pendingRetries:m.pendingRetries??m.failed??0,failed:m.failed??0,skipped:m.skipped,existing:m.existing,contentDuplicates:m.contentDuplicates,noAttachmentDetected:m.noAttachmentDetected,
     scanIncomplete:m.scanCompleted===false,errors:(Array.isArray(m.errors)?m.errors:[]).slice(0,100).map((e,i)=>({
-      name:typeof e?.name==='string'?path.basename(e.name):'本輪收信異常 #'+(i+1),
+      name:typeof e?.name==='string'?path.basename(e.name):e?.messageId?'信件識別 '+createHash('sha256').update(String(e.messageId)).digest('hex').slice(0,12):'本輪收信異常 #'+(i+1),
       status:/逾時|timeout/i.test(e?.error??e)?'mail_timeout':e?.name?'download_failed':'mail_read_failed'
     })),status:m.status,reportPath:file});}catch{report.mail.error='本輪收信報告無法讀取';}}
   else report.mail.error??='沒有取得本輪收信結果，未使用上次數字。';
  }
  if(stopping)return {...report,status:'stopped'};
  try{
-  const rows=await (deps.ingest??ingestFolder)({uploadOnly:true,mailAudit:deps.importOnly?undefined:report.mail,folder:path.join(mailConfig.outputDirectory,'ready'),metadataDirectory:path.join(mailConfig.outputDirectory,'metadata'),stateDir:config.stateDirectory,baseUrl:config.baseUrl,orgId:config.orgId,serviceFile:config.serviceFile,username:process.env.EO_INTAKE_USER,password:process.env.EO_INTAKE_PASSWORD});
+  const rows=await (deps.ingest??ingestFolder)({uploadOnly:true,priorReady,mailAudit:deps.importOnly?undefined:report.mail,folder:path.join(mailConfig.outputDirectory,'ready'),metadataDirectory:path.join(mailConfig.outputDirectory,'metadata'),stateDir:config.stateDirectory,baseUrl:config.baseUrl,orgId:config.orgId,serviceFile:config.serviceFile,username:process.env.EO_INTAKE_USER,password:process.env.EO_INTAKE_PASSWORD});
   const business=rows.filter(x=>!x.status.startsWith('archive_'));
   report.platform.completed=business.filter(x=>['prepared','rental_prepared','supporting','handed_off'].includes(x.status)).length;
   report.platform.alreadyPresent=business.filter(x=>x.status==='already_prepared').length;

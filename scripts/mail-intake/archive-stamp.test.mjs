@@ -1,3 +1,4 @@
+import {taipeiDay} from './share-archive.mjs';
 import test from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs/promises';import os from 'node:os';import path from 'node:path';import {createHash} from 'node:crypto';
 import {PDFDocument,degrees} from 'pdf-lib';
 import {archiveFile,classifyArchive} from './share-archive.mjs';
@@ -58,7 +59,7 @@ test('台東大豐合併高低壓，保留原件、順序固定、拒絕不同�
  const c={...config,root},out=await archiveFile(job,c);
  assert.equal(out.status,'archived');assert.deepEqual(await fs.readFile(out.originalDestination),bytes);
  assert.equal((await PDFDocument.load(await fs.readFile(out.destination))).getTitle(),'001 台東大豐(高壓)、002 台東大豐(低壓)');
- assert.ok(out.destination.endsWith(path.join('辰宇能源','台東大豐(高壓)、台東大豐(低壓)','2026年11月','20261216_001、002_(辰宇)台東大豐(高壓)、台東大豐(低壓).pdf')));
+ assert.ok(out.destination.endsWith(path.join('辰宇能源','台東大豐(高壓)、台東大豐(低壓)','2026年11月',taipeiDay()+'_001、002_(辰宇)台東大豐(高壓)、台東大豐(低壓).pdf')));
  assert.equal((await PDFDocument.load(await fs.readFile(out.destination))).getPageCount(),1);
  docs.reverse();assert.equal((await archiveFile(job,c)).status,'duplicate');
  docs[0].bill.billingPeriodStart='2026-10-01';assert.throws(()=>classifyArchive(docs,c),/mixed_pdf/);
@@ -96,7 +97,7 @@ test('財務歸檔採製發日、四碼、公司簡稱與設備類別，碰撞�
  const job={source,hash:hash(bytes),originalFilename:'原件.pdf',documents:[{bill:b,application}]};
  const c={...config,root};
  const first=await archiveFile(job,c);
- assert.equal(path.basename(first.destination),'20261006_3217_(京承)高雄路竹三爺二期(三型)(逆變器).pdf');
+ assert.equal(path.basename(first.destination),taipeiDay()+'_3217_(京承)高雄路竹三爺二期(三型)(逆變器).pdf');
  assert.equal(path.basename(first.originalDestination),'原件.pdf');
  assert.equal(path.basename(path.dirname(first.destination)),'2026年11月_Lynn(京承辰宇)');
  assert.equal((await PDFDocument.load(await fs.readFile(first.destination))).getTitle(),'32171 高雄路竹三爺二期(三型)');

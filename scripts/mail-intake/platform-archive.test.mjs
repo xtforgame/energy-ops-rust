@@ -37,8 +37,16 @@ test('同版本租金包校驗後歸檔，失敗可重試，不碰 EF',async t=>
  assert.equal((await archiveRent(opts))[0].reason,'source_hash_changed');
  opts.download=async()=>bytes;
  const [result]=await archiveRent(opts);assert.equal(result.state,'archived',result.reason);
- assert.equal((await fs.readdir(result.destination)).length,4);
+ assert.equal((await fs.readdir(result.destination)).length,5);
  assert.match(await fs.readFile(path.join(result.destination,'付款申請單.html'),'utf8'),/90/);
  opts.download=async()=>{throw Error('duplicate')};
  assert.equal((await archiveRent(opts))[0].state,'archived');
+});
+
+test('unavailable archive share is detected before task claims',async t=>{
+ const {checkArchiveRoot}=await import('./archive-agent.mjs');
+ const root=await fs.mkdtemp(path.join(os.tmpdir(),'archive-root-'));
+ t.after(()=>fs.rmdir(root));
+ await checkArchiveRoot(root);
+ await assert.rejects(checkArchiveRoot(path.join(root,'missing')),/archive_root_unavailable_ENOENT/);
 });

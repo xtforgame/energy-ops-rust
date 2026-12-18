@@ -80,7 +80,7 @@ export async function submitApprovedForm({opened,policy,result,attemptDir,timeou
    }
    await new Promise(r=>setTimeout(r,150));
   }
-  if(message&&!unexpectedDialog)return {status:'confirmed',form:code,message,receipt:null,observedAt:new Date().toISOString(),source:'EF explicit success message'};
+  if(message&&!unexpectedDialog)return {status:'unknown',attempted:true,reason:'missing_form_number',form:code,message,receipt:null,observedAt:new Date().toISOString(),source:'EF explicit success message'};
   return {status:'unknown',reason:unexpectedDialog?'unrecognized_EF_dialog':'no_explicit_success_response',dialog:unexpectedDialog,attempted:clicked,observedAt:new Date().toISOString()};
  }catch(e){return {status:'unknown',reason:e.message,attempted:clicked,observedAt:new Date().toISOString()};}
  finally{page.off('popup',onPopup);policy.submission=null;await frame.evaluate(()=>delete window.__energyAuthorizedSend).catch(()=>{});if(attemptDir){await fs.mkdir(attemptDir,{recursive:true});await page.screenshot({path:path.join(attemptDir,'after-submit.png'),fullPage:true}).catch(()=>{});}}

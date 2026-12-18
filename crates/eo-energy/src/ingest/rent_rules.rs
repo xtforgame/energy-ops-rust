@@ -8,8 +8,19 @@ fn same_payee(a:&Value,b:&Value)->bool {let a=a["payee"].as_str().map(str::trim)
 /// Re-uploading identical bytes is not a second rental income. Only collapse a
 /// known document page with identical extracted values; revisions remain visible.
 fn unique_document_sources(rows:Vec<Value>)->Vec<Value>{
+ // Re-exported PDFs can differ byte-for-byte. Only suppress a pending copy
+ // when a single approved bill has the same business identity and financial inputs.
+ let key=|r:&Value|json!([r["businessKey"],r["docType"],r["start"],r["end"],r["electricityFeeTotal"],r["purchaseEnergyFee"],r["kwh"],r["purchaseKwh"],r["unitPrice"]]).to_string();
+ let mut approved=std::collections::HashMap::new();
+ for r in &rows {
+  if r["approval"]=="approved" && r["attachmentId"].is_i64() {
+   *approved.entry(key(r)).or_insert(0usize)+=1;
+  }
+ }
  let mut seen=std::collections::HashSet::new();
  rows.into_iter().filter(|r|{
+  if r["approval"]=="pending" && r["businessKey"].as_str().is_some_and(|k|k.starts_with("retailer|retailer_greenet|bill|"))
+     && !r["purchaseEnergyFee"].is_null() && approved.get(&key(r))==Some(&1){return false}
   if !r["sourceHash"].as_str().is_some_and(|h|!h.is_empty()) || !r["page"].as_i64().is_some_and(|p|p>0){return true;}
   let key=serde_json::to_string(&json!([r["sourceHash"],r["page"],r["docType"],r["start"],r["end"],r["electricityFeeTotal"],r["purchaseEnergyFee"],r["kwh"]])).unwrap();
   seen.insert(key)
@@ -18,6 +29,12 @@ fn unique_document_sources(rows:Vec<Value>)->Vec<Value>{
 
 #[cfg(test)] mod duplicate_source_tests {
  use super::*;
+ #[test] fn pending_reexport_does_not_double_approved_income(){
+  let a=json!({"businessKey":"retailer|retailer_greenet|bill|19441548062|2026-09-01|2026-09-30","attachmentId":2,"approval":"approved","purchaseEnergyFee":336120,"kwh":67224});
+  let mut b=a.clone();b["approval"]=json!("pending");b["attachmentId"]=json!(6);
+  assert_eq!(unique_document_sources(vec![b.clone(),a.clone()]),vec![a.clone()]);
+  b["kwh"]=json!(67225);assert_eq!(unique_document_sources(vec![a,b]).len(),2);
+ }
  #[test] fn finance_summary_names_uncovered_dates_and_missing_transfer(){
   let rule=json!({"transfer":true,"validFrom":"2026-01-01","rounding":"total","taxPercent":"5","leaseEvidence":{"attachmentIds":[1]}});
   let mut item=json!({"periodStart":"2026-01-01","periodEnd":"2026-06-30","grossRent":null,"sourceContributions":[{"source":"taipower","start":"2026-02-01","end":"2026-03-31","income":"100","sourceContributionRaw":"8"}]});
@@ -78,6 +95,16 @@ pub async fn save(core:Core,user:CurrentUser,meta:RequestMeta,path:web::Path<(i6
  }
  if rule["paymentGroup"].is_object(){
   let g=&rule["paymentGroup"];
+  if !g["stationIds"].is_null(){
+   let ids=super::rent_groups::fixed_members(g).map_err(|message|err_d(422,"rent_group_invalid",json!({"message":message})))?;
+   if !ids.contains(&sid)||rule["calculationType"]!="fixed"||rule["paymentMode"]=="separate"||
+      ["key","source"].iter().any(|k|!g[*k].as_str().is_some_and(|s|!s.trim().is_empty())){
+    return Err(err(422,"rent_group_invalid"))
+   }
+   let count:i64=sqlx::query_scalar("SELECT COUNT(*) FROM tbl_energy_station WHERE organization_id=$1 AND deleted_at IS NULL AND id=ANY($2)")
+    .bind(org).bind(ids.iter().copied().collect::<Vec<_>>()).fetch_one(&mut *tx).await?;
+   if count!=ids.len() as i64{return Err(err(422,"rent_group_station_missing"))}
+  }else{
   let numbers:std::collections::BTreeSet<_>=g["meters"].as_array().into_iter().flatten().map(super::rent_groups::meter).collect();
   if rule["paymentMode"]=="separate"||!g["key"].as_str().is_some_and(|v|!v.trim().is_empty())||!g["source"].as_str().is_some_and(|v|!v.trim().is_empty())
    || !(2..=20).contains(&numbers.len())||numbers.len()!=g["meters"].as_array().map_or(0,Vec::len)||numbers.iter().any(|n|n.len()!=11)
@@ -85,6 +112,7 @@ pub async fn save(core:Core,user:CurrentUser,meta:RequestMeta,path:web::Path<(i6
    || (super::rent_groups::is_monthly(g)&&(rule["calculationType"]!="percentage"||rule["taxMode"]!="added"))
    || (g["calculation"]=="fixedGroupOnce"&&rule["calculationType"]!="fixed"){
     return Err(err_d(422,"rent_group_invalid",json!({"message":"請核對付款模式、合約來源、群組代碼及不重複的成員電號，代表電號須在組內"})))
+  }
   }
  }
  eo_domain::rent_rules::validate(&rule).map_err(|m|err_d(422,"rent_rule_invalid",json!({"message":m})))?;
@@ -120,7 +148,7 @@ pub async fn append(core:&CoreRef,org:i64,sid:i64,station:&Value,items:&mut Vec<
  for b in &bills{
   let attached=if let Some(id)=b.source_attachment_id{let mut tx=core.pool.begin().await?;crate::attachments::service::attachment_in_org(&mut tx,org,id).await.is_ok()}else{false};
   let page=eo_domain::taipower_extractor::as_canonical_record(&b.ocr_raw).and_then(|record|record.fields.get("electricityFeeTotal").or_else(||record.fields.get("purchaseEnergyFee")).and_then(|f|f.evidence.as_ref()).and_then(|ev|ev.page_number)).filter(|p|*p>0);
-  sources.push(json!({"id":b.id,"page":page,"docType":b.effective_doc_type().as_str(),"start":b.billing_period_start,"end":b.billing_period_end,"electricityFeeTotal":b.field_value("electricityFeeTotal"),"purchaseEnergyFee":b.field_value("purchaseEnergyFee"),"unitPrice":b.ocr_raw.pointer("/record/fields/purchaseRate").filter(|f|matches!(f["status"].as_str(),Some("extracted"|"ocr_extracted"|"edited"))).map(|f|f["value"].clone()).unwrap_or(Value::Null),"kwh":if b.generation_kwh.is_some(){b.field_value("generationKwh")}else{b.field_value("purchaseKwh")},"attachmentId":if attached{b.source_attachment_id}else{None}}));
+  sources.push(json!({"id":b.id,"approval":b.approval_state,"businessKey":b.business_key,"page":page,"docType":b.effective_doc_type().as_str(),"start":b.billing_period_start,"end":b.billing_period_end,"electricityFeeTotal":b.field_value("electricityFeeTotal"),"purchaseEnergyFee":b.field_value("purchaseEnergyFee"),"unitPrice":b.ocr_raw.pointer("/record/fields/purchaseRate").filter(|f|matches!(f["status"].as_str(),Some("extracted"|"ocr_extracted"|"edited"))).map(|f|f["value"].clone()).unwrap_or(Value::Null),"purchaseKwh":b.field_value("purchaseKwh"),"kwh":if b.generation_kwh.is_some(){b.field_value("generationKwh")}else{b.field_value("purchaseKwh")},"attachmentId":if attached{b.source_attachment_id}else{None}}));
  }
  for source in &mut sources{source["sourceHash"]=source["attachmentId"].as_i64().and_then(|id|hashes.get(&id)).map(|h|json!(h)).unwrap_or(Value::Null);}
  let sources=unique_document_sources(sources);

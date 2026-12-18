@@ -80,7 +80,9 @@ const CalendarPage: React.FC = () => {
   const narrow = useMediaQuery(theme.breakpoints.down('sm'));
   const orgId = useSelection()?.organizationId;
   const [searchParams, setSearchParams] = useSearchParams();
-  const today = React.useMemo(() => taiwanToday(), []);
+  const [now,setNow]=React.useState(()=>new Date());
+  React.useEffect(()=>{const timer=setInterval(()=>setNow(new Date()),30000);return ()=>clearInterval(timer);},[]);
+  const today=taiwanToday();
   const init = React.useMemo(() => initialState(searchParams, today), []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const [view, setView] = React.useState<CalendarView>(init.view);
@@ -284,7 +286,7 @@ const CalendarPage: React.FC = () => {
       <PageHeader
         testId="calendar-page-header"
         title={translate('energy.calendar.title')}
-        subtitle={`${periodTitle(view, anchor)}${view === 'list' && extraMonths ? `（再加 ${extraMonths} 個月）` : ''}・共 ${stats.total} 件`}
+        subtitle={`台灣時間 ${now.toLocaleString("zh-TW",{timeZone:"Asia/Taipei",dateStyle:"short",timeStyle:"short"})} ｜ ${periodTitle(view, anchor)}${view === 'list' && extraMonths ? `（再加 ${extraMonths} 個月）` : ''}・共 ${stats.total} 件`}
         actions={<>
           <Button size="small" variant="outlined" onClick={goToday} data-testid="calendar-today">今天</Button>
           <IconButton size="small" onClick={() => go(-1)} aria-label="上一期" data-testid="calendar-prev"><ChevronLeftIcon /></IconButton>

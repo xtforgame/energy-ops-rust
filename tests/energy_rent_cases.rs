@@ -106,7 +106,10 @@ async fn independent_payees_adjustment_and_archive(){
 }
 
 #[actix_web::test]
-async fn seven_fixed_without_bills_one_archive_and_one_payment(){
+async fn seven_fixed_without_bills_one_archive_and_one_payment(){check_seven(false).await;}
+#[actix_web::test]
+async fn seven_fixed_by_station_ids_uses_one_annual_total(){check_seven(true).await;}
+async fn check_seven(by_id:bool){
  let app=TestApp::new().await;let(admin,org)=app.energy_org("fixed-seven").await;
  let owner=app.landowner(org,"Owner").await;
  let lease=test_lease(&app,&admin,org).await;
@@ -114,8 +117,11 @@ async fn seven_fixed_without_bills_one_archive_and_one_payment(){
  let mut stations=vec![];
  for m in &meters{
   let sid=app.station(org,owner,m,m).await;stations.push(sid);
-  let g=json!({"key":"seven","source":"test","calculation":"fixedGroupOnce","meters":meters,"representativeMeter":meters[2]});
-  let rule=json!({"status":"confirmed","paymentGroup":g,"validFrom":"2026-01-01","cycleAnchor":"2026-01-01","cycleMonths":12,"calculationType":"fixed","fixedAmount":"7000","fixedUnit":"year","taxPercent":"0","rounding":"total","payee":"Owner","ruleSource":"test contract","leaseEvidence":{"status":"excerpt","attachmentIds":[lease]}});
+ }
+ for sid in &stations{
+  let g=if by_id{json!({"key":"seven","source":"付款表 202607210009","calculation":"fixedGroupOnce","stationIds":stations,"representativeStationId":stations[2]})}else{json!({"key":"seven","source":"test","calculation":"fixedGroupOnce","meters":meters,"representativeMeter":meters[2]})};
+  let mut rule=json!({"status":"confirmed","paymentGroup":g,"validFrom":"2026-01-01","cycleAnchor":"2026-01-01","cycleMonths":12,"calculationType":"fixed","fixedAmount":"7000","fixedUnit":"year","taxPercent":"0","rounding":"total","payee":"Owner","ruleSource":"test contract","leaseEvidence":{"status":"excerpt","attachmentIds":[lease]}});
+  if by_id{rule["fixedAmount"]=json!("798820");rule["taxPercent"]=json!("5");rule["taxMode"]=json!("added");}
   expect_status!(app.post(&admin,&app.e(org,&format!("/stations/{sid}/rent-rules")),rule).await,200);
  }
  for (n,sid) in stations.iter().enumerate(){
@@ -125,7 +131,7 @@ async fn seven_fixed_without_bills_one_archive_and_one_payment(){
   let item=&result["items"][0];
   assert!(item["paymentGroupPreview"]["grossRent"].is_string(),"{} {} {}",item["paymentGroupIssue"],item["issues"],item["sourceBlockers"]);
   let mut body=json!({"ruleId":item["ruleId"],"periodStart":item["periodStart"],"periodEnd":item["periodEnd"],"sourceRevision":item["application"]["sourceRevision"],"draftRevision":0,"fields":{"paymentDate":"2027-01-10","companyName":"Test","companyCode":"002"},"invoiceTiming":"later","voucherAttachmentIds":[],"action":"confirm"});
-  if n==2{body["adjustment"]=json!({"delta":1,"reason":"核對尾差"});}
+  if n==2&&!by_id{body["adjustment"]=json!({"delta":1,"reason":"核對尾差"});}
   let v=expect_status!(app.post(&admin,&write,body).await,200);
   assert_eq!(v["handoff"]["state"],if n==6{"queued"}else{"waiting"},"{}",v["handoff"]);
  }
@@ -133,7 +139,7 @@ async fn seven_fixed_without_bills_one_archive_and_one_payment(){
  assert_eq!(app.scalar_i64("SELECT count(*) FROM tbl_energy_ef_task").await,1);
  let task=expect_status!(app.post(&admin,&app.e(org,"/ef-tasks/claim"),json!({"worker":"seven"})).await,200);
  let p=&task["task"]["payload"];
- assert_eq!(p["stationId"],stations[2]);assert_eq!(p["rental"]["grossRent"],"7001");
+ assert_eq!(p["stationId"],stations[2]);assert_eq!(p["rental"]["grossRent"],if by_id{"838761"}else{"7001"});
 }
 
 #[actix_web::test]
